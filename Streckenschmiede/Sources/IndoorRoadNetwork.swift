@@ -18,21 +18,52 @@ enum IndoorTurnDirection: Int, Hashable, CaseIterable {
 
     static func automatic(available: Set<Self>, hasDestination: Bool,
                           planned: Self?, randomRight: Bool) -> Self? {
-        if hasDestination {
-            guard let planned, available.contains(planned) else { return nil }
-            return planned
-        }
-        if available.contains(.straight) { return .straight }
-        if available.contains(.left) && available.contains(.right) {
-            return randomRight ? .right : .left
-        }
-        return available.first
+        // A displayed route is a commitment in free and guided rides.
+        // Missing OSM coverage is not permission to choose another exit.
+        guard let planned, available.contains(planned) else { return nil }
+        return planned
     }
 
     static func blinkOpacity(at date: Date = Date()) -> Double {
         // One synchronized 1 Hz indicator, including both map views.
         let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
         return phase < 0.52 ? 1 : 0.13
+    }
+}
+
+/// A published route is immutable without explicit rider input.
+enum IndoorRouteCommitPolicy {
+    static func permitsBranchReplacement(requested: IndoorTurnDirection?,
+                                         explicitInput: Bool,
+                                         candidate: IndoorTurnDirection) -> Bool {
+        explicitInput && requested == candidate
+    }
+
+    static func sameRoute(_ lhs: [CLLocationCoordinate2D], _ rhs: [CLLocationCoordinate2D]) -> Bool {
+        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy {
+            $0.0.latitude == $0.1.latitude && $0.0.longitude == $0.1.longitude
+        }
+    }
+
+    static func appendContinuation(current: [CLLocationCoordinate2D],
+                                   requestedPrefix: [CLLocationCoordinate2D],
+                                   start: CLLocationCoordinate2D,
+                                   continuation: [CLLocationCoordinate2D],
+                                   maximumJoinGap: Double) -> [CLLocationCoordinate2D]? {
+        // Stale responses cannot modify even a route with the same endpoint.
+        guard sameRoute(current, requestedPrefix), CLLocationCoordinate2DIsValid(start),
+              continuation.count > 1, continuation.allSatisfy({ CLLocationCoordinate2DIsValid($0) }),
+              let first = continuation.first,
+              IndoorDeadEndRecovery.distance(first, start) <= maximumJoinGap,
+              current.last.map({ IndoorDeadEndRecovery.distance($0, start) <= 1 }) ?? true
+        else { return nil }
+        var joined = current.isEmpty ? [start] : current
+        let prefixCount = joined.count
+        for coordinate in continuation {
+            if let last = joined.last, IndoorDeadEndRecovery.distance(last, coordinate) < 0.3 { continue }
+            joined.append(coordinate)
+        }
+        return joined.count > prefixCount ? joined : nil
     }
 }
 

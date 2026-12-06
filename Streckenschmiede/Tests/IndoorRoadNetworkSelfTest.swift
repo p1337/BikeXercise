@@ -37,11 +37,39 @@ enum IndoorRoadNetworkSelfTest {
         let t: Set<IndoorTurnDirection> = [.left, .right]
         expect(IndoorTurnDirection.automatic(available: t, hasDestination: true, planned: .right, randomRight: false) == .right,
                "destination route overrides random choice")
-        expect(IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: .right, randomRight: false) == .left &&
-               IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: .left, randomRight: true) == .right,
-               "only destination-free T junctions choose randomly")
-        expect(IndoorTurnDirection.automatic(available: Set(IndoorTurnDirection.allCases), hasDestination: false, planned: .left, randomRight: false) == .straight,
-               "free riding prefers a straight branch")
+        expect(IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: .right, randomRight: false) == .right &&
+               IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: .left, randomRight: true) == .left,
+               "a displayed free-ride T junction must never randomly change sides")
+        expect(IndoorTurnDirection.automatic(available: Set(IndoorTurnDirection.allCases), hasDestination: false, planned: .left, randomRight: false) == .left,
+               "free ride preserves a published left turn even when straight exists")
+        expect(IndoorTurnDirection.automatic(available: [.straight, .right], hasDestination: false,
+                                              planned: .left, randomRight: true) == nil,
+               "missing OSM geometry cannot authorize a different free-ride exit")
+        expect(IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: nil, randomRight: true) == nil,
+               "unknown plan does not authorize an automatic direction")
+        for direction in IndoorTurnDirection.allCases {
+            expect(!IndoorRouteCommitPolicy.permitsBranchReplacement(requested: direction, explicitInput: false, candidate: direction),
+                   "background OSM events cannot authorize a route replacement")
+            expect(IndoorRouteCommitPolicy.permitsBranchReplacement(requested: direction, explicitInput: true, candidate: direction),
+                   "explicit rider input permits its matching branch")
+        }
+        expect(!IndoorRouteCommitPolicy.permitsBranchReplacement(requested: .straight, explicitInput: true, candidate: .right),
+               "explicit straight cannot be overridden by a planned right turn")
+        let lockedTail = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.004)
+        let extendedRoute = IndoorRouteCommitPolicy.appendContinuation(
+            current: route, requestedPrefix: route, start: east,
+            continuation: [east, lockedTail], maximumJoinGap: 15)
+        expect(extendedRoute?.count == 4 && IndoorRouteCommitPolicy.sameRoute(Array((extendedRoute ?? []).prefix(3)), route),
+               "automatic extension must preserve the entire published prefix")
+        let differentJunction = CLLocationCoordinate2D(latitude: 48.0005, longitude: 9.001)
+        expect(IndoorRouteCommitPolicy.appendContinuation(
+            current: [origin, differentJunction, east], requestedPrefix: route, start: east,
+            continuation: [east, lockedTail], maximumJoinGap: 15) == nil,
+               "a stale routing response must not be accepted even when the endpoint matches")
+        expect(IndoorRouteCommitPolicy.appendContinuation(
+            current: route, requestedPrefix: route, start: east,
+            continuation: [junction, lockedTail], maximumJoinGap: 15) == nil,
+               "a continuation must start at the actual route end")
         expect(IndoorTurnDirection.automatic(available: Set(IndoorTurnDirection.allCases), hasDestination: true, planned: .left, randomRight: true) == .left,
                "guided ride follows the planned turn, even with a straight road")
         expect(IndoorTurnDirection.automatic(available: [.straight, .right], hasDestination: true,
