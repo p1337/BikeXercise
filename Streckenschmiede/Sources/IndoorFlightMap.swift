@@ -81,8 +81,6 @@ struct IndoorFlightMap: UIViewRepresentable {
     final class Surface: UIView {
         let map = MKMapView(frame: .zero)
         let ink = RouteInk(frame: .zero)
-        let riderHUD = UIImageView(frame: CGRect(x: 0, y: 0, width: 24, height: 30))
-        let actualGroundDot = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
         var onLayout: (() -> Void)?
         var onFrame: (() -> Void)?
         private var laidOutSize: CGSize = .zero
@@ -100,18 +98,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             addSubview(ink)
             ink.isUserInteractionEnabled = false
             ink.accessibilityElementsHidden = true
-            actualGroundDot.backgroundColor = .systemOrange
-            actualGroundDot.layer.cornerRadius = 4
-            actualGroundDot.layer.borderWidth = 1
-            actualGroundDot.layer.borderColor = UIColor.white.cgColor
-            actualGroundDot.isUserInteractionEnabled = false
-            actualGroundDot.isHidden = true
-            addSubview(actualGroundDot)
-            riderHUD.isUserInteractionEnabled = false
-            riderHUD.isAccessibilityElement = true
-            riderHUD.accessibilityLabel = "Fahrradposition – Kameraanker"
-            riderHUD.isHidden = true
-            addSubview(riderHUD)
+
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -171,7 +158,6 @@ struct IndoorFlightMap: UIViewRepresentable {
         private var marker: MKPointAnnotation?
         private var lastPose: IndoorFlightPose?
         private var lastCameraRider: CLLocationCoordinate2D?
-        private var followController = IndoorCameraMotionPolicy.FollowController()
         private var lastFollowFrameTime: CFTimeInterval?
         private var appliedFollowDistance: Double?
         private var applyingCamera = false
@@ -200,7 +186,6 @@ struct IndoorFlightMap: UIViewRepresentable {
             synchronizeAnchors(on: map, force: force)
             synchronizeBranchAnchors(on: map)
             synchronizeMarker(on: map)
-            surface.riderHUD.image = Self.arrowImage
             // SwiftUI updates can arrive more than once per displayed frame.
             // Only initialize here; the display link owns subsequent camera
             // updates and measures the marker after native layout has settled.
@@ -323,49 +308,65 @@ struct IndoorFlightMap: UIViewRepresentable {
             let dt = min(0.10, max(1.0 / 120, now - (lastFollowFrameTime ?? now - 1.0 / 30)))
             lastFollowFrameTime = now
             let angle = pose.heading * .pi / 180
-            let base = local(pose.center, origin: rider)
-            let railForward = base.east * sin(angle) + base.north * cos(angle)
-            let railLateral = base.east * cos(angle) - base.north * sin(angle)
+            let distance = min(12_000, max(60, pose.distance))
             let moved = lastCameraRider.map { previous -> Double in
                 let d = local(rider, origin: previous)
                 return hypot(d.east, d.north)
             } ?? 0
-            // Only an actual relocation (e.g. a different ride start), never
-            // an exhausted screen-space correction, resets the controller.
-            if moved > max(500, pose.distance * 4) {
-                followController = IndoorCameraMotionPolicy.FollowController()
-                lastPose = nil
+            // Preserve the geographic translation between frames. Never
+            // reset it at a correction limit or move the rider annotation.
+            var east = distance * 0.065 * sin(angle)
+            var north = distance * 0.065 * cos(angle)
+            if let previous = lastCameraRider, let lastPose,
+               moved <= max(500, distance * 4) {
+                let offset = local(lastPose.center, origin: previous)
+                east = offset.east
+                north = offset.north
             }
-
-            var behind = true
-            if lastPose != nil {
-                let camera = map.camera
-                let offset = local(camera.centerCoordinate, origin: rider)
-                let heading = camera.heading * .pi / 180
-                let reach = camera.centerCoordinateDistance * sin(Double(camera.pitch) * .pi / 180)
-                let ahead = offset.east * sin(heading) + offset.north * cos(heading)
-                if reach.isFinite && ahead.isFinite && reach > 2 {
-                    behind = reach - ahead >= max(1, reach * 0.12)
+            let target = lockedPoint(on: map)
+            let measured = actual ?? map.convert(rider, toPointTo: map)
+            if lastPose != nil, measured.x.isFinite, measured.y.isFinite {
+                let dx = Double(measured.x - target.x)
+                let dy = Double(measured.y - target.y)
+                if hypot(dx, dy) > 2 {
+                    // Inverse projection gives the map translation that
+                    // moves the real rider toward the measured control edge.
+                    // Far outside the viewport, use a bounded directional
+                    // estimate until the terrain projection is available.
+                    let clamped = CGPoint(
+                        x: min(map.bounds.maxX - 2, max(2, measured.x)),
+                        y: min(map.bounds.maxY - 2, max(2, measured.y)))
+                    let from = map.convert(target, toCoordinateFrom: map)
+                    let to = map.convert(clamped, toCoordinateFrom: map)
+                    let lateral = dx / width * distance
+                    let forward = -dy / height * distance
+                    var correctionEast = forward * sin(angle) + lateral * cos(angle)
+                    var correctionNorth = forward * cos(angle) - lateral * sin(angle)
+                    if map.bounds.contains(measured),
+                       CLLocationCoordinate2DIsValid(from), CLLocationCoordinate2DIsValid(to) {
+                        let shift = local(to, origin: from)
+                        if hypot(shift.east, shift.north) > 0.001,
+                           hypot(shift.east, shift.north) < distance * 8 {
+                            correctionEast = shift.east
+                            correctionNorth = shift.north
+                        }
+                    }
+                    let magnitude = hypot(correctionEast, correctionNorth)
+                    let limit = max(0.5, distance * 1.8 * dt)
+                    if magnitude.isFinite, magnitude > 0 {
+                        let factor = min(1 - exp(-dt / 0.10), limit / magnitude)
+                        east += correctionEast * factor
+                        north += correctionNorth * factor
+                    }
                 }
             }
-            let output = followController.step(
-                requestedDistance: pose.distance,
-                speedMps: parent.riderSpeedMps,
-                railForward: railForward, railLateral: railLateral,
-                markerX: actual.map { Double($0.x) / width },
-                markerY: actual.map { Double($0.y) / height },
-                cameraBehind: behind, dt: dt,
-                lockedTargetY: Double(lockedPoint(on: map).y) / height)
-
-            let center = shifted(rider,
-                east: output.forward * sin(angle) + output.lateral * cos(angle),
-                north: output.forward * cos(angle) - output.lateral * sin(angle))
+            let center = shifted(rider, east: east, north: north)
             guard CLLocationCoordinate2DIsValid(center) else { return }
             let changed = lastPose.map { previous in
                 let d = local(center, origin: previous.center)
                 return hypot(d.east, d.north) > 0.04 ||
                     abs(IndoorCameraMotionPolicy.angleDelta(previous.heading, pose.heading)) > 0.04 ||
-                    abs(previous.distance - output.distance) > 0.12
+                    abs(previous.distance - distance) > 0.12
             } ?? true
             guard force || changed || moved > 0.1 else { return }
 
@@ -377,11 +378,11 @@ struct IndoorFlightMap: UIViewRepresentable {
             // Pitch remains a fixed near-horizontal request; MapKit may
             // clamp it as required by its real terrain renderer.
             let camera = MKMapCamera(lookingAtCenter: center,
-                                     fromDistance: output.distance,
+                                     fromDistance: distance,
                                      pitch: 89, heading: pose.heading)
             map.setCamera(camera, animated: false)
-            appliedFollowDistance = output.distance
-            lastPose = IndoorFlightPose(center: center, distance: output.distance, heading: pose.heading)
+            appliedFollowDistance = distance
+            lastPose = IndoorFlightPose(center: center, distance: distance, heading: pose.heading)
             lastCameraRider = rider
         }
 
@@ -397,14 +398,6 @@ struct IndoorFlightMap: UIViewRepresentable {
             let map = surface.map
             guard map.bounds.width > 0, map.bounds.height > 0 else { return }
             let markerPoint = marker.flatMap { annotationPoint($0, on: map) }
-            let locked = lockedPoint(on: map)
-            surface.riderHUD.center = locked
-            surface.riderHUD.isHidden = marker == nil
-            if let markerPoint, map.bounds.contains(markerPoint),
-               hypot(markerPoint.x - locked.x, markerPoint.y - locked.y) > 12 {
-                surface.actualGroundDot.center = markerPoint
-                surface.actualGroundDot.isHidden = false
-            } else { surface.actualGroundDot.isHidden = true }
             let samples = orderedAnchors.map {
                 ProjectedSample(meters: $0.meters, point: annotationPoint($0, on: map))
             }
@@ -416,10 +409,11 @@ struct IndoorFlightMap: UIViewRepresentable {
         }
 
         private func rotateMarker(on map: MKMapView) {
+            guard let marker, let view = map.view(for: marker) else { return }
             let rotation = CGFloat((parent.riderHeading - map.camera.heading) * .pi / 180)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            surface?.riderHUD.transform = CGAffineTransform(rotationAngle: rotation)
+            view.transform = CGAffineTransform(rotationAngle: rotation)
             CATransaction.commit()
         }
 
@@ -444,9 +438,9 @@ struct IndoorFlightMap: UIViewRepresentable {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
                 ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
             view.annotation = annotation
-            // Keep the true ground projection for route geometry and feedback.
-            // The independent HUD draws the full-size rider arrow.
-            view.image = Self.anchorImage
+            // A single real terrain annotation. Its screen center is both
+            // the route connection and the camera feedback measurement.
+            view.image = Self.arrowImage
             view.centerOffset = .zero
             view.displayPriority = .required
             view.collisionMode = .none
@@ -454,7 +448,8 @@ struct IndoorFlightMap: UIViewRepresentable {
             view.canShowCallout = false
             view.isHidden = false
             view.isEnabled = false
-            view.isAccessibilityElement = false
+            view.isAccessibilityElement = true
+            view.accessibilityLabel = "Fahrradposition"
             return view
         }
 

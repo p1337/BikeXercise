@@ -39,6 +39,59 @@ enum IndoorRouteCommitPolicy {
         explicitInput && requested == candidate
     }
 
+    /// A preview or armed command is not a confirmed maneuver. Only a
+    /// completion marker established on the committed route enables green.
+    static func isTurnConfirmed(hasRequest: Bool, completionDistance: Double?,
+                                completionIndex: Int?) -> Bool {
+        guard hasRequest else { return false }
+        return completionDistance.map { $0.isFinite && $0 >= 0 } == true ||
+            completionIndex.map { $0 >= 0 } == true
+    }
+
+    /// Interpolate the actual route, not the Apple basemap projection.
+    private static func coordinate(on path: [CLLocationCoordinate2D],
+                                   at distance: Double) -> CLLocationCoordinate2D? {
+        guard distance.isFinite, distance >= 0, let first = path.first else { return nil }
+        if distance == 0 { return first }
+        var remaining = distance
+        for (a, b) in zip(path, path.dropFirst()) {
+            let length = IndoorDeadEndRecovery.distance(a, b)
+            guard length.isFinite, length > 0.001 else { continue }
+            if remaining <= length {
+                let t = remaining / length
+                let longitudeDelta = (b.longitude - a.longitude + 540)
+                    .truncatingRemainder(dividingBy: 360) - 180
+                return CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t,
+                    longitude: (a.longitude + longitudeDelta * t + 540)
+                        .truncatingRemainder(dividingBy: 360) - 180)
+            }
+            remaining -= length
+        }
+        return remaining <= 0.1 ? path.last : nil
+    }
+
+    /// An existing route can be retained only if it actually follows the
+    /// selected OSM branch across several departure samples. A single
+    /// near-junction point is insufficient for closely spaced exits.
+    static func matchesDeparture(route: [CLLocationCoordinate2D],
+                                 junctionAhead: Double,
+                                 branch: [CLLocationCoordinate2D]) -> Bool {
+        guard route.count > 1, branch.count > 1, junctionAhead.isFinite, junctionAhead >= 0,
+              let a = coordinate(on: route, at: junctionAhead),
+              let b = branch.first, IndoorDeadEndRecovery.distance(a, b) <= 3 else { return false }
+        let length = zip(branch, branch.dropFirst()).reduce(0.0) {
+            $0 + IndoorDeadEndRecovery.distance($1.0, $1.1)
+        }
+        guard length.isFinite, length >= 12 else { return false }
+        let end = min(40, length)
+        let samples = [4.0, 8, 12, 20, 30, end].filter { $0 <= end }
+        return samples.allSatisfy { offset in
+            guard let actual = coordinate(on: route, at: junctionAhead + offset),
+                  let expected = coordinate(on: branch, at: offset) else { return false }
+            return IndoorDeadEndRecovery.distance(actual, expected) <= 3
+        }
+    }
+
     static func sameRoute(_ lhs: [CLLocationCoordinate2D], _ rhs: [CLLocationCoordinate2D]) -> Bool {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy {
             $0.0.latitude == $0.1.latitude && $0.0.longitude == $0.1.longitude

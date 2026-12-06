@@ -193,12 +193,24 @@ struct IndoorWorldView: View {
             (mode != .video || player != nil) && (mode != .free || routeReady)
     }
 
+    private var turnConfirmed: Bool {
+        IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: pendingTurn != nil,
+            completionDistance: turnCompletionDistance, completionIndex: turnCompletionIndex)
+    }
+
     private var turnChoiceLabel: String? {
-        guard let selectedTurnID,
-              let selected = nearbyTurns.first(where: { $0.id == selectedTurnID }) else { return nil }
-        let matching = nearbyTurns.filter { $0.branch.direction == selected.branch.direction }
-        guard let index = matching.firstIndex(where: { $0.id == selectedTurnID }) else { return nil }
-        return "\(index + 1)/\(matching.count) · \(Int(max(0, selected.branch.distanceAhead).rounded())) m"
+        guard pendingTurn != nil else { return nil }
+        if turnConfirmed {
+            if let distance = activeTurnDistance {
+                return "OSM bestätigt · \(Int(max(0, distance - flightRouteAlong).rounded())) m"
+            }
+            return "OSM bestätigt"
+        }
+        if let selectedTurnID,
+           let selected = nearbyTurns.first(where: { $0.id == selectedTurnID }) {
+            return "OSM-Abbiegung wird übernommen · \(Int(max(0, selected.branch.distanceAhead).rounded())) m"
+        }
+        return "OSM-Abbiegung wird gesucht"
     }
 
     var body: some View {
@@ -823,7 +835,8 @@ struct IndoorWorldView: View {
                                     if let turnChoiceLabel {
                                         Text(turnChoiceLabel)
                                             .font(.caption2.monospacedDigit().bold())
-                                            .foregroundStyle(.green)
+                                            .foregroundStyle(turnConfirmed ? Color.green : Color.orange)
+                                            .lineLimit(2)
                                     }
                                     if recoveryUntil != nil {
                                         Label("Wende", systemImage: "arrow.uturn.down")
@@ -902,10 +915,11 @@ struct IndoorWorldView: View {
 
     @ViewBuilder private func turnIndicator(_ symbol: String, at date: Date) -> some View {
         let pulse = IndoorTurnDirection.blinkOpacity(at: date)
+        let tint: Color = turnConfirmed ? .green : .orange
         let glyph = Image(systemName: symbol)
             .font(.system(size: 32, weight: .heavy))
-            .foregroundStyle(Color.green)
-            .shadow(color: .green.opacity(0.95 * pulse), radius: 11)
+            .foregroundStyle(tint)
+            .shadow(color: tint.opacity(0.95 * pulse), radius: 11)
             .frame(width: 62, height: 62)
             .opacity(pulse)
         // Xcode 16.x cannot type-check APIs from the iOS 26 SDK even
@@ -913,7 +927,7 @@ struct IndoorWorldView: View {
         // on older SDKs, and native Liquid Glass when compiled with Xcode 26.
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            glyph.glassEffect(.clear.tint(Color.green.opacity(0.10)), in: .circle)
+            glyph.glassEffect(.clear.tint(tint.opacity(0.10)), in: .circle)
         } else {
             glyph.modifier(RideClearGlass(shape: Circle()))
         }
@@ -1117,7 +1131,7 @@ struct IndoorWorldView: View {
                 context.fill(Path(ellipseIn: rect), with: .color(Color(white: 0.88)))
             }
             if let selected = branchLines.first(where: { $0.0 == selectedTurnID }) {
-                draw(selected.1, color: .green, width: 4.5)
+                draw(selected.1, color: .orange, width: 4.5)
             }
             for branch in signalPaths {
                 draw(branch, color: .green.opacity(IndoorTurnDirection.blinkOpacity()), width: 3)
@@ -1151,6 +1165,7 @@ struct IndoorWorldView: View {
         cancelJunctionPreload()
         pendingTurn = nil; turnCompletionIndex = nil
         turnCompletionDistance = nil; turnHoldDistance = nil
+        turnReferenceHeading = nil
         lastPassedJunction = nil; activeTurnJunction = nil; activeTurnDistance = nil
         junctionWarning = false; signalPaths = []
         blinkDirection = 0; blinkUntil = .distantPast
@@ -1292,7 +1307,7 @@ struct IndoorWorldView: View {
                 let exitHeading = bearing(branch.coordinates[branch.coordinates.count - 2], endpoint)
                 let forbidden = ridden + sampledRoad(branch.coordinates)
                 if let destination {
-                    let direct = try? await openWorldBikePath(from: endpoint, to: destination)
+                    let direct = try? await osmCyclingPath(from: endpoint, to: destination)
                     guard !Task.isCancelled, junctionPreloadGeneration == generation else { return }
                     if let direct, let first = direct.first, let last = direct.last,
                        meterDistance(first, endpoint) <= 15, meterDistance(last, destination) <= 35,
@@ -1307,7 +1322,7 @@ struct IndoorWorldView: View {
                     for offset in [0.0, -30.0, 30.0] {
                         guard !Task.isCancelled, junctionPreloadGeneration == generation else { return }
                         let goal = projected(endpoint, meters: missing, bearing: exitHeading + offset)
-                        guard let tail = try? await openWorldBikePath(from: endpoint, to: goal),
+                        guard let tail = try? await osmCyclingPath(from: endpoint, to: goal),
                               let first = tail.first, tail.count > 1,
                               meterDistance(first, endpoint) <= 12,
                               detourIsForward([endpoint] + tail, initialHeading: exitHeading, forbidden: forbidden)
@@ -1402,10 +1417,17 @@ struct IndoorWorldView: View {
         blinkDirection = input.command
         blinkUntil = Date().addingTimeInterval(2)
         turnReferenceHeading = heading
-        let options = nearbyTurns.filter { $0.branch.direction == input }
-        selectedTurnID = IndoorTurnSelection.next(
-            current: previous == input ? selectedTurnID : nil,
-            candidates: options.map(\.id))
+        // First selection comes from the fresh scan below, not from stale HUD
+        // geometry. A repeated input may cycle an uncommitted selection.
+        if previous == input, let selectedTurnID {
+            let options = nearbyTurns.filter { $0.branch.direction == input }
+            self.selectedTurnID = IndoorTurnSelection.next(
+                current: selectedTurnID, candidates: options.map(\.id))
+        } else {
+            selectedTurnID = nil
+        }
+        signalPaths = []
+        message = "OSM-Abbiegung wird gesucht"
         lastJunctionCheck = .distantPast
         if let p = riderPosition ?? current {
             refreshRoadNetwork(at: p)
@@ -1524,6 +1546,45 @@ struct IndoorWorldView: View {
         return nil
     }
 
+    /// The green route is sampled from the installed ride polyline itself.
+    /// The OSM candidate/preview is never rendered as confirmed geometry.
+    private func committedSignalGeometry(at distance: Double) -> [CLLocationCoordinate2D] {
+        guard let total = routeDistances.last, distance >= 0, distance <= total,
+              points.count == routeDistances.count,
+              let start = coordinateAtDistance(distance) else { return [] }
+        let end = min(total, distance + 105)
+        var path = [start]
+        for i in points.indices where routeDistances[i] > distance && routeDistances[i] < end {
+            if let last = path.last, meterDistance(last, points[i]) > 0.2 { path.append(points[i]) }
+        }
+        if let last = path.last, let finish = coordinateAtDistance(end), meterDistance(last, finish) > 0.2 {
+            path.append(finish)
+        }
+        return signalGeometry(path)
+    }
+
+    private func confirmExistingOSMBranch(_ branch: IndoorRoadNetwork.Branch,
+                                         junctionID: Int64,
+                                         future: [CLLocationCoordinate2D],
+                                         along: Double) -> Bool {
+        guard IndoorRouteCommitPolicy.matchesDeparture(route: future,
+                junctionAhead: branch.distanceAhead, branch: branch.coordinates),
+              let total = routeDistances.last else { return false }
+        let junctionDistance = along + branch.distanceAhead
+        guard junctionDistance + 8 <= total else { return false }
+        let geometry = committedSignalGeometry(at: junctionDistance)
+        guard geometry.count > 1 else { return false }
+        turnHoldDistance = nil
+        activeTurnJunction = junctionID
+        activeTurnDistance = junctionDistance
+        turnCompletionDistance = min(total, junctionDistance + 12)
+        signalPaths = [geometry]
+        straightRequested = false
+        selectedTurnID = nil
+        message = ""
+        return true
+    }
+
     private func tryPendingRoadTurn(at rider: CLLocationCoordinate2D) {
         guard !routing else { return }
         let now = Date()
@@ -1554,30 +1615,11 @@ struct IndoorWorldView: View {
             prepareJunctionBranches(nextT, network: network)
         }
 
-        let decisionDistance = max(8, speed / 3.6 * 1.2)
         if straightRequested {
-            // The explicit choice precedes automatic and destination routing.
             if let junction = upcoming.first {
                 let straight = junction.allBranches.first { $0.direction == .straight && !isRejected($0) }
                 if let straight {
-                    signalPaths = [signalGeometry(straight.coordinates)]
-                    let distance = along + junction.distanceAhead
-                    let total = routeDistances.last ?? distance
-                    let after = coordinateAtDistance(min(total, distance + 8))
-                    let alreadyStraight = junction.planned == .straight &&
-                        (after.map { q in
-                            meterDistance(q, junction.coordinate) >= 3 &&
-                            sampledRoad(straight.coordinates, spacing: 3).contains { meterDistance($0, q) < 4 }
-                        } ?? false)
-                    if alreadyStraight {
-                        turnHoldDistance = nil
-                        activeTurnJunction = junction.id
-                        activeTurnDistance = distance
-                        turnCompletionDistance = distance + 8
-                        straightRequested = false
-                        return
-                    }
-                    // Commit early: a fast demo must not cross between scans.
+                    if confirmExistingOSMBranch(straight, junctionID: junction.id, future: future, along: along) { return }
                     let branch = network?.bufferedBranch(at: junction, branch: straight,
                         length: hasRideDestination ? 260 : 1150) ?? straight
                     pendingTurn = 0
@@ -1587,78 +1629,54 @@ struct IndoorWorldView: View {
                         return
                     }
                 }
-                // Do not silently take the blue turn. Hold the virtual rider
-                // before the unresolved exit; another direction releases it.
-                if junction.planned != .straight || straight != nil {
-                    turnHoldDistance = along + max(0, junction.distanceAhead - 1)
-                    if straight == nil { signalPaths = [] }
-                    message = straight == nil ? "Geradeaus nicht bestätigt – Richtung wählen." : "Geradeaus wird geprüft."
-                    if straight == nil {
-                        requestTurnFallback(anchorDistance: along + junction.distanceAhead,
-                            anchor: junction.coordinate, approach: junction.approachHeading, direction: .straight)
-                    }
-                    return
-                }
-                lastPassedJunction = junction.id
-                turnHoldDistance = nil
-                straightRequested = false
-                pendingTurn = nil
+                // Do not cross a conflicting exit until OSM geometry has
+                // actually been installed. The trainer's resistance is unchanged.
+                turnHoldDistance = along + max(0, junction.distanceAhead - 1)
                 signalPaths = []
+                message = straight == nil ? "Geradeaus nicht bestätigt – Richtung wählen." : "Geradeaus wird geprüft."
+                if straight == nil {
+                    requestTurnFallback(anchorDistance: along + junction.distanceAhead,
+                        anchor: junction.coordinate, approach: junction.approachHeading, direction: .straight)
+                }
                 return
             }
             if let (distance, corner, approach) = firstConflictingCorner(desired: .straight) {
                 turnHoldDistance = max(along, distance - 1)
                 requestTurnFallback(anchorDistance: distance, anchor: corner,
                     approach: approach, direction: .straight)
-            } else if turnFallbackTask == nil {
-                turnHoldDistance = nil
             }
-            // No verified junction yet: retain the command.
             return
         }
-        guard network != nil else { return }
         if let side = pendingTurn {
             let desired = IndoorTurnDirection(command: side)
             junctionWarning = false
-            let matching = choices.filter { $0.branch.direction == desired }
-            if let selectedTurnID, !matching.contains(where: { $0.id == selectedTurnID }) {
-                clearTurnSignal()
-                message = "Abbiegung nicht mehr verfügbar – weiter auf der Route."
+            guard network != nil else {
+                // Coverage refresh is not a cancellation of rider intent.
                 return
             }
+            let matching = choices.filter { $0.branch.direction == desired }
             if selectedTurnID == nil { selectedTurnID = matching.first?.id }
             if let selected = matching.first(where: { $0.id == selectedTurnID }) {
-                signalPaths = [signalGeometry(selected.branch.coordinates)]
-                guard selected.branch.distanceAhead <= decisionDistance else { return }
-                // If this exact exit is already on the active route, do not
-                // replace a valid forward route with a provisional detour.
-                if let total = routeDistances.last,
-                   let after = coordinateAtDistance(min(total, along + selected.branch.distanceAhead + 8)),
-                   selected.branch.coordinates.count > 1,
-                   meterDistance(after, selected.branch.junction) >= 3,
-                   abs(signedHeadingChange(bearing(selected.branch.junction, after),
-                       bearing(selected.branch.junction, selected.branch.coordinates[1]))) < 20,
-                   sampledRoad(selected.branch.coordinates, spacing: 3).contains(where: { meterDistance($0, after) < 4 }) {
-                    activeTurnJunction = selected.junction.id
-                    activeTurnDistance = along + selected.branch.distanceAhead
-                    turnCompletionDistance = along + selected.branch.distanceAhead + 8
-                    selectedTurnID = nil
-                    return
-                }
+                // Immediately commit the exact connected OSM branch, before
+                // another simulation tick can cross it at high demo speed.
+                turnHoldDistance = along + max(0, selected.branch.distanceAhead - 1)
+                if confirmExistingOSMBranch(selected.branch, junctionID: selected.junction.id,
+                                            future: future, along: along) { return }
                 let branch = network?.bufferedBranch(at: selected.junction,
                     branch: selected.branch, length: hasRideDestination ? 260 : 1150) ?? selected.branch
                 if commitRoadBranch(branch, junctionID: selected.junction.id, from: rider) {
                     selectedTurnID = nil
+                    message = ""
                 } else {
-                    clearTurnSignal()
-                    message = "Abbiegung momentan nicht verfügbar – weiterfahren."
+                    signalPaths = []
+                    message = "OSM-Abbiegung noch nicht bestätigt"
                 }
                 return
             }
+            // Never silently switch to another selected intersection or claim
+            // green when a graph refresh temporarily removes the requested exit.
             signalPaths = []
-            // Arm the request for the next known intersection. Do not send
-            // the rider into unchecked roads or brake to await a server.
-            if let total = routeDistances.last, total - along < 12 { clearTurnSignal() }
+            message = "OSM-Abbiegung wird gesucht"
             return
         }
 
@@ -1679,10 +1697,16 @@ struct IndoorWorldView: View {
                   requested: IndoorTurnDirection(command: direction),
                   explicitInput: turnReferenceHeading != nil,
                   candidate: branch.direction) else { return false }
-        if continuationPending && branchRecovery != nil && !straightRequested { return false }
+        // A new explicit input supersedes any previous continuation.
+        // Old async routing is cancelled atomically after the new path is valid.
         let prepared = preparedBranch(for: branch, junctionID: junctionID)
         let chosenGeometry = prepared?.coordinates ?? branch.coordinates
         let junctionAlong = flightRouteAlong + max(0, branch.distanceAhead)
+        guard let projectedJunction = coordinateAtDistance(junctionAlong),
+              meterDistance(projectedJunction, branch.junction) <= 20,
+              let branchStart = chosenGeometry.first,
+              meterDistance(branchStart, branch.junction) <= 1,
+              chosenGeometry.allSatisfy({ CLLocationCoordinate2DIsValid($0) }) else { return false }
         var onward = [branch.junction]
         if points.count == routeDistances.count {
             for i in points.indices where routeDistances[i] > junctionAlong + 0.2 {
@@ -1734,15 +1758,17 @@ struct IndoorWorldView: View {
         points = path
         index = 0; carry = 0
         turnCompletionIndex = nil
-        turnCompletionDistance = junctionDistance + min(8, meterDistance(branch.coordinates[0], branch.coordinates[1]))
+        turnCompletionDistance = junctionDistance + min(12, roadLength(chosenGeometry))
         turnHoldDistance = nil
         activeTurnJunction = junctionID
         activeTurnDistance = junctionDistance
         junctionWarning = false
         blinkDirection = direction
-        signalPaths = [signalGeometry(branch.coordinates)]
         traveledLine = []; lastLineIndex = -1
         resetRoutePanoramas(base: accumulated)
+        // The confirmation and highlighted line now refer to the SAME route
+        // consumed by advance(), the minimap and the 3D terrain renderer.
+        signalPaths = [committedSignalGeometry(at: junctionDistance)]
         if let endpoint = path.last {
             if let destination {
                 if continuationPending { prepareRoadContinuation(from: endpoint, to: destination) }
@@ -1765,7 +1791,7 @@ struct IndoorWorldView: View {
                 guard !Task.isCancelled, turnFallbackGeneration == generation,
                       pendingTurn == direction.command else { return }
                 let probe = projected(anchor, meters: length, bearing: approach + direction.command)
-                guard let raw = try? await openWorldBikePath(from: anchor, to: probe),
+                guard let raw = try? await osmCyclingPath(from: anchor, to: probe),
                       let first = raw.first, raw.count > 1, meterDistance(first, anchor) <= 12 else { continue }
                 let road = [anchor] + raw
                 let samples = sampledRoad(road, spacing: 6)
@@ -1829,8 +1855,8 @@ struct IndoorWorldView: View {
             }
             if !wide { stopLists.insert([endpoint, destination], at: 0) }
             else { stopLists.append([endpoint, destination]) }
-            // Try the existing Valhalla provider with a hidden waypoint, then
-            // Apple's regular bicycle routing if OSM is unavailable.
+            // All indoor continuations use OSM/Valhalla. Apple is only a
+            // map and imagery renderer, never a routing fallback.
             for stops in stopLists {
                 guard !Task.isCancelled, continuationGeneration == generation else { return }
                 var alternatives: [[CLLocationCoordinate2D]] = []
@@ -1851,22 +1877,7 @@ struct IndoorWorldView: View {
                           meterDistance(last, destination) <= 35 else { return false }
                     return detourIsForward([endpoint] + road, initialHeading: exitHeading, forbidden: forbidden)
                 }
-                var accepted = alternatives.first(where: isValid)
-                if accepted == nil {
-                    var apple: [CLLocationCoordinate2D] = []
-                    var valid = true
-                    for (start, end) in zip(stops, stops.dropFirst()) {
-                        guard !Task.isCancelled, continuationGeneration == generation else { return }
-                        guard let leg = try? await cyclingPath(from: start, to: end),
-                              let first = leg.first, let last = leg.last,
-                              meterDistance(start, first) <= 25, meterDistance(last, end) <= 35 else {
-                            valid = false; break
-                        }
-                        if apple.isEmpty { apple = leg }
-                        else { apple.append(contentsOf: leg) }
-                    }
-                    if valid, isValid(apple) { accepted = apple }
-                }
+                let accepted = alternatives.first(where: isValid)
                 guard !Task.isCancelled, continuationGeneration == generation else { return }
                 if let accepted,
                    let joined = IndoorRouteCommitPolicy.appendContinuation(
@@ -2271,21 +2282,6 @@ struct IndoorWorldView: View {
         guard let coordinate = result.mapItems.first?.placemark.coordinate else { throw URLError(.resourceUnavailable) }
         return coordinate
     }
-    private func cyclingPath(from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D) async throws -> [CLLocationCoordinate2D] {
-        let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: start))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: end))
-        if #available(iOS 26.0, *) {
-            request.transportType = MKDirectionsTransportType(rawValue: 8)
-        } else {
-            throw URLError(.unsupportedURL)
-        }
-        let response = try await MKDirections(request: request).calculate()
-        guard let line = response.routes.first?.polyline, line.pointCount > 1 else { throw URLError(.resourceUnavailable) }
-        var result = Array(repeating: CLLocationCoordinate2D(), count: line.pointCount)
-        line.getCoordinates(&result, range: NSRange(location: 0, length: line.pointCount))
-        return result
-    }
     private func findStart() async {
         guard !routing else { return }
         invalidateRoute()
@@ -2318,8 +2314,8 @@ struct IndoorWorldView: View {
                 ])
             }
             guidedDestination = target
-            message = "Fahrradroute wird berechnet …"
-            let route = try await cyclingPath(from: p, to: target)
+            message = "OSM-Fahrradroute wird berechnet …"
+            let route = try await osmCyclingPath(from: p, to: target)
             originalGuidedPath = route; originalProgressIndex = 0; detourHistory = []
             points = route; index = 0; carry = 0; riddenHUD = []; accumulated = 0; cameraHeading = nil; cameraAngularVelocity = 0; cameraLastUpdate = nil; smoothedCameraCenter = nil; flightCamera = nil; resetRoutePanoramas(base: 0)
             freeCoordinate = route.first; pendingTurn = nil; blinkDirection = 0
@@ -2425,7 +2421,7 @@ struct IndoorWorldView: View {
             guard !Task.isCancelled, detourGeneration == generation else { return [] }
             let waypoint = projected(midpoint, meters: baseline * multiplier, bearing: directHeading + side)
             guard CLLocationCoordinate2DIsValid(waypoint),
-                  let raw = try? await cyclingPath(from: decisionPoint, to: waypoint),
+                  let raw = try? await osmCyclingPath(from: decisionPoint, to: waypoint),
                   raw.count > 1, meterDistance(decisionPoint, raw[0]) < 30,
                   let via = raw.last, meterDistance(via, waypoint) < max(100, baseline * 0.5) else { continue }
             let first = [decisionPoint] + raw
@@ -2446,7 +2442,7 @@ struct IndoorWorldView: View {
             guard let departure else { continue }
             let exitHeading = bearing(first[first.count - 2], via)
             guard !Task.isCancelled, detourGeneration == generation,
-                  let tail = try? await cyclingPath(from: via, to: destination),
+                  let tail = try? await osmCyclingPath(from: via, to: destination),
                   tail.count > 1, meterDistance(via, tail[0]) < 30,
                   let finish = tail.last, meterDistance(finish, destination) < 30,
                   detourIsForward([via] + tail, initialHeading: exitHeading,
@@ -2517,7 +2513,7 @@ struct IndoorWorldView: View {
             for sideDistance in [350.0, 700.0, 1200.0].map({ $0 * scale }) {
                 guard !Task.isCancelled, detourGeneration == generation else { return }
                 let probe = projected(p, meters: sideDistance, bearing: initialHeading + desired)
-                guard let raw = try? await cyclingPath(from: p, to: probe), raw.count > 1,
+                guard let raw = try? await osmCyclingPath(from: p, to: probe), raw.count > 1,
                       meterDistance(p, raw[0]) < 30 else { continue }
                 let first = [p] + raw
                 let samples = sampledRoad(first)
@@ -2535,7 +2531,7 @@ struct IndoorWorldView: View {
                 let forbidden = alreadyRidden + sampledRoad(first)
                 for targetIndex in rejoinIndices {
                     guard !Task.isCancelled, detourGeneration == generation else { return }
-                    guard let tail = try? await cyclingPath(from: end, to: reference[targetIndex]),
+                    guard let tail = try? await osmCyclingPath(from: end, to: reference[targetIndex]),
                           tail.count > 1, meterDistance(end, tail[0]) < 30,
                           meterDistance(tail[tail.count - 1], reference[targetIndex]) < 30,
                           detourIsForward([end] + tail, initialHeading: exitHeading, forbidden: forbidden) else { continue }
@@ -2600,19 +2596,24 @@ struct IndoorWorldView: View {
         message = "Umfahrung übernommen"
     }
 
-    /// Normal bike routing with a fallback to the already configured OSM
-    /// provider, so free-world travel is not limited to Apple cycling coverage.
-    private func openWorldBikePath(from start: CLLocationCoordinate2D,
-                                   to end: CLLocationCoordinate2D) async throws -> [CLLocationCoordinate2D] {
-        if let apple = try? await cyclingPath(from: start, to: end), apple.count > 1 { return apple }
+    /// Single routing source for the simulated ride. MapKit is only used
+    /// for the Apple map, imagery, and address lookup; never for ride paths.
+    private func osmCyclingPath(from start: CLLocationCoordinate2D,
+                                to end: CLLocationCoordinate2D) async throws -> [CLLocationCoordinate2D] {
         try Task.checkCancellation()
         let provider = try ValhallaRouteProvider(endpointString: localValhallaEndpoint)
         let plans = try await provider.routes(
             stops: [start, end].map { RoutePoint(latitude: $0.latitude, longitude: $0.longitude) },
-            destinationName: "Freie Fahrt", profile: BicycleRoutingProfile(rawValue: localRoutingProfile) ?? .balanced,
+            destinationName: "OSM-Fahrradroute", profile: BicycleRoutingProfile(rawValue: localRoutingProfile) ?? .balanced,
             bikeKind: nil, alternateCount: 0)
+        try Task.checkCancellation()
         guard let plan = plans.first, plan.points.count > 1 else { throw URLError(.resourceUnavailable) }
-        return plan.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        let route = plan.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        guard route.allSatisfy({ CLLocationCoordinate2DIsValid($0) }),
+              let first = route.first, let last = route.last,
+              meterDistance(first, start) <= 40, meterDistance(last, end) <= 100
+        else { throw URLError(.resourceUnavailable) }
+        return route
     }
 
     private func extendRoad(from p: CLLocationCoordinate2D) {
@@ -2641,7 +2642,7 @@ struct IndoorWorldView: View {
                     guard !Task.isCancelled, freeRouteGeneration == generation else { return }
                     let probe = projected(p, meters: abs(offset) > 60 ? 750 : 1_150,
                                           bearing: initialHeading + offset)
-                    guard let road = try? await openWorldBikePath(from: p, to: probe),
+                    guard let road = try? await osmCyclingPath(from: p, to: probe),
                           road.count > 1, let first = road.first,
                           meterDistance(first, p) <= 15 else { continue }
                     let sampled = sampledRoad([p] + road, spacing: 12)

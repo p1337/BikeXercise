@@ -24,6 +24,24 @@ enum IndoorRoadNetworkSelfTest {
         let junction = CLLocationCoordinate2D(latitude: 48.001, longitude: 9)
         let east = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.002)
         let route = [origin, junction, east]
+        expect(!IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: true, completionDistance: nil, completionIndex: nil),
+               "an armed turn is not confirmed or green")
+        expect(!IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: false, completionDistance: 20, completionIndex: nil),
+               "stale completion cannot confirm a missing request")
+        expect(IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: true, completionDistance: 20, completionIndex: nil),
+               "only installed geometry confirms the requested turn")
+        let junctionDistance = IndoorDeadEndRecovery.distance(origin, junction)
+        let north = CLLocationCoordinate2D(latitude: 48.003, longitude: 9)
+        expect(IndoorRouteCommitPolicy.matchesDeparture(route: route, junctionAhead: junctionDistance,
+                                                       branch: [junction, east]),
+               "the exact OSM departure is recognized")
+        expect(!IndoorRouteCommitPolicy.matchesDeparture(route: [origin, junction, north], junctionAhead: junctionDistance,
+                                                        branch: [junction, east]),
+               "a straight route cannot confirm the selected right turn")
+        let sharedEntrance = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.00013)
+        expect(!IndoorRouteCommitPolicy.matchesDeparture(route: [origin, junction, sharedEntrance, north],
+                                                        junctionAhead: junctionDistance, branch: [junction, east]),
+               "an exit sharing its first few meters must not confirm a different branch")
         let choices = graph.junctions(on: route, approachHeading: 0)
         expect(choices.first?.isT == true, "detect the T junction")
         expect(choices.first?.planned == .right, "planned route goes right")
