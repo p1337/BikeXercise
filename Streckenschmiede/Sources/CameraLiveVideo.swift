@@ -287,6 +287,16 @@ final class CameraLiveModel: ObservableObject {
     private var reconnectAfter = Date.distantPast
     private var appIsForeground = true
     private var foregroundGraceUntil = Date.distantPast
+    private var lastWatchdogTick: Date?
+    private var transportExecutionAllowed: Bool {
+        CameraLifecyclePolicy.canMaintainTransport(foreground: appIsForeground,
+            activeRide: ride?.active == true, finiteBackgroundTask: connectionBackgroundTask != .invalid)
+    }
+    private var reconnectAllowed: Bool {
+        CameraLifecyclePolicy.canReconnect(foreground: appIsForeground,
+            activeRide: ride?.active == true, finiteBackgroundTask: connectionBackgroundTask != .invalid,
+            rememberedCamera: direct.hasRememberedCamera, cameraSubnet: direct.hasCameraSubnet)
+    }
     private var backgroundedAt: Date?
     private var connectionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var capturePolicy = CameraRideCapturePolicy()
@@ -441,7 +451,7 @@ final class CameraLiveModel: ObservableObject {
                 return
             } else { return }
         }
-        guard autoRecordWithRide, appIsForeground, ride.isRecording, let rideID else { return }
+        guard autoRecordWithRide, transportExecutionAllowed, ride.isRecording, let rideID else { return }
         // The native DJI preview and public R SDK may need separate BLE
         // sessions. Never interrupt a running preview merely to record.
         let usePhone = isLive && (!remote.paired || storageTarget == .phone)
@@ -482,9 +492,16 @@ final class CameraLiveModel: ObservableObject {
     private func ensureWatchdog() {
         guard watchdog == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            self?.checkSignal()
-            self?.maintainDirectConnection()
-            self?.syncRideRecording()
+            guard let self else { return }
+            let now = Date()
+            if let previous = self.lastWatchdogTick, now.timeIntervalSince(previous) > 3 {
+                self.foregroundGraceUntil = now.addingTimeInterval(CameraLifecyclePolicy.resumeSignalGrace)
+                if self.wantsDirectConnection { self.direct.resumeExistingVideo() }
+            }
+            self.lastWatchdogTick = now
+            self.checkSignal()
+            self.maintainDirectConnection()
+            self.syncRideRecording()
         }
         RunLoop.main.add(timer, forMode: .common)
         watchdog = timer
@@ -501,7 +518,7 @@ final class CameraLiveModel: ObservableObject {
     }
 
     private func maintainDirectConnection() {
-        guard wantsDirectConnection, appIsForeground, server == nil,
+        guard wantsDirectConnection, reconnectAllowed, server == nil,
               !remote.paired, remote.connectedName == nil, !remote.scanning else { return }
         if direct.phase == .manualWiFi {
             if direct.hasCameraSubnet { direct.continueAfterManualWiFi() }
@@ -511,7 +528,7 @@ final class CameraLiveModel: ObservableObject {
               Date() >= reconnectAfter else { return }
         resetIncomingStream()
         reconnectAfter = Date().addingTimeInterval(reconnectPolicy.delay)
-        direct.begin(preferWiFi: reconnectPolicy.preferWiFi, rememberedOnly: direct.hasRememberedCamera)
+        direct.begin(preferWiFi: !appIsForeground || reconnectPolicy.preferWiFi, rememberedOnly: direct.hasRememberedCamera)
     }
 
     func startDirect() {
@@ -667,7 +684,7 @@ final class CameraLiveModel: ObservableObject {
     private func checkSignal() {
         // A suspension is not a user disconnect. Let an existing session
         // resume before judging its frame timestamps against wall time.
-        guard appIsForeground, Date() >= foregroundGraceUntil,
+        guard transportExecutionAllowed, Date() >= foregroundGraceUntil,
               streamReceived else { return }
         if let lastVideoAt, Date().timeIntervalSince(lastVideoAt) > 3 {
             if isLive {
@@ -679,7 +696,7 @@ final class CameraLiveModel: ObservableObject {
             if Date().timeIntervalSince(lastVideoAt) > 5 {
                 if hasPhoneRecording { capturePolicy.transportInterrupted() }
                 stopPhoneRecording(reason: "Kein aktuelles Videosignal")
-                if wantsDirectConnection && appIsForeground &&
+                if wantsDirectConnection && reconnectAllowed &&
                     (direct.phase == .streaming || direct.phase == .connectingVideo) {
                     resetIncomingStream()
                     direct.reconnectVideo(preferWiFi: true)
@@ -853,7 +870,8 @@ final class CameraLiveModel: ObservableObject {
         if wasBackgrounded && (wantsDirectConnection || server != nil) {
             // Recover the existing Wi-Fi session first. Never clear the
             // user's connection intent just because iOS suspended this app.
-            foregroundGraceUntil = Date().addingTimeInterval(2.5)
+            foregroundGraceUntil = Date().addingTimeInterval(CameraLifecyclePolicy.resumeSignalGrace)
+            lastWatchdogTick = Date()
             if wantsDirectConnection {
                 reconnectPolicy.succeeded()
                 direct.resumeExistingVideo()
@@ -875,12 +893,14 @@ final class CameraLiveModel: ObservableObject {
         connectionBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BikeXercise active camera") { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.hasPhoneRecording {
+                // End only the finite OS task. A running GPS ride can
+                // still receive frames; never stop a healthy recording
+                // just because this temporary background task expires.
+                self.endConnectionBackgroundTask()
+                if self.ride?.active != true && self.hasPhoneRecording {
                     self.capturePolicy.transportInterrupted()
                     self.stopPhoneRecording(reason: "iOS beendet Hintergrundlaufzeit")
                 }
-                // Do NOT disconnect the camera or remove its Wi-Fi config.
-                self.endConnectionBackgroundTask()
             }
         }
     }

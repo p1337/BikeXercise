@@ -24,6 +24,9 @@ struct RoutePlannerView: View {
     private var effectiveOrigin: CLLocationCoordinate2D? { pickedOrigin ?? origin }
     @State private var query = ""
     @State private var queryFocused = false
+    @StateObject private var destinationSearch = IndoorAddressSearch()
+    @State private var showRoutingSettings = false
+    @State private var searchTask: Task<Void, Never>?
     @State private var searchResults: [MKMapItem] = []
     @State private var routes: [RoutePlannerCandidate] = []
     @State private var selectedRouteIndex = 0
@@ -39,39 +42,6 @@ struct RoutePlannerView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Routing & Karte") {
-                    Picker("Routenberechnung", selection: $routingProviderRaw) {
-                        ForEach(RoutingProviderKind.allCases) { provider in
-                            Label(provider.title, systemImage: provider.systemImage)
-                                .tag(provider.rawValue)
-                        }
-                    }
-                    if routingProvider == .osmValhalla {
-                        Picker("Fahrradprofil", selection: $routingProfileRaw) {
-                            ForEach(BicycleRoutingProfile.allCases) { profile in
-                                Text(profile.title).tag(profile.rawValue)
-                            }
-                        }
-                        Text(routingProfile.detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Label(
-                            "Start, Ziel und Zwischenziele werden zur Berechnung an den gewählten Valhalla-Server übertragen.",
-                            systemImage: "network"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    Picker("Karten-Grundeinstellung", selection: $rideMapLayerRaw) {
-                        ForEach(RideMapLayer.availableLayers) { layer in
-                            Label(layer.title, systemImage: layer.systemImage).tag(layer.rawValue)
-                        }
-                    }
-                    Text("Beim Übernehmen fragt BikeXercise die sichtbare Karte ab und verlangt danach eine letzte Startbestätigung. Kartenansicht und Routingmotor bleiben getrennt.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
                 Section("Ziel") {
                     HStack(spacing: 10) {
                         SelectAllAddressField(
@@ -106,6 +76,35 @@ struct RoutePlannerView: View {
                         .buttonStyle(RideHapticPlainButtonStyle())
                         .disabled(isSearching || isRouting || positionPicker.isLocating)
                         .accessibilityLabel("Aktuelle GPS-Position als Ziel übernehmen")
+                    }
+
+                    if queryFocused && !searchText.isEmpty && !isSearching && !isRouting {
+                        if destinationSearch.loading {
+                            HStack {
+                                ProgressView()
+                                Text("Adressen werden gesucht …").font(.caption)
+                            }
+                        }
+                        ForEach(Array(destinationSearch.results.prefix(6).enumerated()), id: \.offset) { _, suggestion in
+                            Button { selectSuggestion(suggestion) } label: {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: "mappin.circle.fill").foregroundStyle(.orange)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(suggestion.title).font(.subheadline.bold()).foregroundStyle(.primary)
+                                        if !suggestion.subtitle.isEmpty {
+                                            Text(suggestion.subtitle).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 5)
+                            }
+                            .buttonStyle(RideHapticPlainButtonStyle())
+                        }
+                        if let error = destinationSearch.error {
+                            Text(error).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
 
                     Button {
@@ -251,11 +250,38 @@ struct RoutePlannerView: View {
                 }
 
                 Section {
-                    Text(routingProvider == .osmValhalla
-                         ? "Valhalla berechnet mit OpenStreetMap-Daten. Das Profil steuert Radweg-, Hauptstraßen-, Hügel- und Oberflächengewichtung. Die Datenqualität hängt von den OSM-Einträgen vor Ort ab."
-                         : "Apple MapKit liefert ein Fahrradprofil, aber keine Regler für Radweg-, Untergrund-, Gravel- oder Straßenanteil.")
+                    DisclosureGroup("Routing & Karte", isExpanded: $showRoutingSettings) {
+                    Picker("Routenberechnung", selection: $routingProviderRaw) {
+                        ForEach(RoutingProviderKind.allCases) { provider in
+                            Label(provider.title, systemImage: provider.systemImage)
+                                .tag(provider.rawValue)
+                        }
+                    }
+                    if routingProvider == .osmValhalla {
+                        Picker("Fahrradprofil", selection: $routingProfileRaw) {
+                            ForEach(BicycleRoutingProfile.allCases) { profile in
+                                Text(profile.title).tag(profile.rawValue)
+                            }
+                        }
+                        Text(routingProfile.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Label(
+                            "Start, Ziel und Zwischenziele werden zur Berechnung an den gewählten Valhalla-Server übertragen.",
+                            systemImage: "network"
+                        )
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    }
+                    Picker("Karten-Grundeinstellung", selection: $rideMapLayerRaw) {
+                        ForEach(RideMapLayer.availableLayers) { layer in
+                            Label(layer.title, systemImage: layer.systemImage).tag(layer.rawValue)
+                        }
+                    }
+                    Text("Beim Übernehmen fragt BikeXercise die sichtbare Karte ab und verlangt danach eine letzte Startbestätigung. Kartenansicht und Routingmotor bleiben getrennt.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("Ziel planen")
@@ -268,7 +294,23 @@ struct RoutePlannerView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear { loadInitialDestinationIfNeeded() }
-        .onDisappear { positionPicker.cancel() }
+        .onDisappear {
+            positionPicker.cancel()
+            destinationSearch.clear()
+            searchTask?.cancel()
+        }
+        .onChange(of: query) { _, value in
+            guard queryFocused, !isSearching, !isRouting else { return }
+            searchResults = []; routes = []; destination = nil; errorMessage = nil
+            destinationSearch.update(value, near: effectiveOrigin)
+        }
+        .onChange(of: queryFocused) { _, focused in
+            if focused && !isSearching && !isRouting {
+                destinationSearch.update(query, near: effectiveOrigin)
+            } else {
+                destinationSearch.clear()
+            }
+        }
         .onChange(of: routingProviderRaw) { _, _ in recalculateCurrentDestination() }
         .onChange(of: routingProfileRaw) { _, _ in
             if routingProvider == .osmValhalla { recalculateCurrentDestination() }
@@ -333,7 +375,36 @@ struct RoutePlannerView: View {
 
     private func startSearch() {
         guard !searchText.isEmpty, !isSearching, !isRouting, !positionPicker.isLocating else { return }
-        Task { await search() }
+        destinationSearch.clear()
+        searchTask?.cancel()
+        searchTask = Task { await search() }
+    }
+
+    private func selectSuggestion(_ suggestion: MKLocalSearchCompletion) {
+        guard !isSearching, !isRouting, !positionPicker.isLocating else { return }
+        queryFocused = false
+        destinationSearch.clear()
+        query = IndoorAddressSearch.label(suggestion)
+        searchResults = []; routes = []; destination = nil; errorMessage = nil
+        isSearching = true
+        searchTask?.cancel()
+        searchTask = Task { @MainActor in
+            defer { isSearching = false }
+            do {
+                let request = MKLocalSearch.Request(completion: suggestion)
+                let response = try await MKLocalSearch(request: request).start()
+                try Task.checkCancellation()
+                guard let item = response.mapItems.first else {
+                    errorMessage = "Kein passendes Ziel gefunden."
+                    return
+                }
+                await calculateRoutesAsync(to: item)
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { errorMessage = "Zielsuche fehlgeschlagen: \(error.localizedDescription)" }
+            }
+        }
     }
 
     private func loadInitialDestinationIfNeeded() {
@@ -368,10 +439,14 @@ struct RoutePlannerView: View {
                 )
             }
             let response = try await MKLocalSearch(request: request).start()
+            try Task.checkCancellation()
             searchResults = Array(response.mapItems.prefix(8))
             if searchResults.isEmpty { errorMessage = "Kein passendes Ziel gefunden" }
+            else if searchResults.count == 1, let item = searchResults.first {
+                await calculateRoutesAsync(to: item)
+            }
         } catch {
-            errorMessage = "Zielsuche fehlgeschlagen: \(error.localizedDescription)"
+            if !Task.isCancelled { errorMessage = "Zielsuche fehlgeschlagen: \(error.localizedDescription)" }
         }
     }
 
@@ -390,6 +465,7 @@ struct RoutePlannerView: View {
         routes = []
         selectedRouteIndex = 0
         destination = item
+        searchResults = []
         defer { isRouting = false }
         let target = item.placemark.coordinate
         if CLLocation(latitude: origin.latitude, longitude: origin.longitude).distance(

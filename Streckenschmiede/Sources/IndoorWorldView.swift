@@ -2793,7 +2793,7 @@ private struct IndoorFullBleedVideo: UIViewRepresentable {
     }
 }
 
-private final class IndoorAddressSearch: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+final class IndoorAddressSearch: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
     @Published var results: [MKLocalSearchCompletion] = []
     @Published var loading = false
     @Published var error: String?
@@ -2806,7 +2806,10 @@ private final class IndoorAddressSearch: NSObject, ObservableObject, MKLocalSear
     static func label(_ value: MKLocalSearchCompletion) -> String {
         [value.title, value.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
     }
-    func update(_ text: String) {
+    func update(_ text: String, near: CLLocationCoordinate2D? = nil) {
+        if let near, CLLocationCoordinate2DIsValid(near) {
+            completer.region = MKCoordinateRegion(center: near, latitudinalMeters: 100_000, longitudinalMeters: 100_000)
+        }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.count >= 2 else { clear(); return }
         error = nil

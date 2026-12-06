@@ -960,6 +960,7 @@ struct MainView: View {
         }
         .onChange(of: ride.sessionPhase) { _, _ in
             applyDisplayAwakePolicy()
+            sensors.setForegroundActive(scenePhase == .active || ride.isRecording || ride.isAutoPaused)
         }
         .onChange(of: camera.phoneRecording) { _, _ in applyDisplayAwakePolicy() }
         .onChange(of: rideKeepDisplayAwake) { _, _ in
@@ -967,7 +968,7 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             ride.setApplicationActive(phase == .active)
-            sensors.setForegroundActive(phase == .active)
+            sensors.setForegroundActive(phase == .active || ride.isRecording || ride.isAutoPaused)
             applyDisplayAwakePolicy(applicationIsActive: phase == .active)
             if phase == .background || phase == .inactive {
                 ride.persistNow()
@@ -3371,7 +3372,7 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                Text("Groß ist die Standardeinstellung. Die gewählte Schriftgröße bleibt beim Wechsel der Feldanzahl erhalten. Jedes Feld bleibt im Outdoor-Hauptbild antippbar.")
+                Text("Deine gewählte Schriftgröße bleibt bei jeder Kameraposition und Feldanzahl erhalten. Jedes Feld bleibt im Outdoor-Hauptbild antippbar.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

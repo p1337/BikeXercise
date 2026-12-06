@@ -209,6 +209,16 @@ enum CameraTransportSelfTest {
                "one-frame metadata applied")
         expect(state.apply(keyframe: false, signal: nil) == nil, "one-frame metadata expires")
         expect(state.apply(keyframe: false, signal: .clear) == nil, "cancel clears metadata")
+        expect(CameraLifecyclePolicy.canMaintainTransport(foreground: false, activeRide: true, finiteBackgroundTask: false),
+               "an active GPS ride must retain camera maintenance in the background")
+        expect(CameraLifecyclePolicy.canReconnect(foreground: false, activeRide: true, finiteBackgroundTask: false,
+                                                  rememberedCamera: true, cameraSubnet: true),
+               "an active ride can restore an already-associated camera in the background")
+        expect(!CameraLifecyclePolicy.canReconnect(foreground: false, activeRide: true, finiteBackgroundTask: false,
+                                                   rememberedCamera: true, cameraSubnet: false),
+               "background recovery must not initiate an interactive Wi-Fi pairing")
+        expect(!CameraLifecyclePolicy.canMaintainTransport(foreground: false, activeRide: false, finiteBackgroundTask: false),
+               "no indefinite background camera task outside a ride")
         var reconnect = CameraReconnectPolicy()
         expect(reconnect.preferWiFi && reconnect.delay == 1, "retry existing Wi-Fi first")
         reconnect.failed()

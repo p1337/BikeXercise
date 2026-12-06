@@ -813,6 +813,23 @@ struct CameraOrientationMetadata {
 
 /// A failed transport can be reopened without starting a second user session.
 /// Back off indefinitely while the user still wants the same camera.
+/// Background camera work follows the actual ride and finite iOS task.
+/// A background reconnect uses only already-associated remembered Wi-Fi.
+enum CameraLifecyclePolicy {
+    static func canMaintainTransport(foreground: Bool, activeRide: Bool, finiteBackgroundTask: Bool) -> Bool {
+        foreground || activeRide || finiteBackgroundTask
+    }
+
+    static func canReconnect(foreground: Bool, activeRide: Bool, finiteBackgroundTask: Bool,
+                             rememberedCamera: Bool, cameraSubnet: Bool) -> Bool {
+        if foreground { return true }
+        return canMaintainTransport(foreground: false, activeRide: activeRide, finiteBackgroundTask: finiteBackgroundTask)
+            && rememberedCamera && cameraSubnet
+    }
+
+    static let resumeSignalGrace: TimeInterval = 6
+}
+
 struct CameraReconnectPolicy {
     private(set) var failures = 0
     var preferWiFi: Bool { failures % 2 == 0 }
