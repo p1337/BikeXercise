@@ -326,16 +326,19 @@ jobs:
           team = profile["TeamIdentifier"][0]
           prefix = profile["ApplicationIdentifierPrefix"][0]
           entitlements = profile["Entitlements"]
-          # Preserve the existing OTA signing profile. Enable native camera
-          # Wi-Fi only if Apple has authorized the capability for this App ID.
-          hotspot_key = "com.apple.developer.networking.HotspotConfiguration"
+          # Both capabilities are required for the automatic camera Wi-Fi
+          # release. Fail before publishing if an old environment secret is
+          # still active, rather than silently ship a limited build.
+          wifi_keys = (
+              "com.apple.developer.networking.HotspotConfiguration",
+              "com.apple.developer.networking.wifi-info",
+          )
+          missing_wifi = [key for key in wifi_keys if entitlements.get(key) is not True]
+          if missing_wifi:
+              raise ValueError("Update IOS_ADHOC_PROFILE_BASE64 in apple-signing: missing " + ", ".join(missing_wifi))
           camera_entitlements = Path("Streckenschmiede/CameraWiFi.entitlements")
-          if entitlements.get(hotspot_key) is True:
-              camera_entitlements.write_bytes(plistlib.dumps({hotspot_key: True}))
-              print("Native camera Wi-Fi capability authorized by provisioning profile.")
-          else:
-              camera_entitlements.write_bytes(plistlib.dumps({}))
-              print("::warning::Existing profile has no Hotspot Configuration entitlement; Bluetooth works, native camera Wi-Fi needs an updated Apple profile.")
+          camera_entitlements.write_bytes(plistlib.dumps({key: True for key in wifi_keys}))
+          print("Both camera Wi-Fi capabilities authorized by provisioning profile.")
           app_id = entitlements.get("application-identifier", "")
           if not re.fullmatch(r"[A-Z0-9]{10}", team):
               raise ValueError("Invalid Team ID in existing profile")
@@ -463,6 +466,7 @@ jobs:
           grep -q 'Authority=Apple Distribution:' "$RUNNER_TEMP/signature.txt"
           grep -q "TeamIdentifier=$TEAM_ID" "$RUNNER_TEMP/signature.txt"
           security cms -D -i "$APP/embedded.mobileprovision" > "$RUNNER_TEMP/embedded.plist"
+          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/signed-entitlements.plist"
           python3 - <<'PY'
           import os, plistlib
           from pathlib import Path
@@ -471,7 +475,14 @@ jobs:
               raise ValueError("Export changed provisioning profile")
           if profile["TeamIdentifier"][0] != os.environ["TEAM_ID"]:
               raise ValueError("Export changed Apple team")
-          print("Verified Apple Distribution signature and embedded OTA profile.")
+          signed = plistlib.loads((Path(os.environ["RUNNER_TEMP"]) / "signed-entitlements.plist").read_bytes())
+          if signed.get("application-identifier") != profile["Entitlements"]["application-identifier"]:
+              raise ValueError("Signed application identifier does not match embedded profile")
+          for key in ("com.apple.developer.networking.HotspotConfiguration",
+                      "com.apple.developer.networking.wifi-info"):
+              if profile["Entitlements"].get(key) is not True or signed.get(key) is not True:
+                  raise ValueError("Exported app is missing required Wi-Fi capability: " + key)
+          print("Verified Apple Distribution signature, embedded OTA profile and both signed Wi-Fi entitlements.")
           PY
           python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "https://p1337.github.io/meshtastic-backend/"
           if [ -f "$RUNNER_TEMP/ui/outdoor.png" ]; then cp "$RUNNER_TEMP/ui/outdoor.png" "$RUNNER_TEMP/site/ui-outdoor.png"; fi

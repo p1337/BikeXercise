@@ -1,5 +1,11 @@
 # BikeXercise – Changelog
 
+## Apple-signierte automatische WLAN-Verbindung
+
+- Erneuertes Ad-hoc-Profil mit Hotspot Configuration und Access Wi-Fi Information. Der Release-Workflow übernimmt beide freigegebenen Entitlements und prüft nach dem IPA-Export deren tatsächliche Codesign-Signatur sowie die unveränderte App-ID. Ein veraltetes Profil blockiert die Veröffentlichung statt unbemerkt eine eingeschränkte Version zu installieren.
+- Automatischer WLAN-Beitritt verwendet weiterhin die vorhandene native DJI-Verbindung. Erstmalige iOS-Systembestätigung, tatsächliche WLAN-Wiederverbindung und Hardwaretest bleiben erforderlich.
+
+
 ## Real Video: eigene aufgezeichnete Fahrten direkt nachfahren
 
 - Real Video öffnet eine nach Fahrt gruppierte Bibliothek eigener GPS-Fahrten mit den zugehörigen gespeicherten Videos. Datum, Fahrtdistanz, Clipanzahl und verfügbare Videodauer. Auswahl lädt die GPX-Strecke und das verknüpfte Video automatisch; manueller Dateiimport bleibt ein separater Ausweichweg.
