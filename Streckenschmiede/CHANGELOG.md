@@ -1,5 +1,12 @@
 # BikeXercise – Changelog
 
+## Store-Reparatur nach Repository-Umbenennung
+
+- Build 311 war korrekt signiert, sein OTA-Manifest zeigte aufgrund der laufenden Repository-Umbenennung noch auf den alten Pages-Pfad. Einmalige Wiederveröffentlichung derselben IPA, mit exakt dem im erfolgreichen Signaturbuild bestätigten SHA-256, ohne neue Kompilierung.
+- Statischer, direkt anklickbarer Installationslink und optionaler IPA-Download aus dem verifizierten Release; kein JavaScript-Gating mehr. Versionsspezifisches Manifest verhindert veraltete Cache-Zuordnungen. Künftige Builds fragen die tatsächliche Pages-URL ab.
+- Originales blau-graues Straßen-X im Wortzeichen, unverändertes App-Icon und zentraler Downloadbutton. Apple-Bundle-ID und signierte WLAN-Entitlements bleiben unverändert.
+
+
 ## BikeXercise: neue Installationsseite und Build-Branding
 
 - Minimalistischer responsiver Onepager mit originalem X-Logo, dunklem Hintergrund und großem, vertikal und horizontal zentriertem Installationsbutton. Freigabe erst nach erfolgreicher Prüfung der veröffentlichten Release-Datei und des dazu passenden OTA-Manifests. Keine veralteten Feature-Listen, leeren Links oder Platzhalter-Downloads.

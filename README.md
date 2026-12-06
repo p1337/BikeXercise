@@ -1,6 +1,6 @@
 # BikeXercise
 
-**[iPhone installieren](https://p1337.github.io/meshtastic-backend/)** · Signierte Ad-hoc-Version.
+**[iPhone installieren](https://p1337.github.io/BikeXercise/)** · Signierte Ad-hoc-Version.
 
 Native Fahrrad-App für iPhone, später optional tvOS. Kostenlos nutzbare Lösungen, keine Abos.
 
@@ -209,7 +209,7 @@ keine reale iPhone-/Action-5-Pro-/OSM-/GPX-/TCX-/CSV-/FIT-App-zu-App-/
 DJI-Mimo-/Steigungs-/
 Abweichungs-/Haptik-/Audio-/iCloud-/Headset-/Display-Akku-/Click-/D100-Abnahme.
 
-Der Store soll unter [p1337.github.io/meshtastic-backend](https://p1337.github.io/meshtastic-backend/) erreichbar sein. Die Datei `index.html` im Branch allein veröffentlicht **keine** App.
+Der Store soll unter [p1337.github.io/meshtastic-backend](https://p1337.github.io/BikeXercise/) erreichbar sein. Die Datei `index.html` im Branch allein veröffentlicht **keine** App.
 
 ### Bestehende Environment-Secrets
 

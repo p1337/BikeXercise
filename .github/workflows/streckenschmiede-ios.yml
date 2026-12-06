@@ -22,6 +22,11 @@ concurrency:
 
 jobs:
   build-signed-ipa:
+    # The one-time store migration reuses an already signed IPA.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[store-repair-311]')
+    permissions:
+      contents: read
+      pages: read
     runs-on: macos-15-intel
     timeout-minutes: 90
     environment: apple-signing
@@ -43,6 +48,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
         with:
           persist-credentials: false
+      - name: Resolve live GitHub Pages URL
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Use selected Xcode
         run: xcodebuild -version
       - name: Install XcodeGen
@@ -451,6 +459,7 @@ jobs:
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
       - name: Verify Apple signature and package OTA store
         env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
           BIKEXERCISE_BUNDLE_ID: ${{ steps.provision.outputs.bundle_id }}
           TEAM_ID: ${{ steps.provision.outputs.team_id }}
           PROFILE_UUID: ${{ steps.provision.outputs.profile_uuid }}
@@ -485,7 +494,7 @@ jobs:
                   raise ValueError("Exported app is missing required Wi-Fi capability: " + key)
           print("Verified Apple Distribution signature, embedded OTA profile and both signed Wi-Fi entitlements.")
           PY
-          python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "https://${GITHUB_REPOSITORY%%/*}.github.io/${GITHUB_REPOSITORY#*/}/"
+          python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "${PAGES_BASE_URL%/}/"
           if [ -f "$RUNNER_TEMP/ui/outdoor.png" ]; then cp "$RUNNER_TEMP/ui/outdoor.png" "$RUNNER_TEMP/site/ui-outdoor.png"; fi
       - name: Upload verified signed IPA and OTA files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24

@@ -17,7 +17,8 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
+from publish_store import publish_store
 
 EXPECTED_BUNDLE_ID = os.environ.get("BIKEXERCISE_BUNDLE_ID", os.environ.get("STRECKENSCHMIEDE_BUNDLE_ID", "de.p1337.LoRaLab"))
 
@@ -94,45 +95,15 @@ def build_release(ipa: Path, store_html: Path, output: Path, base_url: str) -> N
     output.mkdir(parents=True, exist_ok=True)
     ipa_name = f"BikeXercise-{version}-{build}.ipa"
     shutil.copyfile(ipa, output / ipa_name)
-    shutil.copyfile(store_html, output / "index.html")
     icon = store_html.parent.parent / "Sources" / "Assets.xcassets" / "AppIcon.appiconset" / "app-icon-1024.png"
     if not icon.is_file():
         fail("BikeXercise app icon is missing")
     shutil.copyfile(icon, output / "app-icon.png")
-    ipa_url = urljoin(base_url, ipa_name)
-    manifest = {
-        "items": [{
-            "assets": [{"kind": "software-package", "url": ipa_url}],
-            "metadata": {
-                "bundle-identifier": EXPECTED_BUNDLE_ID,
-                "bundle-version": version,
-                "kind": "software",
-                "title": "BikeXercise",
-            },
-        }],
-    }
-    with (output / "manifest.plist").open("wb") as dest:
-        plistlib.dump(manifest, dest)
     sha256 = hashlib.sha256((output / ipa_name).read_bytes()).hexdigest()
-    release = {
-        "ready": True,
-        "version": version,
-        "build": build,
-        "bundleId": EXPECTED_BUNDLE_ID,
-        "manifest": "manifest.plist",
-        "sha256": sha256,
-        "publishedAt": datetime.now(timezone.utc).isoformat(),
-    }
-    (output / "release.json").write_text(
-        json.dumps(release, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    # Postconditions: all URLs point to actual files and refer to our own app.
-    for name in ("index.html", "manifest.plist", "release.json", "app-icon.png", ipa_name):
-        if not (output / name).is_file():
-            fail(f"Release is incomplete: {name}")
+    publish_store(output, store_html, base_url, version=version, build=build,
+                  bundle_id=EXPECTED_BUNDLE_ID, expected_sha256=sha256)
     print(f"Verified signed OTA release: {EXPECTED_BUNDLE_ID} {version} ({build})")
     print(f"IPA SHA-256: {sha256}")
-    print(f"Manifest: {urljoin(base_url, 'manifest.plist')}")
 
 
 if __name__ == "__main__":

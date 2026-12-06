@@ -20,7 +20,12 @@ main{position:relative;isolation:isolate;display:grid;grid-template-rows:minmax(
 .brand{align-self:end;display:flex;flex-direction:column;align-items:center;padding-bottom:clamp(26px,5vh,58px);width:100%}
 .icon{width:clamp(88px,15vw,128px);height:auto;aspect-ratio:1;display:block;border-radius:24%;margin-bottom:clamp(18px,4vh,30px);background:white;box-shadow:0 0 0 1px rgba(255,255,255,.18),0 16px 70px rgba(8,126,250,.24),0 28px 80px rgba(0,0,0,.4)}
 h1{font-size:clamp(38px,9.2vw,86px);font-weight:800;line-height:1.05;letter-spacing:-.065em;margin:0}
-h1 span{color:#3595ff}
+h1{display:flex;align-items:center;justify-content:center;white-space:nowrap;gap:.015em;font-size:clamp(34px,8.5vw,82px);letter-spacing:-.055em}
+.wordmark-x{display:block;width:1.04em;height:1.08em;flex:none;overflow:visible;margin:0 -.025em;filter:drop-shadow(0 3px 8px rgba(8,126,250,.12))}
+.direct-download{color:var(--muted);font-size:12px;text-underline-offset:3px}
+.direct-download:hover{color:var(--white)}
+@media(max-width:350px){h1{font-size:31px}}
+@media(max-width:290px){h1{font-size:27px}}
 .tagline{margin:12px 0 0;font-size:clamp(16px,3.3vw,22px);line-height:1.4;color:var(--muted);font-weight:500;letter-spacing:-.025em}
 .action{width:min(100%,336px);align-self:center}
 .install{display:flex;justify-content:center;align-items:center;gap:12px;min-height:66px;padding:18px 22px;width:100%;border:1px solid rgba(255,255,255,.17);border-radius:22px;background:linear-gradient(150deg,#ffb364,#ff9225 65%,#fa7900);color:#161009;box-shadow:0 12px 50px rgba(255,132,22,.27),0 1px 0 rgba(255,255,255,.35) inset;text-decoration:none;font-size:19px;font-weight:780;letter-spacing:-.025em;transition:transform .18s ease,box-shadow .18s ease;-webkit-tap-highlight-color:transparent}
@@ -49,80 +54,33 @@ h1 span{color:#3595ff}
 <main>
 <header class="brand">
 <img class="icon" src="app-icon.png" alt="" width="128" height="128">
-<h1>Bike<span>X</span>ercise</h1>
+<h1 aria-label="BikeXercise"><span>Bike</span><svg class="wordmark-x" viewBox="260 375 600 510" aria-hidden="true" focusable="false">
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 352 798 C 444 799 467 754 559 626 S 653 483 751 484" stroke="#606A73" stroke-width="50"/>
+    <path d="M 352 798 C 444 799 467 754 559 626 S 653 483 751 484" stroke="#FFFFFF" stroke-width="9" stroke-dasharray="23 25" stroke-dashoffset="17"/>
+    <path d="M 372 487 C 452 487 477 522 555 625 S 663 794 759 794" stroke="#087EFA" stroke-width="50"/>
+    <path d="M 372 487 C 452 487 477 522 555 625 S 663 794 759 794" stroke="#FFFFFF" stroke-width="9" stroke-dasharray="23 25" stroke-dashoffset="6"/>
+  </g>
+  <g transform="translate(346 434)" fill="#087EFA"><path d="M0 61 C-8 52 -35 15 -35 0 C-35 -20 -19 -35 0 -35 C19 -35 35 -20 35 0 C35 15 8 52 0 61 Z" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/><circle r="17" fill="#FFFFFF"/></g>
+  <g transform="translate(783 429)" fill="#606A73"><path d="M0 61 C-8 52 -35 15 -35 0 C-35 -20 -19 -35 0 -35 C19 -35 35 -20 35 0 C35 15 8 52 0 61 Z" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/><circle r="17" fill="#FFFFFF"/></g>
+  <g transform="translate(317 805)" fill="#606A73"><path d="M0 61 C-8 52 -35 15 -35 0 C-35 -20 -19 -35 0 -35 C19 -35 35 -20 35 0 C35 15 8 52 0 61 Z" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/><circle r="17" fill="#FFFFFF"/></g>
+  <g transform="translate(803 803)" fill="#087EFA"><path d="M0 61 C-8 52 -35 15 -35 0 C-35 -20 -19 -35 0 -35 C19 -35 35 -20 35 0 C35 15 8 52 0 61 Z" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/><circle r="17" fill="#FFFFFF"/></g>
+</svg><span>ercise</span></h1>
 <p class="tagline">Ride your ride.</p>
 </header>
 <div class="action">
-<a id="install" class="install" aria-disabled="true" tabindex="-1">
+<a id="install" class="install" @@INSTALL_ATTRIBUTES@@>
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-<span id="install-label">Version wird geprüft …</span>
+<span id="install-label">@@INSTALL_LABEL@@</span>
 </a>
 </div>
 <footer class="details">
-<p id="version" aria-live="polite">iPhone · Beta</p>
+<p id="version">@@VERSION_LABEL@@</p>
 <p>Für freigegebene iPhones · In Safari öffnen</p>
-<p id="state" role="status" hidden></p>
-<noscript>JavaScript wird für die Installationsprüfung benötigt.</noscript>
+<p>@@DIRECT_DOWNLOAD@@</p>
 </footer>
 </main>
-<script>
-(() => {
-"use strict";
-const install=document.getElementById("install"), label=document.getElementById("install-label"),
-      version=document.getElementById("version"), state=document.getElementById("state");
-const directory=new URL("./", location.href);
 
-function safeReleaseURL(value) {
-  if(typeof value!=="string"||!value) throw new Error("Missing release URL");
-  const url=new URL(value,directory);
-  if(url.protocol!=="https:"||url.origin!==directory.origin||!url.pathname.startsWith(directory.pathname)||url.username||url.password)
-    throw new Error("Invalid release URL");
-  return url;
-}
-
-function plistValue(dict,key) {
-  if(!dict||dict.localName!=="dict") return null;
-  for(const child of dict.children)
-    if(child.localName==="key"&&child.textContent===key) return child.nextElementSibling;
-  return null;
-}
-
-async function loadRelease() {
-  const releaseURL=new URL("release.json",directory);
-  releaseURL.searchParams.set("t",String(Date.now()));
-  const response=await fetch(releaseURL.href,{cache:"no-store"});
-  if(!response.ok) throw new Error("No published release");
-  const release=await response.json();
-  if(release.ready!==true||typeof release.version!=="string"||!/^\d+(?:\.\d+){1,3}$/.test(release.version)||
-     !/^\d+$/.test(String(release.build))||typeof release.bundleId!=="string"||!release.bundleId)
-    throw new Error("Unverified release");
-  const manifest=safeReleaseURL(release.manifest);
-  if(!manifest.pathname.endsWith(".plist")) throw new Error("Invalid manifest type");
-  manifest.searchParams.set("v",String(release.build));
-  const manifestResponse=await fetch(manifest.href,{cache:"no-store"});
-  if(!manifestResponse.ok) throw new Error("Manifest unavailable");
-  const xml=new DOMParser().parseFromString(await manifestResponse.text(),"application/xml");
-  if(xml.querySelector("parsererror")||xml.documentElement.localName!=="plist") throw new Error("Invalid manifest");
-  const item=plistValue(xml.documentElement.firstElementChild,"items")?.firstElementChild;
-  const metadata=plistValue(item,"metadata"),assets=plistValue(item,"assets");
-  const packageAsset=assets&&Array.from(assets.children).find(asset=>plistValue(asset,"kind")?.textContent==="software-package");
-  if(plistValue(metadata,"bundle-identifier")?.textContent!==release.bundleId||
-     plistValue(metadata,"bundle-version")?.textContent!==release.version||
-     plistValue(metadata,"kind")?.textContent!=="software"||
-     !safeReleaseURL(plistValue(packageAsset,"url")?.textContent).pathname.endsWith(".ipa"))
-    throw new Error("Manifest does not match release");
-  install.href="itms-services://?action=download-manifest&url="+encodeURIComponent(manifest.href);
-  install.removeAttribute("aria-disabled");
-  install.removeAttribute("tabindex");
-  label.textContent="Jetzt installieren";
-  version.textContent="iPhone · Version "+release.version;
-}
-loadRelease().catch(()=>{
-  label.textContent="Derzeit nicht verfügbar";
-  state.textContent="Bitte die Seite später erneut öffnen.";
-  state.hidden=false;
-});
-})();
-</script>
 </body>
 </html>
