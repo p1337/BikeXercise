@@ -134,6 +134,13 @@ private struct ValhallaRouteRequest: Encodable {
         let lat: Double
         let lon: Double
         let type = "break"
+        let heading: Int?
+        let headingTolerance: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case lat, lon, type, heading
+            case headingTolerance = "heading_tolerance"
+        }
     }
 
     struct CostingOptions: Encodable {
@@ -180,15 +187,26 @@ enum ValhallaRouteCodec {
         stops: [RoutePoint],
         profile: BicycleRoutingProfile,
         bikeKind: BikeKind?,
-        alternateCount: Int
+        alternateCount: Int,
+        departureHeading: Double? = nil
     ) throws -> Data {
         guard (2...(RideRoutePlan.maximumIntermediatePoints + 2)).contains(stops.count),
               stops.allSatisfy(isValidPoint),
               (0...2).contains(alternateCount) else {
             throw ValhallaEndpointPolicy.routingError("Ungültige Routenpunkte oder Alternativen.", code: 2)
         }
+        let heading = departureHeading.flatMap { value -> Int? in
+            guard value.isFinite else { return nil }
+            let wrapped = (value.truncatingRemainder(dividingBy: 360) + 360)
+                .truncatingRemainder(dividingBy: 360)
+            return Int(wrapped.rounded()) % 360
+        }
         let request = ValhallaRouteRequest(
-            locations: stops.map { .init(lat: $0.latitude, lon: $0.longitude) },
+            locations: stops.enumerated().map { index, point in
+                .init(lat: point.latitude, lon: point.longitude,
+                      heading: index == 0 ? heading : nil,
+                      headingTolerance: index == 0 && heading != nil ? 60 : nil)
+            },
             costingOptions: .init(bicycle: .init(
                 bicycleType: ValhallaBicycleType.from(bikeKind).rawValue,
                 useRoads: profile.useRoads,

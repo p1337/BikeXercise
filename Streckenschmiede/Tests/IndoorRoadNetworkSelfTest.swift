@@ -73,6 +73,25 @@ enum IndoorRoadNetworkSelfTest {
         }
         expect(!IndoorRouteCommitPolicy.permitsBranchReplacement(requested: .straight, explicitInput: true, candidate: .right),
                "explicit straight cannot be overridden by a planned right turn")
+        expect(IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: 144) >= 1_200,
+               "a 144 km/h demo needs at least 30 seconds of committed road")
+        expect(IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: 0) == 260,
+               "standstill retains a modest buffer")
+        let goal = CLLocationCoordinate2D(latitude: 48.003, longitude: 9)
+        let farEast = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.006)
+        let farNorth = CLLocationCoordinate2D(latitude: 48.003, longitude: 9.006)
+        let rejoin = [east, farEast, farNorth, north, junction, goal]
+        expect(IndoorRouteCommitPolicy.validGoalContinuation(prefix: route, candidate: rejoin, goal: goal),
+               "a forward detour may legally rejoin or cross earlier roads")
+        expect(!IndoorRouteCommitPolicy.validGoalContinuation(prefix: route,
+               candidate: [east, junction, goal], goal: goal),
+               "an immediate return along the selected branch must not override the turn")
+        expect(!IndoorRouteCommitPolicy.validGoalContinuation(prefix: route,
+               candidate: [junction, goal], goal: goal),
+               "a disconnected continuation cannot be installed")
+        expect(!IndoorRouteCommitPolicy.validGoalContinuation(prefix: route,
+               candidate: [east, farEast], goal: goal),
+               "a route that ends before the destination is not complete")
         let lockedTail = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.004)
         let extendedRoute = IndoorRouteCommitPolicy.appendContinuation(
             current: route, requestedPrefix: route, start: east,

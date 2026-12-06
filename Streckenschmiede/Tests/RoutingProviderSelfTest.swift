@@ -75,6 +75,18 @@ struct RoutingProviderSelfTest {
         routingExpect(options?["use_roads"] as? Double == 0.05, "cycleway road weight")
         routingExpect(options?["use_primary"] == nil, "unsupported motor-scooter option must not be sent")
 
+        let directedData = try ValhallaRouteCodec.requestData(
+            stops: stops, profile: .balanced, bikeKind: .gravel, alternateCount: 2,
+            departureHeading: -90
+        )
+        let directed = try JSONSerialization.jsonObject(with: directedData) as? [String: Any]
+        let locations = directed?["locations"] as? [[String: Any]]
+        routingExpect(locations?.first?["heading"] as? Int == 270, "normalized departure heading")
+        routingExpect(locations?.first?["heading_tolerance"] as? Int == 60, "departure tolerance")
+        routingExpect(locations?.last?["heading"] == nil, "no heading constraint at goal")
+        let ordinaryLocations = json?["locations"] as? [[String: Any]]
+        routingExpect(ordinaryLocations?.first?["heading"] == nil, "ordinary requests stay unchanged")
+
         let threeStops = stops + [RoutePoint(latitude: 48.84, longitude: 9.28)]
         let multipointData = try ValhallaRouteCodec.requestData(
             stops: threeStops,

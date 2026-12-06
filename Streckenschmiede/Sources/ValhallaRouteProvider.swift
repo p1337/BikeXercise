@@ -60,13 +60,15 @@ struct ValhallaRouteProvider {
         destinationName: String,
         profile: BicycleRoutingProfile,
         bikeKind: BikeKind?,
-        alternateCount: Int
+        alternateCount: Int,
+        departureHeading: Double? = nil
     ) async throws -> [RideRoutePlan] {
         let body = try ValhallaRouteCodec.requestData(
             stops: stops,
             profile: profile,
             bikeKind: bikeKind,
-            alternateCount: alternateCount
+            alternateCount: alternateCount,
+            departureHeading: departureHeading
         )
         let cacheKey = endpoint.absoluteString + "\n" + (String(data: body, encoding: .utf8) ?? "")
         if let cached = await ValhallaRequestGate.shared.cachedData(for: cacheKey) {

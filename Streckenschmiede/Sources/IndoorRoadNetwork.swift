@@ -92,6 +92,59 @@ enum IndoorRouteCommitPolicy {
         }
     }
 
+    /// Maintain enough already-confirmed road for a routing request. At
+    /// cycling speed the buffer stays modest; fast demo rides need more.
+    static func guidedBufferMeters(speedKmh: Double) -> Double {
+        let metersPerSecond = speedKmh.isFinite ? max(0, speedKmh) / 3.6 : 0
+        return min(1800, max(260, metersPerSecond * 30 + 100))
+    }
+
+    private static func bearing(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        let radians = Double.pi / 180
+        let lat1 = a.latitude * radians, lat2 = b.latitude * radians
+        let lon = (b.longitude - a.longitude) * radians
+        return atan2(sin(lon) * cos(lat2),
+                     cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(lon)) / radians
+    }
+
+    /// Check only the immediate join and departure. A route may legitimately
+    /// rejoin a road ridden earlier, cross its own geometry or contain a
+    /// hairpin farther ahead. Rejecting those globally traps guided rides.
+    static func validGoalContinuation(prefix: [CLLocationCoordinate2D],
+                                      candidate: [CLLocationCoordinate2D],
+                                      goal: CLLocationCoordinate2D) -> Bool {
+        guard prefix.count > 1, candidate.count > 1,
+              let endpoint = prefix.last, let first = candidate.first, let last = candidate.last,
+              candidate.allSatisfy({ CLLocationCoordinate2DIsValid($0) }),
+              IndoorDeadEndRecovery.distance(first, endpoint) <= 25,
+              IndoorDeadEndRecovery.distance(last, goal) <= 35 else { return false }
+        let incoming = Array(prefix.suffix(300).reversed())
+        let incomingLength = zip(incoming, incoming.dropFirst()).reduce(0.0) {
+            $0 + IndoorDeadEndRecovery.distance($1.0, $1.1)
+        }
+        let outgoingLength = zip(candidate, candidate.dropFirst()).reduce(0.0) {
+            $0 + IndoorDeadEndRecovery.distance($1.0, $1.1)
+        }
+        guard incomingLength > 0.3, outgoingLength > 0.3 else { return false }
+        let sample = min(8, incomingLength, outgoingLength)
+        if let before = coordinate(on: incoming, at: sample),
+           let after = coordinate(on: candidate, at: sample) {
+            let from = bearing(before, endpoint), to = bearing(first, after)
+            let delta = abs((to - from + 540).truncatingRemainder(dividingBy: 360) - 180)
+            // A near-180-degree departure is an unwanted immediate reversal.
+            if delta > 155 { return false }
+        }
+        // Confirm that the initial meters do not simply trace back the same
+        // road. Do not compare the rest of the route to historical points.
+        let checks = [10.0, 20, 30].filter { $0 <= min(incomingLength, outgoingLength) }
+        if checks.count >= 2 && checks.allSatisfy({ offset in
+            guard let before = coordinate(on: incoming, at: offset),
+                  let after = coordinate(on: candidate, at: offset) else { return false }
+            return IndoorDeadEndRecovery.distance(before, after) < 6
+        }) { return false }
+        return true
+    }
+
     static func sameRoute(_ lhs: [CLLocationCoordinate2D], _ rhs: [CLLocationCoordinate2D]) -> Bool {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy {
             $0.0.latitude == $0.1.latitude && $0.0.longitude == $0.1.longitude

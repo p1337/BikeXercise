@@ -92,6 +92,8 @@ struct IndoorWorldView: View {
     @State private var continuationSide = 0.0
     @State private var continuationWide = false
     @State private var lastContinuationAttempt = Date.distantPast
+    @State private var continuationFailure: String?
+    @State private var continuationFailures = 0
     private struct TurnOption: Identifiable {
         let junction: IndoorRoadNetwork.Junction
         let branch: IndoorRoadNetwork.Branch
@@ -1160,6 +1162,7 @@ struct IndoorWorldView: View {
         recoveryUntil = nil; recoveryJunctionID = nil
         lastRecoveryAttempt = .distantPast
         lastContinuationAttempt = .distantPast
+        continuationFailure = nil; continuationFailures = 0
         cancelTurnFallback()
         cancelFreeRoute()
         cancelJunctionPreload()
@@ -1280,13 +1283,18 @@ struct IndoorWorldView: View {
         preparedJunctionID = junction.id
         preparedJunctionHeading = junction.approachHeading
         let destination = activeRideDestination
-        let targetLength = destination == nil ? 1_150.0 : 260.0
+        let targetLength = destination == nil ? 1_150.0 :
+            IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed)
         for direction in [IndoorTurnDirection.left, .right] {
             guard let local = network.bufferedBranch(at: junction, direction: direction,
                                                      length: targetLength) else { continue }
             preparedJunctionBranches[direction] = PreparedJunctionBranch(
                 coordinates: local.coordinates, reachesDestination: false)
         }
+        // For a guided ride, the selected branch is committed immediately
+        // and receives one dedicated goal request. Do not queue speculative
+        // requests for both exits immediately before cancelling them.
+        guard destination == nil else { return }
         let initial = preparedJunctionBranches
         let generation = junctionPreloadGeneration
         let ridden = Array(detourHistory.suffix(300)) + Array(riddenHUD.suffix(100))
@@ -1621,7 +1629,7 @@ struct IndoorWorldView: View {
                 if let straight {
                     if confirmExistingOSMBranch(straight, junctionID: junction.id, future: future, along: along) { return }
                     let branch = network?.bufferedBranch(at: junction, branch: straight,
-                        length: hasRideDestination ? 260 : 1150) ?? straight
+                        length: hasRideDestination ? IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed) : 1150) ?? straight
                     pendingTurn = 0
                     if commitRoadBranch(branch, junctionID: junction.id, from: rider) {
                         straightRequested = false
@@ -1663,7 +1671,7 @@ struct IndoorWorldView: View {
                 if confirmExistingOSMBranch(selected.branch, junctionID: selected.junction.id,
                                             future: future, along: along) { return }
                 let branch = network?.bufferedBranch(at: selected.junction,
-                    branch: selected.branch, length: hasRideDestination ? 260 : 1150) ?? selected.branch
+                    branch: selected.branch, length: hasRideDestination ? IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed) : 1150) ?? selected.branch
                 if commitRoadBranch(branch, junctionID: selected.junction.id, from: rider) {
                     selectedTurnID = nil
                     message = ""
@@ -1700,7 +1708,12 @@ struct IndoorWorldView: View {
         // A new explicit input supersedes any previous continuation.
         // Old async routing is cancelled atomically after the new path is valid.
         let prepared = preparedBranch(for: branch, junctionID: junctionID)
-        let chosenGeometry = prepared?.coordinates ?? branch.coordinates
+        let chosenGeometry: [CLLocationCoordinate2D]
+        if let prepared, prepared.reachesDestination || roadLength(prepared.coordinates) >= roadLength(branch.coordinates) {
+            chosenGeometry = prepared.coordinates
+        } else {
+            chosenGeometry = branch.coordinates
+        }
         let junctionAlong = flightRouteAlong + max(0, branch.distanceAhead)
         guard let projectedJunction = coordinateAtDistance(junctionAlong),
               meterDistance(projectedJunction, branch.junction) <= 20,
@@ -1730,8 +1743,9 @@ struct IndoorWorldView: View {
 
         let destination = activeRideDestination
         let alreadyRoutedToGoal: Bool
-        if let destination, let end = path.last, prepared?.reachesDestination == true {
-            alreadyRoutedToGoal = meterDistance(end, destination) <= 35
+        if let destination, let end = path.last {
+            alreadyRoutedToGoal = meterDistance(end, destination) <= 20 ||
+                (prepared?.reachesDestination == true && meterDistance(end, destination) <= 35)
         } else {
             alreadyRoutedToGoal = false
         }
@@ -1755,6 +1769,7 @@ struct IndoorWorldView: View {
         continuationWide = wide
         continuationPending = destination != nil && !alreadyRoutedToGoal
         lastContinuationAttempt = .distantPast
+        continuationFailure = nil; continuationFailures = 0
         points = path
         index = 0; carry = 0
         turnCompletionIndex = nil
@@ -1832,66 +1847,82 @@ struct IndoorWorldView: View {
                                          to destination: CLLocationCoordinate2D) {
         guard continuationTask == nil, continuationPending, points.count > 1 else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastContinuationAttempt) >= 8 else { return }
+        let cooldown = min(30.0, 3.0 * pow(2.0, Double(min(continuationFailures, 3))))
+        guard now.timeIntervalSince(lastContinuationAttempt) >= cooldown else { return }
         lastContinuationAttempt = now
         let generation = continuationGeneration
         let routeAtRequest = points
         let exitHeading = bearing(routeAtRequest[routeAtRequest.count - 2], endpoint)
-        let forbidden = Array(detourHistory.suffix(6000)) + sampledRoad(routeAtRequest)
         let side = continuationSide
         let wide = continuationWide
         let remainingDistance = meterDistance(endpoint, destination)
+        // The goal is immutable during retries. A manually selected branch
+        // is the only authorization to replace the preceding route.
         continuationTask = Task { @MainActor in
             defer { if continuationGeneration == generation { continuationTask = nil } }
-            var stopLists: [[CLLocationCoordinate2D]] = []
-            let goalBearing = bearing(endpoint, destination)
+            var stopLists: [([CLLocationCoordinate2D], Double?)] = [
+                ([endpoint, destination], exitHeading),
+                ([endpoint, destination], nil)
+            ]
             if remainingDistance > 400, abs(side) > 1 {
+                let goalBearing = bearing(endpoint, destination)
                 let middle = projected(endpoint, meters: remainingDistance * 0.5, bearing: goalBearing)
                 let offset = min(3000, max(180, remainingDistance * (wide ? 0.22 : 0.08)))
-                for factor in [1.0, 0.55] {
-                    stopLists.append([endpoint, projected(middle, meters: offset * factor,
-                                                          bearing: goalBearing + side), destination])
+                for factor in [0.55, 1.0] {
+                    stopLists.append(([endpoint, projected(middle, meters: offset * factor,
+                                                          bearing: goalBearing + side), destination], exitHeading))
                 }
             }
-            if !wide { stopLists.insert([endpoint, destination], at: 0) }
-            else { stopLists.append([endpoint, destination]) }
-            // All indoor continuations use OSM/Valhalla. Apple is only a
-            // map and imagery renderer, never a routing fallback.
-            for stops in stopLists {
-                guard !Task.isCancelled, continuationGeneration == generation else { return }
-                var alternatives: [[CLLocationCoordinate2D]] = []
-                if let provider = try? ValhallaRouteProvider(endpointString: localValhallaEndpoint),
-                   let plans = try? await provider.routes(
-                    stops: stops.map { RoutePoint(latitude: $0.latitude, longitude: $0.longitude) },
-                    destinationName: "Ziel", profile: BicycleRoutingProfile(rawValue: localRoutingProfile) ?? .balanced,
-                    bikeKind: nil, alternateCount: stops.count == 2 ? 2 : 0
-                   ) {
-                    alternatives = plans.map { plan in
-                        plan.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            var failure = "Keine vorwärts anschließende OSM-Route gefunden"
+            do {
+                let provider = try ValhallaRouteProvider(endpointString: localValhallaEndpoint)
+                for (stops, headingHint) in stopLists {
+                    guard !Task.isCancelled, continuationGeneration == generation else { return }
+                    let plans: [RideRoutePlan]
+                    do {
+                        plans = try await provider.routes(
+                            stops: stops.map { RoutePoint(latitude: $0.latitude, longitude: $0.longitude) },
+                            destinationName: "Ziel",
+                            profile: BicycleRoutingProfile(rawValue: localRoutingProfile) ?? .balanced,
+                            bikeKind: nil, alternateCount: stops.count == 2 ? 2 : 0,
+                            departureHeading: headingHint
+                        )
+                    } catch {
+                        guard !Task.isCancelled, continuationGeneration == generation else { return }
+                        failure = error.localizedDescription
+                        // A server or transport failure is not proof of a
+                        // dead end. Retry later rather than flooding it.
+                        if (error as? URLError) != nil { break }
+                        let ns = error as NSError
+                        if ns.code == 429 || (500...599).contains(ns.code) { break }
+                        continue
+                    }
+                    guard !Task.isCancelled, continuationGeneration == generation else { return }
+                    for plan in plans {
+                        let road = plan.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                        guard IndoorRouteCommitPolicy.validGoalContinuation(prefix: routeAtRequest,
+                                  candidate: road, goal: destination),
+                              let joined = IndoorRouteCommitPolicy.appendContinuation(
+                                  current: points, requestedPrefix: routeAtRequest, start: endpoint,
+                                  continuation: road, maximumJoinGap: 25) else { continue }
+                        // Same prefix, same live index/carry, same destination.
+                        // A later legitimate rejoin is not a forbidden U-turn.
+                        points = joined
+                        continuationPending = false
+                        continuationFailure = nil; continuationFailures = 0
+                        branchRecovery = nil
+                        resetRoutePanoramas(base: routeBaseMeters)
+                        message = ""
+                        return
                     }
                 }
-                guard !Task.isCancelled, continuationGeneration == generation else { return }
-                func isValid(_ road: [CLLocationCoordinate2D]) -> Bool {
-                    guard let first = road.first, let last = road.last,
-                          road.count > 1, meterDistance(first, endpoint) <= 25,
-                          meterDistance(last, destination) <= 35 else { return false }
-                    return detourIsForward([endpoint] + road, initialHeading: exitHeading, forbidden: forbidden)
-                }
-                let accepted = alternatives.first(where: isValid)
-                guard !Task.isCancelled, continuationGeneration == generation else { return }
-                if let accepted,
-                   let joined = IndoorRouteCommitPolicy.appendContinuation(
-                       current: points, requestedPrefix: routeAtRequest, start: endpoint,
-                       continuation: accepted, maximumJoinGap: 25) {
-                    points = joined
-                    continuationPending = false
-                    branchRecovery = nil
-                    resetRoutePanoramas(base: routeBaseMeters)
-                    message = ""
-                    return
-                }
+            } catch {
+                failure = error.localizedDescription
             }
-            message = "Weiterfahrt zum Ziel wird geprüft"
+            guard !Task.isCancelled, continuationGeneration == generation else { return }
+            continuationFailures += 1
+            continuationFailure = failure
+            message = "OSM-Zielroute: " + failure + " · Neuer Versuch"
         }
     }
 
@@ -2761,7 +2792,10 @@ struct IndoorWorldView: View {
                     carry = 0
                 } else if continuationPending {
                     carry = 0
-                    message = lockedRouteEndMessage()
+                    // A provisional buffer ending is not the destination.
+                    // Keep the session alive and show the actual retry state.
+                    message = continuationFailure.map { "OSM-Zielroute: " + $0 + " · Neuer Versuch" }
+                        ?? "OSM-Zielroute wird berechnet …"
                 } else if mode == .free && !guided, let p = points.last ?? freeCoordinate {
                     carry = 0
                     message = lockedRouteEndMessage()
