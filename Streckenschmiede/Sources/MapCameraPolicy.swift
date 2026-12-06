@@ -158,6 +158,50 @@ enum MapCameraPolicy {
 }
 
 
+/// Lifecycle and absolute geographic safety for the indoor chase camera.
+/// A bounded per-frame correction alone cannot prevent an integrator from
+/// wandering hundreds of kilometers after stale native map projections.
+enum IndoorResumePolicy {
+    static func simulationStep(elapsed: Double) -> Double {
+        // Integrate executed ticks only, never extrapolate a stale speed
+        // through a suspended timer's missing interval.
+        guard elapsed.isFinite, elapsed >= 0, elapsed <= 0.5 else { return 0 }
+        return min(0.25, elapsed)
+    }
+
+    static func cameraDistance(_ requested: Double) -> Double {
+        min(12_000, max(60, requested.isFinite ? requested : 112))
+    }
+
+    static func maximumOffset(distance: Double) -> Double {
+        max(30, cameraDistance(distance) * 0.85)
+    }
+
+    static func boundedOffset(east: Double, north: Double,
+                              distance: Double) -> (east: Double, north: Double) {
+        let magnitude = hypot(east, north)
+        guard magnitude.isFinite else { return (0, 0) }
+        let limit = maximumOffset(distance: distance)
+        guard magnitude > limit else { return (east, north) }
+        let factor = limit / magnitude
+        return (east * factor, north * factor)
+    }
+
+    static func requiresReanchor(frameGap: Double, riderMovement: Double,
+                                 previousOffset: Double?, nativeOffset: Double?,
+                                 nativeDistance: Double?, requestedDistance: Double) -> Bool {
+        let distance = cameraDistance(requestedDistance)
+        let limit = maximumOffset(distance: distance)
+        if !frameGap.isFinite || frameGap < 0 || frameGap > 0.5 { return true }
+        if !riderMovement.isFinite || riderMovement > max(50, distance * 0.6) { return true }
+        if let previousOffset, !previousOffset.isFinite || previousOffset > limit * 1.15 { return true }
+        if let nativeOffset, !nativeOffset.isFinite || nativeOffset > max(100, limit * 2) { return true }
+        if let nativeDistance, !nativeDistance.isFinite || nativeDistance <= 0 ||
+            nativeDistance > max(1_000, distance * 6) { return true }
+        return false
+    }
+}
+
 /// Indoor chase camera: no heading jitter inside a three-degree deadband,
 /// a bounded turn rate, and the central half of the actual screen as a
 /// horizontal tracking corridor. No marker coordinates are ever modified.

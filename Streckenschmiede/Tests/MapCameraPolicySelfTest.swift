@@ -15,6 +15,36 @@ private func mapCameraApproximatelyEqual(_ left: Double, _ right: Double) -> Boo
 @main
 enum MapCameraPolicySelfTest {
     static func main() {
+        // App switches must not create simulated distance or a world flyover.
+        mapCameraExpect(IndoorResumePolicy.simulationStep(elapsed: 2.5) == 0,
+            "suspension is not simulated distance")
+        mapCameraExpect(IndoorResumePolicy.simulationStep(elapsed: -2) == 0,
+            "out-of-order time is not simulated distance")
+        mapCameraExpect(mapCameraApproximatelyEqual(IndoorResumePolicy.simulationStep(elapsed: 1.0 / 30), 1.0 / 30),
+            "executed background ticks still advance normally")
+        let cameraRange = IndoorResumePolicy.maximumOffset(distance: 112)
+        var displacement = (east: 0.0, north: 0.0)
+        for _ in 0..<10_000 {
+            displacement = IndoorResumePolicy.boundedOffset(east: displacement.east + 50_000,
+                north: displacement.north + 50_000, distance: 112)
+            mapCameraExpect(hypot(displacement.east, displacement.north) <= cameraRange + 0.000001,
+                "even thousands of bad projections cannot walk the camera away")
+        }
+        let nonfinite = IndoorResumePolicy.boundedOffset(east: .infinity, north: .nan, distance: 112)
+        mapCameraExpect(nonfinite.east == 0 && nonfinite.north == 0,
+            "invalid terrain coordinates cannot corrupt the camera")
+        mapCameraExpect(IndoorResumePolicy.requiresReanchor(frameGap: 2.5, riderMovement: 0,
+            previousOffset: 10, nativeOffset: 10, nativeDistance: 112, requestedDistance: 112),
+            "returning from Control Center reanchors even when rider did not move")
+        mapCameraExpect(IndoorResumePolicy.requiresReanchor(frameGap: 1.0 / 30, riderMovement: 0,
+            previousOffset: 10, nativeOffset: 100_000, nativeDistance: 112, requestedDistance: 112),
+            "a restored native map hundreds of kilometers away must be replaced")
+        mapCameraExpect(IndoorResumePolicy.requiresReanchor(frameGap: 1.0 / 30, riderMovement: 0,
+            previousOffset: 10, nativeOffset: 10, nativeDistance: 100_000, requestedDistance: 112),
+            "an unexpectedly zoomed-out native map must be replaced")
+        mapCameraExpect(!IndoorResumePolicy.requiresReanchor(frameGap: 1.0 / 30, riderMovement: 5,
+            previousOffset: cameraRange, nativeOffset: cameraRange, nativeDistance: 112, requestedDistance: 112),
+            "normal motion at the correction limit must not reset")
         let viewport = CGSize(width: 390, height: 700)
         let preferred = CGPoint(x: 195, y: 545)
         for rect in [

@@ -9,6 +9,7 @@ struct IndoorWorldView: View {
     enum Mode: String { case route = "GPX-Streckenfahrt", free = "Freie Welt", video = "Real Video" }
     let mode: Mode
     @ObservedObject var sensors: SensorHub
+    @Environment(\.scenePhase) private var scenePhase
     var initialRouteURL: URL? = nil
     var recordedVideo: RecordedVideoTrainingSelection? = nil
     @State private var initialRouteLoaded = false
@@ -141,7 +142,8 @@ struct IndoorWorldView: View {
     @State private var cameraAngularVelocity = 0.0
     @State private var cameraLastUpdate: Date?
     @State private var smoothedZoom = 112.0
-    @State private var lastTick: Date?
+    @State private var lastTickUptime: TimeInterval?
+    @State private var cameraResumeRevision = 0
     @State private var traveledLine: [CLLocationCoordinate2D] = []
     @State private var lastLineIndex = -1
     private enum DemoKey: Hashable { case left, right, straight, uTurn, minus, plus, zoomIn, zoomOut }
@@ -319,7 +321,21 @@ struct IndoorWorldView: View {
                 await loadRecordedVideo(recordedVideo)
             }
         }
-        .onReceive(tick) { now in advance(now: now) }
+        .onReceive(tick) { _ in advance(now: Date()) }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            // A scene transition resets presentation, never the active ride.
+            lastTickUptime = ProcessInfo.processInfo.systemUptime
+            if fullscreen, mode != .video {
+                cameraHeading = nil
+                cameraAngularVelocity = 0
+                cameraLastUpdate = nil
+                smoothedCameraCenter = nil
+                smoothedZoom = IndoorResumePolicy.cameraDistance(chaseDistance * 4)
+                if let p = riderPosition ?? current { updateCamera(p) }
+                cameraResumeRevision &+= 1
+            }
+        }
         .onReceive(sensors.indoorClickEvents) { button in
             guard fullscreen else { return }
             if mode == .video {
@@ -435,7 +451,7 @@ struct IndoorWorldView: View {
         riderPosition = points.first
         if points.count > 1 { heading = bearing(points[0], points[1]) }
         routeError = false
-        lastTick = nil
+        lastTickUptime = nil
         lastVideoSync = .distantPast
         seekRealVideo(to: course.position(atMeters: 0).videoSeconds)
     }
@@ -451,7 +467,7 @@ struct IndoorWorldView: View {
             DispatchQueue.main.async {
                 guard videoSeekGeneration == generation else { return }
                 videoSeekInFlight = false
-                lastTick = Date()
+                lastTickUptime = ProcessInfo.processInfo.systemUptime
                 if !finished {
                     running = false
                     routeError = true
@@ -971,7 +987,8 @@ struct IndoorWorldView: View {
                         routeAlong: flightRouteAlong,
                         freeRide: mode == .free && !guided,
                         signalPaths: signalPaths,
-                        controlsTopFraction: flightControlsTopFraction)
+                        controlsTopFraction: flightControlsTopFraction,
+                        resumeRevision: cameraResumeRevision)
             .allowsHitTesting(false)
     }
 
@@ -2270,6 +2287,9 @@ struct IndoorWorldView: View {
             } else { riddenHUD.append(p) }
             if riddenHUD.count > 300 { riddenHUD.removeFirst(riddenHUD.count - 300) }
         }
+        // Position and history above continue to update when iOS runs the
+        // training session in the background. Camera smoothing does not.
+        guard scenePhase == .active else { return }
         let now = Date()
         let dt = min(0.15, max(1.0 / 120, now.timeIntervalSince(cameraLastUpdate ?? now)))
         cameraLastUpdate = now
@@ -2819,8 +2839,9 @@ struct IndoorWorldView: View {
 
     @State private var carry = 0.0
     private func advance(now: Date) {
-        let dt = min(0.25, max(0, now.timeIntervalSince(lastTick ?? now)))
-        lastTick = now
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let dt = IndoorResumePolicy.simulationStep(elapsed: uptime - (lastTickUptime ?? uptime))
+        lastTickUptime = uptime
         if mode == .video, let course = realVideoCourse {
             advanceRealVideo(course: course, now: now, dt: dt)
             return
