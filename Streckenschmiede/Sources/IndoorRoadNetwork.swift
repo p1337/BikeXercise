@@ -18,8 +18,9 @@ enum IndoorTurnDirection: Int, Hashable, CaseIterable {
 
     static func automatic(available: Set<Self>, hasDestination: Bool,
                           planned: Self?, randomRight: Bool) -> Self? {
-        // A displayed route is a commitment in free and guided rides.
-        // Missing OSM coverage is not permission to choose another exit.
+        // A guided ride follows its plan. A free ride always prefers
+        // a connected straight exit, never a random alternative.
+        if !hasDestination, available.contains(.straight) { return .straight }
         guard let planned, available.contains(planned) else { return nil }
         return planned
     }
@@ -107,17 +108,86 @@ enum IndoorRouteCommitPolicy {
                      cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(lon)) / radians
     }
 
-    /// Check only the immediate join and departure. A route may legitimately
-    /// rejoin a road ridden earlier, cross its own geometry or contain a
-    /// hairpin farther ahead. Rejecting those globally traps guided rides.
+    /// Preserve real geometry while limiting the temporary road buffer.
+    static func limitedPrefix(_ path: [CLLocationCoordinate2D], meters: Double) -> [CLLocationCoordinate2D] {
+        guard let first = path.first, meters.isFinite, meters > 0 else { return [] }
+        var result = [first]
+        var remaining = meters
+        for q in path.dropFirst() {
+            guard let last = result.last else { break }
+            let length = IndoorDeadEndRecovery.distance(last, q)
+            guard length.isFinite, length > 0.001 else { continue }
+            if length > remaining {
+                if remaining > 0.001, let end = coordinate(on: [last, q], at: remaining) {
+                    result.append(end)
+                }
+                break
+            }
+            result.append(q)
+            remaining -= length
+            if remaining <= 0.001 { break }
+        }
+        return result
+    }
+
+    static func departureMatches(_ path: [CLLocationCoordinate2D], heading: Double,
+                                 tolerance: Double = 65) -> Bool {
+        guard heading.isFinite, let first = path.first, path.count > 1 else { return false }
+        let length = zip(path, path.dropFirst()).reduce(0.0) {
+            $0 + IndoorDeadEndRecovery.distance($1.0, $1.1)
+        }
+        guard length > 0.25, let ahead = coordinate(on: path, at: min(5, length)) else { return false }
+        let angle = abs((bearing(first, ahead) - heading + 540).truncatingRemainder(dividingBy: 360) - 180)
+        return angle <= tolerance
+    }
+
+    /// The saved forward leg makes an immediate second reversal possible
+    /// even before one meter has been ridden in the first direction.
+    static func reversalPrefix(rider: CLLocationCoordinate2D, route: [CLLocationCoordinate2D],
+                               index: Int, previousForward: [CLLocationCoordinate2D],
+                               history: [CLLocationCoordinate2D], heading: Double,
+                               meters: Double) -> [CLLocationCoordinate2D] {
+        var path = [rider]
+        func append(_ coordinates: [CLLocationCoordinate2D]) {
+            for q in coordinates {
+                guard let last = path.last else { break }
+                if IndoorDeadEndRecovery.distance(last, q) > 0.15 { path.append(q) }
+            }
+        }
+        if route.indices.contains(index) { append(Array(route.prefix(index + 1).reversed())) }
+        if let anchor = path.last, let start = previousForward.first,
+           IndoorDeadEndRecovery.distance(anchor, start) < 0.3 {
+            append(previousForward)
+        }
+        if path.count < 2, let anchor = path.last,
+           let nearest = history.indices.reversed().first(where: {
+               IndoorDeadEndRecovery.distance(history[$0], anchor) <= 3
+           }) {
+            append(Array(history.prefix(nearest + 1).reversed()))
+        }
+        let limited = limitedPrefix(path, meters: meters)
+        return departureMatches(limited, heading: heading) ? limited : [rider]
+    }
+
+    /// Validate the join, not every road ridden earlier in the session.
     static func validGoalContinuation(prefix: [CLLocationCoordinate2D],
                                       candidate: [CLLocationCoordinate2D],
-                                      goal: CLLocationCoordinate2D) -> Bool {
-        guard prefix.count > 1, candidate.count > 1,
-              let endpoint = prefix.last, let first = candidate.first, let last = candidate.last,
+                                      goal: CLLocationCoordinate2D,
+                                      departureHeading: Double? = nil) -> Bool {
+        guard let last = candidate.last, IndoorDeadEndRecovery.distance(last, goal) <= 35 else { return false }
+        return validForwardConnection(prefix: prefix, candidate: candidate, departureHeading: departureHeading)
+    }
+
+    static func validForwardConnection(prefix: [CLLocationCoordinate2D],
+                                       candidate: [CLLocationCoordinate2D],
+                                       departureHeading: Double? = nil) -> Bool {
+        guard candidate.count > 1, let endpoint = prefix.last, let first = candidate.first,
               candidate.allSatisfy({ CLLocationCoordinate2DIsValid($0) }),
-              IndoorDeadEndRecovery.distance(first, endpoint) <= 25,
-              IndoorDeadEndRecovery.distance(last, goal) <= 35 else { return false }
+              IndoorDeadEndRecovery.distance(first, endpoint) <= 25 else { return false }
+        if prefix.count == 1 {
+            guard let departureHeading else { return false }
+            return departureMatches(candidate, heading: departureHeading, tolerance: 75)
+        }
         let incoming = Array(prefix.suffix(300).reversed())
         let incomingLength = zip(incoming, incoming.dropFirst()).reduce(0.0) {
             $0 + IndoorDeadEndRecovery.distance($1.0, $1.1)
@@ -556,6 +626,30 @@ struct IndoorRoadNetwork {
         }
     }
 
+    /// Only a graph-confirmed terminal, well inside the downloaded area,
+    /// may trigger an automatic reversal. Require a reversible incoming
+    /// edge and no other legal outgoing edge (even a very sharp turn).
+    func confirmedDeadEndReturn(at endpoint: CLLocationCoordinate2D,
+                                incomingHeading: Double) -> [CLLocationCoordinate2D]? {
+        guard incomingHeading.isFinite,
+              distance(center, endpoint) < max(100, coverageRadius - 120),
+              let terminal = nodes.min(by: { distance($0.value, endpoint) < distance($1.value, endpoint) }),
+              distance(terminal.value, endpoint) <= 2 else { return nil }
+        let edges = (outgoing[terminal.key] ?? []).filter {
+            guard let p = nodes[$0.to] else { return false }
+            return distance(terminal.value, p) > 0.3
+        }
+        guard Set(edges.map(\.to)).count == 1, let edge = edges.first,
+              let neighbor = nodes[edge.to],
+              (outgoing[edge.to] ?? []).contains(where: { $0.to == terminal.key }),
+              abs(delta(incomingHeading + 180, bearing(terminal.value, neighbor))) <= 55 else { return nil }
+        // Physical graph degree also excludes a one-way junction masquerading
+        // as a cul-de-sac because its other edges are incoming-only.
+        guard (neighbors[terminal.key]?.count ?? 0) == 1 else { return nil }
+        return distance(endpoint, terminal.value) > 0.15 ?
+            [endpoint, terminal.value, neighbor] : [endpoint, neighbor]
+    }
+
     /// Follow actual connected roads; recovery is handled by the ride.
     private func walk(from junction: Int64, first: Edge, length: Double) -> [CLLocationCoordinate2D] {
         guard let a = nodes[junction], let b = nodes[first.to] else { return [] }
@@ -572,7 +666,9 @@ struct IndoorRoadNetwork {
                       distance(last, p) > 0.2 else { return nil }
                 let turn = abs(delta(heading, bearing(last, p)))
                 guard turn < 145 else { return nil }
-                return (edge, p, turn + (edge.way == activeWay ? 0 : 7))
+                // A way ID must never make a side turn win over straight.
+                let straightPenalty = turn <= 35 ? 0.0 : 200.0
+                return (edge, p, straightPenalty + turn + (edge.way == activeWay ? 0 : 7))
             }
             let ordered = options.sorted {
                 abs($0.2 - $1.2) < 0.01 ? $0.0.to < $1.0.to : $0.2 < $1.2
@@ -580,7 +676,12 @@ struct IndoorRoadNetwork {
             let viable = ordered.count > 1 ? ordered.filter {
                 leadsBeyondEntrance(from: current, first: $0.0)
             } : ordered
-            guard let next = viable.first ?? ordered.first else { break }
+            // A legal straight road is the default even if it ends later.
+            // At a T prefer a connected through-road, not a random dead end.
+            let straight = ordered.first {
+                abs(delta(heading, bearing(last, $0.1))) <= 35
+            }
+            guard let next = straight ?? viable.first ?? ordered.first else { break }
             let segment = distance(last, next.1)
             heading = bearing(last, next.1)
             traveled += segment
@@ -683,7 +784,7 @@ struct IndoorRoadNetwork {
                 guard let endpoint = nodes[edge.to], distance(junction, endpoint) >= 0.3 else { continue }
                 let change = delta(approach, bearing(junction, endpoint))
                 guard let direction = IndoorTurnDirection.classify(change),
-                      leadsBeyondEntrance(from: id, first: edge) else { continue }
+                      direction == .straight || leadsBeyondEntrance(from: id, first: edge) else { continue }
                 candidates.append((edge, direction, abs(change - direction.command)))
             }
             candidates.sort {
@@ -751,7 +852,8 @@ struct IndoorRoadNetwork {
     /// Provisional rolling free-ride route. The decision at a T junction
     /// remains with the live controller; this only prepares road geometry.
     func forwardPath(from start: CLLocationCoordinate2D, heading: Double,
-                     length: Double = 1_000) -> [CLLocationCoordinate2D]? {
+                     length: Double = 1_000, maximumSnapDistance: Double = 10,
+                     maximumHeadingDelta: Double = 145) -> [CLLocationCoordinate2D]? {
         var best: (node: Int64, edge: Edge, snap: CLLocationCoordinate2D, score: Double)?
         // A long OSM way can have both vertices far from the virtual
         // rider. Evaluate its segment instead of requiring a nearby vertex.
@@ -765,8 +867,9 @@ struct IndoorRoadNetwork {
                 let t = min(1, max(0, (q.0 * v.0 + q.1 * v.1) / sq))
                 let error = hypot(q.0 - t * v.0, q.1 - t * v.1)
                 let angle = abs(delta(heading, bearing(a, b)))
-                guard error <= 10, angle < 145, (1 - t) * sqrt(sq) > 0.5 else { continue }
-                let score = error * 4 + angle * 0.15
+                guard error <= maximumSnapDistance, angle < maximumHeadingDelta,
+                      (1 - t) * sqrt(sq) > 0.5 else { continue }
+                let score = error * 4 + angle * 0.15 + (angle <= 35 ? 0 : 100)
                 if let old = best, old.score <= score { continue }
                 let snap = CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t,
                                                   longitude: a.longitude + (b.longitude - a.longitude) * t)

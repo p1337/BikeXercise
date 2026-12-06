@@ -94,6 +94,9 @@ struct IndoorWorldView: View {
     @State private var lastContinuationAttempt = Date.distantPast
     @State private var continuationFailure: String?
     @State private var continuationFailures = 0
+    @State private var reversalReturnPath: [CLLocationCoordinate2D] = []
+    @State private var automaticDeadEnds: [CLLocationCoordinate2D] = []
+    @State private var goalBufferEndpoints: [CLLocationCoordinate2D] = []
     private struct TurnOption: Identifiable {
         let junction: IndoorRoadNetwork.Junction
         let branch: IndoorRoadNetwork.Branch
@@ -736,7 +739,7 @@ struct IndoorWorldView: View {
             Map(position: $previewCamera, interactionModes: [.pan, .zoom]) {
                 if mode != .free || guided { MapPolyline(coordinates: points).stroke(.blue, lineWidth: 5) }
                 if let start = points.first ?? freeCoordinate { Marker("Start", systemImage: "circle.fill", coordinate: start).tint(.green) }
-                if (mode != .free || guided), let finish = points.last { Marker("Ziel", systemImage: "flag.checkered", coordinate: finish).tint(.orange) }
+                if let finish = activeRideDestination { Marker("Ziel", systemImage: "flag.checkered", coordinate: finish).tint(.orange) }
             }.frame(height: 245).clipShape(RoundedRectangle(cornerRadius: 16))
             HStack {
                 Label(mode == .free && !guided ? "Startpunkt bereit" : "Route bereit", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -1163,6 +1166,7 @@ struct IndoorWorldView: View {
         lastRecoveryAttempt = .distantPast
         lastContinuationAttempt = .distantPast
         continuationFailure = nil; continuationFailures = 0
+        reversalReturnPath = []; automaticDeadEnds = []; goalBufferEndpoints = []
         cancelTurnFallback()
         cancelFreeRoute()
         cancelJunctionPreload()
@@ -1244,8 +1248,10 @@ struct IndoorWorldView: View {
     private var hasRideDestination: Bool { mode == .route || guided }
 
     private var activeRideDestination: CLLocationCoordinate2D? {
-        continuationDestination ??
-            (hasRideDestination ? (guidedDestination ?? originalGuidedPath.last ?? points.last) : nil)
+        // The original resolved endpoint is independent of every temporary
+        // road buffer. A turn must never substitute points.last as the goal.
+        guard hasRideDestination else { return nil }
+        return originalGuidedPath.last ?? guidedDestination
     }
 
     private func cancelJunctionPreload() {
@@ -1385,6 +1391,7 @@ struct IndoorWorldView: View {
 
     private func signalTurn(_ direction: Double, wide: Bool = false) {
         guard mode != .video, fullscreen, recoveryUntil == nil else { return }
+        automaticDeadEnds = []
         let input = IndoorTurnDirection(command: direction)
         let previous = pendingTurn.map { IndoorTurnDirection(command: $0) }
         cancelDetourSelection()
@@ -1458,55 +1465,87 @@ struct IndoorWorldView: View {
     }
 
     private func manualUTurn() {
+        automaticDeadEnds = []
+        performUTurn(confirmedReturn: nil)
+    }
+
+    /// Reversals replace only future geometry, never the saved ride goal,
+    /// distance, elapsed time or the actual geographic rider position.
+    private func performUTurn(confirmedReturn: [CLLocationCoordinate2D]?) {
         guard fullscreen, mode != .video, let rider = riderPosition ?? current else { return }
-        var reverse = [rider]
-        if points.indices.contains(index) {
-            reverse = appendRoad(Array(points.prefix(index + 1).reversed()), to: reverse)
+        let destination = activeRideDestination
+        let reversedHeading = (heading + 180).truncatingRemainder(dividingBy: 360)
+        let buffer = IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed)
+        let forward = futureRoad(from: rider, horizon: max(buffer, 350))
+        var reverse: [CLLocationCoordinate2D]
+        if let confirmedReturn {
+            reverse = IndoorRouteCommitPolicy.limitedPrefix(confirmedReturn, meters: buffer)
+        } else {
+            reverse = IndoorRouteCommitPolicy.reversalPrefix(rider: rider,
+                route: points, index: index, previousForward: reversalReturnPath,
+                history: traveledRoadHistory, heading: reversedHeading, meters: buffer)
+            if roadLength(reverse) < 3,
+               let local = localRoadNetwork?.forwardPath(from: rider, heading: reversedHeading,
+                         length: buffer, maximumSnapDistance: 3, maximumHeadingDelta: 65),
+               IndoorRouteCommitPolicy.departureMatches(local, heading: reversedHeading) {
+                reverse = IndoorRouteCommitPolicy.limitedPrefix(local, meters: buffer)
+            }
         }
-        if let anchor = reverse.last,
-           let nearest = traveledRoadHistory.indices.reversed().first(where: {
-               meterDistance(traveledRoadHistory[$0], anchor) <= 6
-           }) {
-            reverse = appendRoad(Array(traveledRoadHistory.prefix(nearest + 1).reversed()), to: reverse)
-        }
-        if roadLength(reverse) < 8,
-           let local = localRoadNetwork?.forwardPath(from: rider, heading: heading + 180, length: 350) {
-            reverse = appendRoad(local, to: [rider])
-        }
-        guard reverse.count > 1, roadLength(reverse) >= 3 else {
-            message = "Noch kein bekannter Rückweg verfügbar."
-            return
-        }
+        if reverse.isEmpty { reverse = [rider] }
+        // Even if no local return leg exists yet, the original goal stays
+        // intact and Valhalla can calculate from the current point.
         cancelDetourSelection()
         clearTurnSignal()
         cancelJunctionPreload()
         cancelFreeRoute()
         continuationGeneration = UUID()
         continuationTask?.cancel(); continuationTask = nil
-        continuationPending = false
+        continuationDestination = destination
+        continuationPending = destination != nil
+        continuationSide = 0
+        continuationWide = false
+        lastContinuationAttempt = .distantPast
+        continuationFailure = nil; continuationFailures = 0
+        goalBufferEndpoints = []
         branchRecovery = nil
         recoveryUntil = nil; recoveryJunctionID = nil
         nearbyTurns = []; selectedTurnID = nil
         lastPassedJunction = nil
-        // Explicit reversal changes the destination of a guided ride.
-        // Automatic dead-end recovery leaves the destination unchanged.
-        if hasRideDestination {
-            guidedDestination = reverse.last
-            originalGuidedPath = reverse
-            originalProgressIndex = 0
-            continuationDestination = reverse.last
-            detourHistory = []
-        } else {
-            continuationDestination = nil
-        }
+        reversalReturnPath = IndoorRouteCommitPolicy.limitedPrefix(forward, meters: max(buffer, 350))
         points = reverse
         index = 0; carry = 0
-        heading = bearing(reverse[0], reverse[1])
+        heading = reversedHeading
+        if let next = reverse.dropFirst().first(where: { meterDistance($0, rider) > 0.3 }) {
+            heading = bearing(rider, next)
+        }
         traveledLine = []; lastLineIndex = -1
         resetRoutePanoramas(base: accumulated)
         lastJunctionCheck = .distantPast
-        message = "180°-Wende – zurück auf der gefahrenen Strecke"
+        message = confirmedReturn != nil ? "Sackgasse – Notwende" : "180°-Wende"
         updateCamera(rider)
+        if let endpoint = points.last {
+            if let destination {
+                prepareRoadContinuation(from: endpoint, to: destination)
+            } else {
+                extendRoad(from: endpoint)
+            }
+        }
+    }
+
+    /// Only actual arrival at a graph-confirmed terminal permits a not-turn.
+    /// A failed routing request or an unfinished buffer is never sufficient.
+    private func recoverConfirmedDeadEnd(at endpoint: CLLocationCoordinate2D) -> Bool {
+        guard mode != .video, running, points.count > 1,
+              meterDistance(riderPosition ?? endpoint, endpoint) <= 0.5,
+              !automaticDeadEnds.contains(where: { meterDistance($0, endpoint) <= 8 }),
+              activeRideDestination.map({ meterDistance($0, endpoint) > 35 }) ?? true,
+              let network = localRoadNetwork,
+              let returnPath = network.confirmedDeadEndReturn(at: endpoint,
+                  incomingHeading: bearing(points[points.count - 2], endpoint)) else { return false }
+        automaticDeadEnds.append(endpoint)
+        if automaticDeadEnds.count > 32 { automaticDeadEnds.removeFirst() }
+        performUTurn(confirmedReturn: returnPath)
+        return true
     }
 
     private func futureRoad(from rider: CLLocationCoordinate2D, horizon: Double = 320) -> [CLLocationCoordinate2D] {
@@ -1688,23 +1727,45 @@ struct IndoorWorldView: View {
             return
         }
 
-        // No input means follow the exact already-published polyline.
-        // Never synthesize a pending turn from OSM or a random T-junction.
+        // Guided: respect the published goal route. Free: correct the
+        // provisional buffer before a junction when straight is available.
+        // Never set a fake manual signal or choose a random side.
         turnHoldDistance = nil
         junctionWarning = false
         signalPaths = []
+        if mode == .free, !guided, let network {
+            for junction in upcoming {
+                guard junction.distanceAhead <= max(100, speed / 3.6 * 3),
+                      let straight = junction.allBranches.first(where: { $0.direction == .straight }) else { continue }
+                if IndoorRouteCommitPolicy.matchesDeparture(route: future,
+                        junctionAhead: straight.distanceAhead, branch: straight.coordinates) { continue }
+                let branch = network.bufferedBranch(at: junction, branch: straight, length: 1_150) ?? straight
+                // Do not automatically revisit a known terminal we just escaped.
+                if let end = branch.coordinates.last,
+                   automaticDeadEnds.contains(where: { meterDistance($0, end) <= 8 }) { continue }
+                if commitRoadBranch(branch, junctionID: junction.id, from: rider, automaticStraight: true) {
+                    return
+                }
+            }
+        }
     }
 
     @discardableResult
     private func commitRoadBranch(_ branch: IndoorRoadNetwork.Branch, junctionID: Int64?,
-                                  from rider: CLLocationCoordinate2D) -> Bool {
-        guard branch.coordinates.count > 1, !isRejected(branch),
-              recoveryUntil == nil,
-              let direction = pendingTurn,
-              IndoorRouteCommitPolicy.permitsBranchReplacement(
-                  requested: IndoorTurnDirection(command: direction),
-                  explicitInput: turnReferenceHeading != nil,
-                  candidate: branch.direction) else { return false }
+                                  from rider: CLLocationCoordinate2D, automaticStraight: Bool = false) -> Bool {
+        guard branch.coordinates.count > 1, !isRejected(branch), recoveryUntil == nil else { return false }
+        let direction: Double
+        if automaticStraight {
+            guard mode == .free, !guided, pendingTurn == nil, branch.direction == .straight else { return false }
+            direction = 0
+        } else {
+            guard let requested = pendingTurn,
+                  IndoorRouteCommitPolicy.permitsBranchReplacement(
+                      requested: IndoorTurnDirection(command: requested),
+                      explicitInput: turnReferenceHeading != nil,
+                      candidate: branch.direction) else { return false }
+            direction = requested
+        }
         // A new explicit input supersedes any previous continuation.
         // Old async routing is cancelled atomically after the new path is valid.
         let prepared = preparedBranch(for: branch, junctionID: junctionID)
@@ -1770,6 +1831,8 @@ struct IndoorWorldView: View {
         continuationPending = destination != nil && !alreadyRoutedToGoal
         lastContinuationAttempt = .distantPast
         continuationFailure = nil; continuationFailures = 0
+        goalBufferEndpoints = []
+        reversalReturnPath = []
         points = path
         index = 0; carry = 0
         turnCompletionIndex = nil
@@ -1783,7 +1846,7 @@ struct IndoorWorldView: View {
         resetRoutePanoramas(base: accumulated)
         // The confirmation and highlighted line now refer to the SAME route
         // consumed by advance(), the minimap and the 3D terrain renderer.
-        signalPaths = [committedSignalGeometry(at: junctionDistance)]
+        signalPaths = automaticStraight ? [] : [committedSignalGeometry(at: junctionDistance)]
         if let endpoint = path.last {
             if let destination {
                 if continuationPending { prepareRoadContinuation(from: endpoint, to: destination) }
@@ -1845,14 +1908,15 @@ struct IndoorWorldView: View {
     // already been made on the local street graph; no modal confirmation.
     private func prepareRoadContinuation(from endpoint: CLLocationCoordinate2D,
                                          to destination: CLLocationCoordinate2D) {
-        guard continuationTask == nil, continuationPending, points.count > 1 else { return }
+        guard continuationTask == nil, continuationPending, !points.isEmpty else { return }
         let now = Date()
         let cooldown = min(30.0, 3.0 * pow(2.0, Double(min(continuationFailures, 3))))
         guard now.timeIntervalSince(lastContinuationAttempt) >= cooldown else { return }
         lastContinuationAttempt = now
         let generation = continuationGeneration
         let routeAtRequest = points
-        let exitHeading = bearing(routeAtRequest[routeAtRequest.count - 2], endpoint)
+        let exitHeading = routeAtRequest.count > 1 ?
+            bearing(routeAtRequest[routeAtRequest.count - 2], endpoint) : heading
         let side = continuationSide
         let wide = continuationWide
         let remainingDistance = meterDistance(endpoint, destination)
@@ -1901,7 +1965,7 @@ struct IndoorWorldView: View {
                     for plan in plans {
                         let road = plan.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
                         guard IndoorRouteCommitPolicy.validGoalContinuation(prefix: routeAtRequest,
-                                  candidate: road, goal: destination),
+                                  candidate: road, goal: destination, departureHeading: exitHeading),
                               let joined = IndoorRouteCommitPolicy.appendContinuation(
                                   current: points, requestedPrefix: routeAtRequest, start: endpoint,
                                   continuation: road, maximumJoinGap: 25) else { continue }
@@ -1910,6 +1974,7 @@ struct IndoorWorldView: View {
                         points = joined
                         continuationPending = false
                         continuationFailure = nil; continuationFailures = 0
+                        goalBufferEndpoints = []
                         branchRecovery = nil
                         resetRoutePanoramas(base: routeBaseMeters)
                         message = ""
@@ -2619,6 +2684,12 @@ struct IndoorWorldView: View {
         let combined = remaining + Array(reference.dropFirst(choice.rejoin))
         guard let completion = remaining.indices.min(by: { meterDistance(remaining[$0], choice.turn) < meterDistance(remaining[$1], choice.turn) }),
               completion > 0 else { extendGuidedDetour(from: p); return }
+        continuationGeneration = UUID()
+        continuationTask?.cancel(); continuationTask = nil
+        continuationPending = false
+        continuationDestination = activeRideDestination
+        continuationFailure = nil; continuationFailures = 0
+        reversalReturnPath = []; goalBufferEndpoints = []
         points = combined; index = 0; carry = 0
         pendingTurn = side; blinkDirection = side; turnCompletionIndex = completion
         traveledLine = []; lastLineIndex = -1
@@ -2706,13 +2777,41 @@ struct IndoorWorldView: View {
         }
     }
 
-    /// An exhausted buffer is not proof of a dead end. Reversal requires
-    /// the rider's explicit U-turn control even at a genuine dead end.
+    /// If a goal request failed, extend only the known forward OSM road
+    /// while the next request is pending. Keep the rider moving where possible.
+    private func extendGoalBufferIfNeeded() {
+        guard continuationPending, continuationTask == nil, continuationFailures > 0,
+              points.count > 1, let endpoint = points.last, let goal = activeRideDestination,
+              let total = routeDistances.last, total - flightRouteAlong <= max(40, speed / 3.6 * 6),
+              let network = localRoadNetwork,
+              meterDistance(network.center, endpoint) < network.coverageRadius - 70,
+              !goalBufferEndpoints.contains(where: { meterDistance($0, endpoint) <= 8 })
+        else { return }
+        let exitHeading = bearing(points[points.count - 2], endpoint)
+        let prefix = points
+        guard let local = network.forwardPath(from: endpoint, heading: exitHeading,
+                   length: max(250, min(600, IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed))),
+                   maximumSnapDistance: 2, maximumHeadingDelta: 100),
+              IndoorRouteCommitPolicy.validForwardConnection(prefix: prefix, candidate: local),
+              let end = local.last, meterDistance(endpoint, end) > 8,
+              !goalBufferEndpoints.contains(where: { meterDistance($0, end) <= 8 }),
+              let joined = IndoorRouteCommitPolicy.appendContinuation(current: points,
+                  requestedPrefix: prefix, start: endpoint, continuation: local, maximumJoinGap: 2)
+        else { return }
+        goalBufferEndpoints.append(endpoint)
+        if goalBufferEndpoints.count > 40 { goalBufferEndpoints.removeFirst() }
+        points = joined
+        continuationPending = meterDistance(end, goal) > 35
+        rebuildFlightRouteGeometry()
+        message = continuationPending ? "OSM-Zielroute wird weiterberechnet …" : ""
+    }
+
+    /// A missing forward route is not evidence of a true terminal.
     private func lockedRouteEndMessage() -> String {
         if points.count > 1, let endpoint = points.last {
             let exitHeading = bearing(points[points.count - 2], endpoint)
             if localRoadNetwork?.isDeadEnd(at: endpoint, heading: exitHeading) == true {
-                return "Sackgasse – Richtung oder Wende wählen."
+                return "Weiterfahrt wird geprüft – kein bestätigter Rückweg."
             }
         }
         return "Weiterfahrt wird geladen – Route bleibt unverändert."
@@ -2742,8 +2841,11 @@ struct IndoorWorldView: View {
                 extendRoad(from: points.last ?? rider)
             }
         }
-        if fullscreen, continuationPending, let endpoint = points.last, let destination = continuationDestination {
-            prepareRoadContinuation(from: endpoint, to: destination)
+        if fullscreen, continuationPending {
+            extendGoalBufferIfNeeded()
+            if let endpoint = points.last, let destination = activeRideDestination {
+                prepareRoadContinuation(from: endpoint, to: destination)
+            }
         }
         guard running, !routing, speed > 0 else {
             if player?.rate != 0 { player?.pause() }
@@ -2790,16 +2892,25 @@ struct IndoorWorldView: View {
             if index + 1 >= points.count {
                 if pendingTurn != nil, turnHoldDistance != nil {
                     carry = 0
-                } else if continuationPending {
+                } else if let goal = activeRideDestination, let endpoint = points.last {
                     carry = 0
-                    // A provisional buffer ending is not the destination.
-                    // Keep the session alive and show the actual retry state.
-                    message = continuationFailure.map { "OSM-Zielroute: " + $0 + " · Neuer Versuch" }
-                        ?? "OSM-Zielroute wird berechnet …"
+                    if meterDistance(endpoint, goal) <= 35 {
+                        running = false; player?.pause(); message = "Ziel erreicht"
+                    } else if recoverConfirmedDeadEnd(at: endpoint) {
+                        // Only the confirmed terminal permits a not-turn.
+                    } else {
+                        continuationPending = true
+                        continuationDestination = goal
+                        message = continuationFailure.map { "OSM-Zielroute: " + $0 + " · Neuer Versuch" }
+                            ?? "OSM-Zielroute wird berechnet …"
+                        prepareRoadContinuation(from: endpoint, to: goal)
+                    }
                 } else if mode == .free && !guided, let p = points.last ?? freeCoordinate {
                     carry = 0
-                    message = lockedRouteEndMessage()
-                    extendRoad(from: p)
+                    if !recoverConfirmedDeadEnd(at: p) {
+                        message = lockedRouteEndMessage()
+                        extendRoad(from: p)
+                    }
                 } else {
                     running = false; player?.pause(); message = "Streckenende"
                 }

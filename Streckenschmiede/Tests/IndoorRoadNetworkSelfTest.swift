@@ -58,10 +58,10 @@ enum IndoorRoadNetworkSelfTest {
         expect(IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: .right, randomRight: false) == .right &&
                IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: .left, randomRight: true) == .left,
                "a displayed free-ride T junction must never randomly change sides")
-        expect(IndoorTurnDirection.automatic(available: Set(IndoorTurnDirection.allCases), hasDestination: false, planned: .left, randomRight: false) == .left,
-               "free ride preserves a published left turn even when straight exists")
+        expect(IndoorTurnDirection.automatic(available: Set(IndoorTurnDirection.allCases), hasDestination: false, planned: .left, randomRight: false) == .straight,
+               "free riding overrides provisional turns when a straight exit is available")
         expect(IndoorTurnDirection.automatic(available: [.straight, .right], hasDestination: false,
-                                              planned: .left, randomRight: true) == nil,
+                                              planned: .left, randomRight: true) == .straight,
                "missing OSM geometry cannot authorize a different free-ride exit")
         expect(IndoorTurnDirection.automatic(available: t, hasDestination: false, planned: nil, randomRight: true) == nil,
                "unknown plan does not authorize an automatic direction")
@@ -92,6 +92,27 @@ enum IndoorRoadNetworkSelfTest {
         expect(!IndoorRouteCommitPolicy.validGoalContinuation(prefix: route,
                candidate: [east, farEast], goal: goal),
                "a route that ends before the destination is not complete")
+        let turnRider = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.001)
+        let originalForward = [turnRider, east, farEast]
+        let firstReverse = IndoorRouteCommitPolicy.reversalPrefix(rider: turnRider,
+            route: route, index: 1, previousForward: [], history: [], heading: 270, meters: 80)
+        expect(firstReverse.count > 1 && IndoorRouteCommitPolicy.departureMatches(firstReverse, heading: 270),
+               "manual U-turn takes the known reverse road")
+        let doubleReverse = IndoorRouteCommitPolicy.reversalPrefix(rider: turnRider,
+            route: firstReverse, index: 0, previousForward: originalForward, history: [],
+            heading: 90, meters: 80)
+        expect(doubleReverse.count > 1 && IndoorRouteCommitPolicy.departureMatches(doubleReverse, heading: 90),
+               "two immediate U-turns restore the previous forward direction")
+        expect(IndoorRouteCommitPolicy.validGoalContinuation(prefix: [turnRider],
+            candidate: [turnRider, east, farEast, farNorth, goal], goal: goal, departureHeading: 90),
+               "a reversal with no known prefix can request the complete goal route")
+        expect(!IndoorRouteCommitPolicy.validGoalContinuation(prefix: [turnRider],
+            candidate: [turnRider, junction, goal], goal: goal, departureHeading: 90),
+               "a stale direction must not undo the latest U-turn")
+        expect(graph.confirmedDeadEndReturn(at: junction, incomingHeading: 0) == nil,
+               "a connected junction is not an automatic U-turn")
+        expect(graph.confirmedDeadEndReturn(at: turnRider, incomingHeading: 90) == nil,
+               "a buffer endpoint in the middle of a road is not a terminal")
         let lockedTail = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.004)
         let extendedRoute = IndoorRouteCommitPolicy.appendContinuation(
             current: route, requestedPrefix: route, start: east,
@@ -154,6 +175,29 @@ enum IndoorRoadNetworkSelfTest {
                "two exits on the same side are preserved")
         let terminal = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.001)
         expect(exitGraph.isDeadEnd(at: terminal, heading: 90), "terminal node requires return")
+        let confirmedReturn = exitGraph.confirmedDeadEndReturn(at: terminal, incomingHeading: 90)
+        expect(confirmedReturn?.count == 2 &&
+               IndoorRouteCommitPolicy.departureMatches(confirmedReturn ?? [], heading: 270),
+               "confirmed terminal provides the actual reverse OSM edge")
+        // The route builder must not prefer a viable side road over an
+        // existing straight street just because its ID or length differs.
+        let straightData = Data("""
+        {"elements":[
+          {"id":11,"nodes":[1,2],"geometry":[{"lat":48.0,"lon":9.0},{"lat":48.001,"lon":9.0}],"tags":{"highway":"residential"}},
+          {"id":12,"nodes":[2,3],"geometry":[{"lat":48.001,"lon":9.0},{"lat":48.002,"lon":9.0}],"tags":{"highway":"residential"}},
+          {"id":13,"nodes":[2,4,5],"geometry":[{"lat":48.001,"lon":9.0},{"lat":48.001,"lon":9.003},{"lat":48.001,"lon":9.03}],"tags":{"highway":"residential"}}
+        ]}
+        """.utf8)
+        let straightGraph = try IndoorRoadNetwork.decode(straightData, center: origin)
+        let straightTerminal = CLLocationCoordinate2D(latitude: 48.002, longitude: 9)
+        let straightPath = straightGraph.forwardPath(from: origin, heading: 0, length: 1_000)
+        expect(straightPath?.last.map { IndoorDeadEndRecovery.distance($0, straightTerminal) < 1 } == true,
+               "straight remains the default even when the street ends later")
+        let straightJunction = straightGraph.junctions(on: [origin, junction, east], approachHeading: 0).first
+        expect(straightJunction?.branches[.straight] != nil,
+               "a legal straight exit cannot disappear merely because it ends later")
+        expect(straightGraph.confirmedDeadEndReturn(at: straightTerminal, incomingHeading: 0) != nil,
+               "a straight cul-de-sac is recovered at its true end")
         let a = IndoorTurnChoiceID(junction: 2, entry: 3)
         let b = IndoorTurnChoiceID(junction: 2, entry: 7)
         expect(IndoorTurnSelection.next(current: nil, candidates: [a,b]) == a, "first press")
