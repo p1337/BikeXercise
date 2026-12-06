@@ -199,6 +199,52 @@ enum IndoorRoadNetworkSelfTest {
         try reopened.clear()
         expect(reopened.statistics() == OSMRegionDiskStore.Statistics(count: 0, bytes: 0),
                "only dedicated region cache can be cleared")
-        print("Indoor road network and persistent OSM cache self-test passed")
+        // OSM request construction, provider fallback, and strict HUD bounds.
+        let attempts = OSMRequestPolicy.attempts(center: origin, radius: 950)
+        expect(attempts.count == 3 && attempts[0].host == "overpass.private.coffee",
+               "independent global and European providers")
+        expect(attempts[1].host == "ovp.dresel.systems" && attempts[1].radius == 450 &&
+               attempts[2].radius == 450, "fallback queries request a smaller area")
+        let foreign = CLLocationCoordinate2D(latitude: -33.8, longitude: 151.2)
+        expect(!OSMRequestPolicy.attempts(center: foreign, radius: 600).contains {
+            $0.host == "ovp.dresel.systems"
+        }, "European extract never claims global coverage")
+        let request = try OSMRequestPolicy.request(center: origin, attempt: attempts[0])
+        expect(request.httpMethod == "POST", "form-encoded Overpass POST")
+        let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+        var form = URLComponents()
+        form.percentEncodedQuery = body
+        let query = form.queryItems?.first(where: { $0.name == "data" })?.value ?? ""
+        expect(query.contains("way(around:950,48.000000,9.000000)[\"highway\"]") &&
+               query.hasSuffix("out body geom qt;"), "valid locale-independent Overpass query")
+        expect(request.value(forHTTPHeaderField: "Content-Type")?.contains("application/x-www-form-urlencoded") == true,
+               "form content type")
+        expect(OSMRequestPolicy.startupRadius(hasCoverage: false, speedKmh: 75) == 300,
+               "fast initial local request, even at demo speed")
+        expect(OSMRequestPolicy.startupRadius(hasCoverage: true, speedKmh: 75) > 700,
+               "faster travel prefetches greater coverage")
+        expect(OSMRequestPolicy.cooldown(status: 429, retryAfter: "5") == 30 &&
+               OSMRequestPolicy.cooldown(status: 429, retryAfter: "120") == 120,
+               "honor rate limit and Retry-After")
+        expect(OSMRequestPolicy.minimapWidth(screenWidth: 390) == 195 &&
+               OSMRequestPolicy.minimapWidth(screenWidth: 844) == 422,
+               "entire HUD limited to half screen width")
+        let incomplete = Data("""
+        {"elements":[
+          {"id":601,"nodes":[61,62,63],"geometry":[{"lat":48.0,"lon":9.0},null,{"lat":48.002,"lon":9.0}],"tags":{"highway":"residential"}},
+          {"id":602,"nodes":[62,64],"geometry":[{"lat":48.001,"lon":9.0},{"lat":48.001,"lon":9.002}],"tags":{"highway":"cycleway"}}
+        ]}
+        """.utf8)
+        let validRemainder = try IndoorRoadNetwork.decode(incomplete, center: origin)
+        expect(validRemainder.roadCount == 1, "null geometry does not break all valid roads or invent a connection")
+        do {
+            _ = try IndoorRoadNetwork.decode(Data("{\"elements\":[],\"remark\":\"runtime error: Query timed out\"}".utf8), center: origin)
+            expect(false, "partial timeout response is not complete coverage")
+        } catch {
+            expect(OSMDownloadFailure.reason(error).contains("Abfragezeit"), "diagnose Overpass timeout")
+        }
+        expect(OSMDownloadFailure.reason(URLError(.notConnectedToInternet)) == "Keine Internetverbindung",
+               "offline diagnosis is not a blanket OSM outage")
+        print("Indoor road network, OSM request policy, HUD width and persistent cache self-test passed")
     }
 }

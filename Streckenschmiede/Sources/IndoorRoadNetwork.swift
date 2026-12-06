@@ -36,6 +36,100 @@ enum IndoorTurnDirection: Int, Hashable, CaseIterable {
     }
 }
 
+/// Keep public Overpass requests bounded, serial, and identifiable. Use a
+/// provider explicitly available to third-party apps first. The regional
+/// fallback is only used within a conservative European coverage rectangle.
+enum OSMRequestPolicy {
+    struct Attempt {
+        let endpoint: String
+        let radius: Double
+        var host: String { URL(string: endpoint)?.host ?? "OSM" }
+    }
+    static func attempts(center: CLLocationCoordinate2D, radius: Double) -> [Attempt] {
+        let full = min(1850, max(600, radius.rounded(.up)))
+        let small = min(full, 450)
+        var list = [Attempt(endpoint: "https://overpass.private.coffee/api/interpreter", radius: full)]
+        if (35...71).contains(center.latitude) && (-10...35).contains(center.longitude) {
+            list.append(Attempt(endpoint: "https://ovp.dresel.systems/api/interpreter", radius: small))
+        }
+        list.append(Attempt(endpoint: "https://overpass-api.de/api/interpreter", radius: small))
+        return list
+    }
+
+    static func request(center: CLLocationCoordinate2D, attempt: Attempt) throws -> URLRequest {
+        guard CLLocationCoordinate2DIsValid(center), let endpoint = URL(string: attempt.endpoint) else {
+            throw URLError(.badURL)
+        }
+        // POSIX decimal formatting is independent of German/Polish locale.
+        func decimal(_ x: Double) -> String {
+            String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), x)
+        }
+        let query = "[out:json][timeout:20][maxsize:33554432];way(around:\(Int(attempt.radius)),\(decimal(center.latitude)),\(decimal(center.longitude)))[\"highway\"];out body geom qt;"
+        var form = URLComponents()
+        form.queryItems = [URLQueryItem(name: "data", value: query)]
+        guard let encoded = form.percentEncodedQuery else { throw URLError(.badURL) }
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.httpBody = Data(encoded.replacingOccurrences(of: "+", with: "%2B").utf8)
+        request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.setValue("BikeXercise-iOS/2 (https://github.com/p1337/meshtastic-backend)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.allowsCellularAccess = true
+        return request
+    }
+
+    static func cooldown(status: Int?, retryAfter: String?) -> Double {
+        if status == 429 || status == 406 {
+            return min(900, max(30, Double(retryAfter ?? "") ?? 60))
+        }
+        if status == 503 || status == 504 { return 45 }
+        return 15
+    }
+
+    static func startupRadius(hasCoverage: Bool, speedKmh: Double) -> Double {
+        guard hasCoverage else { return 300 }
+        return min(850, max(450, 450 + max(0, speedKmh.isFinite ? speedKmh : 0) / 3.6 * 15))
+    }
+
+    static func minimapWidth(screenWidth: Double) -> Double {
+        max(0, screenWidth * 0.5)
+    }
+}
+
+/// One shared cooldown per host prevents a fast virtual ride, a manual retry
+/// and an outdoor prefetch from immediately resending a rejected request.
+private actor OSMServerCooldown {
+    static let shared = OSMServerCooldown()
+    private var nextAllowed: [String: Date] = [:]
+    func available(_ host: String) -> Bool {
+        (nextAllowed[host] ?? .distantPast) <= Date()
+    }
+    func deferHost(_ host: String, seconds: Double) {
+        nextAllowed[host] = max(nextAllowed[host] ?? .distantPast, Date().addingTimeInterval(seconds))
+    }
+    func succeeded(_ host: String) { nextAllowed.removeValue(forKey: host) }
+}
+
+struct OSMDownloadFailure: LocalizedError {
+    let details: [String]
+    var errorDescription: String? { details.isEmpty ? "Keine OSM-Quelle verfügbar." : details.joined(separator: "\n") }
+    static func reason(_ error: Error) -> String {
+        if let failure = error as? OSMDownloadFailure { return failure.localizedDescription }
+        if let e = error as? URLError {
+            switch e.code {
+            case .notConnectedToInternet: return "Keine Internetverbindung"
+            case .timedOut: return "Zeitlimit erreicht"
+            case .cannotFindHost, .dnsLookupFailed: return "DNS-Auflösung fehlgeschlagen"
+            case .cannotConnectToHost, .networkConnectionLost: return "Verbindung unterbrochen"
+            case .dataLengthExceedsMaximum: return "Antwort zu groß"
+            default: return "Netzwerkfehler \(e.code.rawValue)"
+            }
+        }
+        if error is DecodingError { return "Ungültiges OSM-Datenformat" }
+        return "Datenabruf fehlgeschlagen"
+    }
+}
+
 /// A small, bicycle-filtered OSM graph around the simulated rider.
 /// Shared OSM node IDs distinguish actual junctions from bridges crossing in 2D.
 struct IndoorRoadNetwork {
@@ -70,7 +164,7 @@ struct IndoorRoadNetwork {
     private struct Way: Decodable {
         let id: Int64
         let nodes: [Int64]?
-        let geometry: [Geometry]?
+        let geometry: [Geometry?]?
         let tags: [String: String]?
     }
     private struct Response: Decodable {
@@ -146,56 +240,66 @@ struct IndoorRoadNetwork {
         return try await IndoorRoadGraphCache.shared.load(center: center, radius: min(1500, max(300, radius)))
     }
 
+    /// Read nearby already-cached coverage without starting a download.
+    static func cached(around center: CLLocationCoordinate2D, radius: Double = 100) async -> Self? {
+        await IndoorRoadGraphCache.shared.available(center: center, radius: radius)
+    }
+
     /// Cache every highway way (including paths and tracks that are NOT
     /// legal bicycle roads). Download a margin for the next part of the ride.
     fileprivate static func download(center: CLLocationCoordinate2D, radius: Double) async throws -> (graph: Self, data: Data) {
-        let safeRadius = Int(min(1850, max(600, radius.rounded(.up))))
-        let dLat = Double(safeRadius) / 111_320
-        let dLon = Double(safeRadius) / (111_320 * max(0.01, cos(center.latitude * .pi / 180)))
-        let south = max(-90, center.latitude - dLat)
-        let north = min(90, center.latitude + dLat)
-        let west = center.longitude - dLon
-        let east = center.longitude + dLon
-        let scope: String
-        if west >= -180, east <= 180 {
-            scope = "(\(south),\(west),\(north),\(east))"
-        } else {
-            scope = "(around:\(safeRadius),\(center.latitude),\(center.longitude))"
-        }
-        let query = "[out:json][timeout:12];way\(scope)[\"highway\"];out body geom qt;"
-        let endpoints = ["https://overpass-api.de/api/interpreter",
-                         "https://overpass.private.coffee/api/interpreter"]
-        var lastError: Error = URLError(.cannotConnectToHost)
-        for endpoint in endpoints {
+        var failures: [String] = []
+        for attempt in OSMRequestPolicy.attempts(center: center, radius: radius) {
             try Task.checkCancellation()
+            guard await OSMServerCooldown.shared.available(attempt.host) else {
+                failures.append(attempt.host + ": Wartezeit nach vorherigem Fehler")
+                continue
+            }
             do {
-                guard var components = URLComponents(string: endpoint) else { throw URLError(.badURL) }
-                components.queryItems = [URLQueryItem(name: "data", value: query)]
-                guard let url = components.url else { throw URLError(.badURL) }
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
-                request.setValue("BikeXercise-iOS/2 (https://github.com/p1337/meshtastic-backend)", forHTTPHeaderField: "User-Agent")
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                let request = try OSMRequestPolicy.request(center: center, attempt: attempt)
                 let (data, response) = try await URLSession.shared.data(for: request)
                 try Task.checkCancellation()
-                guard let http = response as? HTTPURLResponse,
-                      (200...299).contains(http.statusCode), data.count <= OSMRegionDiskStore.maximumRegionBytes else {
+                guard let http = response as? HTTPURLResponse else {
                     throw URLError(.badServerResponse)
                 }
-                let graph = try decode(data, center: center, radius: Double(safeRadius))
-                // No road geometry is a genuine empty response, not an
-                // invented alternative. Keep valid empty regions in cache too.
+                guard (200...299).contains(http.statusCode) else {
+                    let seconds = OSMRequestPolicy.cooldown(status: http.statusCode,
+                        retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+                    await OSMServerCooldown.shared.deferHost(attempt.host, seconds: seconds)
+                    failures.append(attempt.host + ": HTTP \(http.statusCode)")
+                    continue
+                }
+                guard data.count <= OSMRegionDiskStore.maximumRegionBytes else {
+                    throw URLError(.dataLengthExceedsMaximum)
+                }
+                let graph = try decode(data, center: center, radius: attempt.radius)
+                // Never mistake an empty regional extract or unusable
+                // response for confirmed road coverage in the training map.
+                guard graph.roadCount > 0 else {
+                    await OSMServerCooldown.shared.deferHost(attempt.host, seconds: 45)
+                    failures.append(attempt.host + ": Keine Wege in der Antwort")
+                    continue
+                }
+                await OSMServerCooldown.shared.succeeded(attempt.host)
                 return (graph, data)
             } catch {
                 try Task.checkCancellation()
-                lastError = error
+                await OSMServerCooldown.shared.deferHost(attempt.host, seconds: 30)
+                failures.append(attempt.host + ": " + OSMDownloadFailure.reason(error))
+                if (error as? URLError)?.code == .notConnectedToInternet { break }
             }
         }
-        throw lastError
+        throw OSMDownloadFailure(details: failures)
     }
 
     static func decode(_ data: Data, center: CLLocationCoordinate2D, radius: Double = 1200) throws -> Self {
         let response = try JSONDecoder().decode(Response.self, from: data)
-        guard response.remark == nil else { throw URLError(.badServerResponse) }
+        if let remark = response.remark, !remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let lower = remark.lowercased()
+            let reason = lower.contains("timed out") || lower.contains("timeout") ? "Overpass-Abfragezeit überschritten" :
+                lower.contains("memory") ? "Overpass-Speicherlimit erreicht" : "Overpass meldet unvollständige Daten"
+            throw OSMDownloadFailure(details: [reason])
+        }
         var nodes: [Int64: CLLocationCoordinate2D] = [:]
         var outgoing: [Int64: [Edge]] = [:]
         var neighbors: [Int64: Set<Int64>] = [:]
@@ -207,8 +311,13 @@ struct IndoorRoadNetwork {
             guard let tags = way.tags, let highway = tags["highway"],
                   let ids = way.nodes, let geometry = way.geometry,
                   ids.count == geometry.count, ids.count > 1 else { continue }
-            let line = geometry.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-            guard line.allSatisfy({ CLLocationCoordinate2DIsValid($0) }) else { continue }
+            // Overpass can return null entries for incomplete way geometry.
+            // One incomplete way must not invalidate the entire JSON response.
+            // Skip that way instead of joining disconnected coordinates.
+            let line = geometry.compactMap { g in
+                g.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            }
+            guard line.count == ids.count, line.allSatisfy({ CLLocationCoordinate2DIsValid($0) }) else { continue }
             // Keep the entire raw response on disk. Display real pedestrian
             // and farm paths even when they are not legal bicycle exits.
             if !["construction", "proposed", "planned", "abandoned"].contains(highway),
@@ -718,6 +827,11 @@ actor IndoorRoadGraphCache {
 
     func statistics() -> OSMRegionDiskStore.Statistics { disk.statistics() }
 
+    func available(center: CLLocationCoordinate2D, radius: Double) -> IndoorRoadNetwork? {
+        guard CLLocationCoordinate2DIsValid(center), radius.isFinite, radius >= 0 else { return nil }
+        return cached(center: center, radius: radius)
+    }
+
     func clear() throws {
         generation = UUID()
         inFlight?.task.cancel()
@@ -732,7 +846,7 @@ actor IndoorRoadGraphCache {
     }
 
     private func cached(center: CLLocationCoordinate2D, radius: Double) -> IndoorRoadNetwork? {
-        if let index = memory.firstIndex(where: { covers($0.graph, center, radius) }) {
+        if let index = memory.firstIndex(where: { $0.graph.roadCount > 0 && covers($0.graph, center, radius) }) {
             let item = memory.remove(at: index)
             memory.insert(item, at: 0)
             if let url = item.url { disk.touch(url) }
@@ -744,6 +858,11 @@ actor IndoorRoadGraphCache {
                     disk.remove(entry); continue
                 }
                 let graph = try IndoorRoadNetwork.decode(Data(contentsOf: entry.url), center: entry.center, radius: entry.radius)
+                guard graph.roadCount > 0 else {
+                    // Older versions cached empty replies as valid coverage.
+                    disk.remove(entry)
+                    continue
+                }
                 disk.touch(entry.url)
                 remember(graph, url: entry.url)
                 return graph

@@ -1,5 +1,14 @@
 # BikeXercise – Changelog
 
+## Zuverlässiger OSM-Abruf und kompakte Indoor-Minimap
+
+- OSM-Datenabruf mit kleiner Startregion (300 m benötigte Abdeckung, 600 m Downloadpuffer), vorausschauendem Nachladen und form-encoded POST mit sprachunabhängigen Koordinaten. Private.coffee als primärer Dienst, europäischer Dresel-Endpunkt für passende Gebiete und bestehender Overpass-Endpunkt als begrenzte Ausweichquelle. Kleinere Ausweichabfragen, sequenzieller Abruf und serverbezogene Wiederholungspausen bei HTTP-Fehlern.
+- Fehlerdiagnose unterscheidet HTTP-Status, fehlendes Internet, Zeitlimits, unvollständige Antworten und Datenformatfehler. Detaildialog statt pauschaler Meldung „OSM nicht erreichbar“. Keine Verfügbarkeitsgarantie für öffentliche Dienste.
+- Leere ältere Cache-Einträge werden beim Zugriff verworfen; brauchbare lokale Daten erscheinen bereits vor dem neuen Netzabruf und bleiben bei Nachladefehlern sichtbar. Unvollständige einzelne Weggeometrie verwirft nicht mehr sämtliche anderen Wege und erzeugt keine erfundenen Verbindungen. Keine Abbiegefreigabe außerhalb bestätigter Graphabdeckung.
+- Gesamte Minimap einschließlich Statusanzeige maximal 50 % der Bildschirmbreite; Hintergrund von 88 % auf 35 % Schwarz reduziert. Kartenlinien, Attribution, Fahrtrichtung und Auswahl bleiben sichtbar.
+- Selbsttests für Request-Aufbau, regionale Ausweichquelle, Rate-Limits, HUD-Breite, leere/unvollständige Daten und bisherige Kreuzungserkennung. Reale Netz- und Fahrtests am iPhone ausstehend.
+
+
 ## Apple-signierte automatische WLAN-Verbindung
 
 - Erneuertes Ad-hoc-Profil mit Hotspot Configuration und Access Wi-Fi Information. Der Release-Workflow übernimmt beide freigegebenen Entitlements und prüft nach dem IPA-Export deren tatsächliche Codesign-Signatur sowie die unveränderte App-ID. Ein veraltetes Profil blockiert die Veröffentlichung statt unbemerkt eine eingeschränkte Version zu installieren.
