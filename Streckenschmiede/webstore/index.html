@@ -1,8 +1,128 @@
 <!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#090b0f"><meta name="robots" content="noindex"><link rel="icon" href="app-icon.png"><link rel="apple-touch-icon" href="app-icon.png"><title>BikeXercise</title>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08090c">
+<meta name="robots" content="noindex">
+<meta name="description" content="BikeXercise. Deine Fahrt. Dein Training.">
+<meta name="apple-mobile-web-app-title" content="BikeXercise">
+<link rel="icon" href="app-icon.png">
+<link rel="apple-touch-icon" href="app-icon.png">
+<title>BikeXercise</title>
 <style>
-:root{color-scheme:dark;--bg:#090b0f;--fg:#f7f7f7;--muted:#a6aebc;--orange:#087efa}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;min-height:100svh}main{max-width:620px;margin:0 auto;padding:max(24px,env(safe-area-inset-top)) 16px 16px}article{display:flex;align-items:center;gap:12px;padding:14px;background:#151922;border:1px solid #2b303b;border-radius:20px}.icon{width:64px;height:64px;flex:0 0 64px;border-radius:15px;object-fit:cover}.info{flex:1;min-width:0}h1{font-size:clamp(14px,4vw,20px);line-height:1.2;margin:0 0 7px;letter-spacing:-.3px}.version{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;line-height:1.45}.install{flex-shrink:0;background:var(--orange);color:#fff;border-radius:22px;padding:11px 15px;font-size:14px;font-weight:800;text-decoration:none;text-align:center}.install[aria-disabled=true]{background:#373d49;color:#8f98a6;pointer-events:none}#state{color:var(--muted);font-size:11px;margin:10px 4px;line-height:1.4}@media(max-width:350px){article{gap:8px;padding:10px}.icon{width:48px;height:48px;flex-basis:48px}.install{padding:9px 10px;font-size:12px}}
-</style></head><body><main><article><img class="icon" src="app-icon.png" alt="BikeXercise" width="64" height="64"><div class="info"><h1>BikeXercise</h1><div id="version" class="version">Version wird geladen …</div></div><a class="install" id="install" href="#" aria-disabled="true">Installieren</a></article><p id="state" role="status"></p></main>
+:root{color-scheme:dark;--ink:#08090c;--white:#f9fafc;--muted:#a4a8b3;--blue:#087efa;--orange:#ff9a32;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-synthesis:none;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--ink)}
+body{margin:0;min-height:100vh;min-height:100svh;color:var(--white);background:radial-gradient(ellipse at 28% 22%,rgba(8,126,250,.13),transparent 49%),radial-gradient(ellipse at 79% 77%,rgba(255,154,50,.08),transparent 42%),var(--ink)}
+.roads{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;opacity:.8}
+main{position:relative;isolation:isolate;display:grid;grid-template-rows:minmax(min-content,1fr) auto minmax(min-content,1fr);min-height:100vh;min-height:100svh;width:100%;max-width:980px;margin:0 auto;padding:max(24px,env(safe-area-inset-top),env(safe-area-inset-bottom)) 24px;text-align:center;justify-items:center}
+.brand{align-self:end;display:flex;flex-direction:column;align-items:center;padding-bottom:clamp(26px,5vh,58px);width:100%}
+.icon{width:clamp(88px,15vw,128px);height:auto;aspect-ratio:1;display:block;border-radius:24%;margin-bottom:clamp(18px,4vh,30px);background:white;box-shadow:0 0 0 1px rgba(255,255,255,.18),0 16px 70px rgba(8,126,250,.24),0 28px 80px rgba(0,0,0,.4)}
+h1{font-size:clamp(38px,9.2vw,86px);font-weight:800;line-height:1.05;letter-spacing:-.065em;margin:0}
+h1 span{color:#3595ff}
+.tagline{margin:12px 0 0;font-size:clamp(16px,3.3vw,22px);line-height:1.4;color:var(--muted);font-weight:500;letter-spacing:-.025em}
+.action{width:min(100%,336px);align-self:center}
+.install{display:flex;justify-content:center;align-items:center;gap:12px;min-height:66px;padding:18px 22px;width:100%;border:1px solid rgba(255,255,255,.17);border-radius:22px;background:linear-gradient(150deg,#ffb364,#ff9225 65%,#fa7900);color:#161009;box-shadow:0 12px 50px rgba(255,132,22,.27),0 1px 0 rgba(255,255,255,.35) inset;text-decoration:none;font-size:19px;font-weight:780;letter-spacing:-.025em;transition:transform .18s ease,box-shadow .18s ease;-webkit-tap-highlight-color:transparent}
+.install svg{width:24px;height:24px;flex:0 0 24px}
+.install[href]:hover{transform:translateY(-2px);box-shadow:0 17px 58px rgba(255,132,22,.36)}
+.install[href]:active{transform:scale(.98)}
+.install:focus-visible{outline:3px solid #fff;outline-offset:6px}
+.install[aria-disabled=true]{background:#23252c;color:#a4a8b3;box-shadow:none;cursor:default}
+.details{align-self:start;padding-top:21px;font-size:13px;line-height:1.6;color:var(--muted)}
+#version{color:#c8cbd2;font-variant-numeric:tabular-nums}
+#state{margin:7px 0 0;max-width:36ch}
+.details p{margin:5px 0 0}
+.details p:first-child{margin:0}
+@media(max-height:550px){main{padding:16px}.brand{padding-bottom:18px}.icon{width:70px;margin-bottom:12px}h1{font-size:clamp(32px,8vw,55px)}.tagline{margin-top:6px}.install{min-height:54px;padding:12px 18px}.details{padding-top:12px}}
+@media(prefers-reduced-motion:reduce){.install{transition:none}}
+</style>
+</head>
+<body>
+<svg class="roads" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<g fill="none" stroke-linecap="round">
+<path d="M-180 92 C390 92 430 660 800 720 S1180 760 1660 1050" stroke="#087efa" stroke-opacity=".09" stroke-width="34"/>
+<path d="M-180 92 C390 92 430 660 800 720 S1180 760 1660 1050" stroke="#329aff" stroke-opacity=".13" stroke-width="1.5" stroke-dasharray="14 23"/>
+<path d="M-230 1000 C220 800 405 720 680 430 S1030 35 1590 -60" stroke="#8a94a5" stroke-opacity=".055" stroke-width="28"/>
+<path d="M-230 1000 C220 800 405 720 680 430 S1030 35 1590 -60" stroke="#bdc6d6" stroke-opacity=".1" stroke-width="1.5" stroke-dasharray="14 23"/>
+</g></svg>
+<main>
+<header class="brand">
+<img class="icon" src="app-icon.png" alt="" width="128" height="128">
+<h1>Bike<span>X</span>ercise</h1>
+<p class="tagline">Ride your ride.</p>
+</header>
+<div class="action">
+<a id="install" class="install" aria-disabled="true" tabindex="-1">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+<span id="install-label">Version wird geprüft …</span>
+</a>
+</div>
+<footer class="details">
+<p id="version" aria-live="polite">iPhone · Beta</p>
+<p>Für freigegebene iPhones · In Safari öffnen</p>
+<p id="state" role="status" hidden></p>
+<noscript>JavaScript wird für die Installationsprüfung benötigt.</noscript>
+</footer>
+</main>
 <script>
-(async()=>{const v=document.getElementById('version'),b=document.getElementById('install'),s=document.getElementById('state');try{const u=new URL('release.json',location.href);u.searchParams.set('t',Date.now());const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error('Keine veröffentlichte Version');const j=await r.json();if(j.ready!==true||!j.manifest||!j.version||!j.build)throw Error('Keine freigegebene Version');v.textContent='Version '+j.version+' · Build '+j.build;const m=new URL(j.manifest,location.href);if(m.protocol!=='https:'||m.origin!==location.origin)throw Error('Ungültiges Manifest');m.searchParams.set('v',j.build);const response=await fetch(m,{cache:'no-store'});if(!response.ok)throw Error('Manifest nicht erreichbar');const xml=await response.text();if(!xml.includes('software-package'))throw Error('Manifest unvollständig');b.href='itms-services://?action=download-manifest&url='+encodeURIComponent(m.href);b.removeAttribute('aria-disabled');}catch(e){if(v.textContent==='Version wird geladen …')v.textContent='Keine freigegebene Version';s.textContent='Installation derzeit nicht verfügbar.';}})();
-</script></body></html>
+(() => {
+"use strict";
+const install=document.getElementById("install"), label=document.getElementById("install-label"),
+      version=document.getElementById("version"), state=document.getElementById("state");
+const directory=new URL("./", location.href);
+
+function safeReleaseURL(value) {
+  if(typeof value!=="string"||!value) throw new Error("Missing release URL");
+  const url=new URL(value,directory);
+  if(url.protocol!=="https:"||url.origin!==directory.origin||!url.pathname.startsWith(directory.pathname)||url.username||url.password)
+    throw new Error("Invalid release URL");
+  return url;
+}
+
+function plistValue(dict,key) {
+  if(!dict||dict.localName!=="dict") return null;
+  for(const child of dict.children)
+    if(child.localName==="key"&&child.textContent===key) return child.nextElementSibling;
+  return null;
+}
+
+async function loadRelease() {
+  const releaseURL=new URL("release.json",directory);
+  releaseURL.searchParams.set("t",String(Date.now()));
+  const response=await fetch(releaseURL.href,{cache:"no-store"});
+  if(!response.ok) throw new Error("No published release");
+  const release=await response.json();
+  if(release.ready!==true||typeof release.version!=="string"||!/^\d+(?:\.\d+){1,3}$/.test(release.version)||
+     !/^\d+$/.test(String(release.build))||typeof release.bundleId!=="string"||!release.bundleId)
+    throw new Error("Unverified release");
+  const manifest=safeReleaseURL(release.manifest);
+  if(!manifest.pathname.endsWith(".plist")) throw new Error("Invalid manifest type");
+  manifest.searchParams.set("v",String(release.build));
+  const manifestResponse=await fetch(manifest.href,{cache:"no-store"});
+  if(!manifestResponse.ok) throw new Error("Manifest unavailable");
+  const xml=new DOMParser().parseFromString(await manifestResponse.text(),"application/xml");
+  if(xml.querySelector("parsererror")||xml.documentElement.localName!=="plist") throw new Error("Invalid manifest");
+  const item=plistValue(xml.documentElement.firstElementChild,"items")?.firstElementChild;
+  const metadata=plistValue(item,"metadata"),assets=plistValue(item,"assets");
+  const packageAsset=assets&&Array.from(assets.children).find(asset=>plistValue(asset,"kind")?.textContent==="software-package");
+  if(plistValue(metadata,"bundle-identifier")?.textContent!==release.bundleId||
+     plistValue(metadata,"bundle-version")?.textContent!==release.version||
+     plistValue(metadata,"kind")?.textContent!=="software"||
+     !safeReleaseURL(plistValue(packageAsset,"url")?.textContent).pathname.endsWith(".ipa"))
+    throw new Error("Manifest does not match release");
+  install.href="itms-services://?action=download-manifest&url="+encodeURIComponent(manifest.href);
+  install.removeAttribute("aria-disabled");
+  install.removeAttribute("tabindex");
+  label.textContent="Jetzt installieren";
+  version.textContent="iPhone · Version "+release.version;
+}
+loadRelease().catch(()=>{
+  label.textContent="Derzeit nicht verfügbar";
+  state.textContent="Bitte die Seite später erneut öffnen.";
+  state.hidden=false;
+});
+})();
+</script>
+</body>
+</html>

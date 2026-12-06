@@ -157,3 +157,6 @@ release
 meshtasticBackend*
 paho*
 bin/main
+
+# Generated BikeXercise Xcode project
+Streckenschmiede/BikeXercise.xcodeproj/

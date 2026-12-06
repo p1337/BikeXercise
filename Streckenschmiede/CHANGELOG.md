@@ -1,5 +1,12 @@
 # BikeXercise – Changelog
 
+## BikeXercise: neue Installationsseite und Build-Branding
+
+- Minimalistischer responsiver Onepager mit originalem X-Logo, dunklem Hintergrund und großem, vertikal und horizontal zentriertem Installationsbutton. Freigabe erst nach erfolgreicher Prüfung der veröffentlichten Release-Datei und des dazu passenden OTA-Manifests. Keine veralteten Feature-Listen, leeren Links oder Platzhalter-Downloads.
+- XcodeGen-Projekt, Target, Scheme, Workflow-Anzeigename, Archive und sichtbare CI-Artefakte heißen BikeXercise. Bestehende signierte Bundle-ID de.p1337.LoRaLab ist unverändert. Persistente Datenpfade, alte Quellordner und Signing-Environment bleiben kompatibel.
+- Checkout und direkt verwendetes Upload-Artifact verwenden gepinnte, geprüfte Node-24-Versionen (v7.0.1 beziehungsweise v7.0.2). Pages-Basis-URL wird aus dem tatsächlichen GitHub-Repository abgeleitet; eine spätere Repo-Umbenennung erfordert weiterhin die kontrollierte Umstellung der öffentlich genutzten Download-URL.
+
+
 ## Zuverlässiger OSM-Abruf und kompakte Indoor-Minimap
 
 - OSM-Datenabruf mit kleiner Startregion (300 m benötigte Abdeckung, 600 m Downloadpuffer), vorausschauendem Nachladen und form-encoded POST mit sprachunabhängigen Koordinaten. Private.coffee als primärer Dienst, europäischer Dresel-Endpunkt für passende Gebiete und bestehender Overpass-Endpunkt als begrenzte Ausweichquelle. Kleinere Ausweichabfragen, sequenzieller Abruf und serverbezogene Wiederholungspausen bei HTTP-Fehlern.

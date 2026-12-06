@@ -1,4 +1,6 @@
-# Streckenschmiede
+# BikeXercise
+
+**[iPhone installieren](https://p1337.github.io/meshtastic-backend/)** · Signierte Ad-hoc-Version.
 
 Native Fahrrad-App für iPhone, später optional tvOS. Kostenlos nutzbare Lösungen, keine Abos.
 

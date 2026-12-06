@@ -1,4 +1,5 @@
-name: Streckenschmiede Apple-signed iPhone App
+name: BikeXercise · iOS Release
+run-name: BikeXercise · Build ${{ github.run_number }}
 on:
   push:
     branches: [streckenschmiede-ios, master]
@@ -39,7 +40,7 @@ jobs:
             fi
           done
           test "$missing" = 0
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
         with:
           persist-credentials: false
       - name: Use selected Xcode
@@ -79,7 +80,7 @@ jobs:
       - name: Test TCX CSV and FIT ride export
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         env:
-          FIT_FIXTURE_PATH: ${{ runner.temp }}/streckenschmiede-reference.fit
+          FIT_FIXTURE_PATH: ${{ runner.temp }}/bikexercise-reference.fit
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideFileExport.swift Streckenschmiede/Tests/RideFileExportSelfTest.swift -o "$RUNNER_TEMP/ride-file-export-tests"
           "$RUNNER_TEMP/ride-file-export-tests"
@@ -89,11 +90,11 @@ jobs:
           set -euo pipefail
           FIT_SDK_DIR=$(mktemp -d "$RUNNER_TEMP/garmin-fit-sdk.XXXXXX")
           npm install --prefix "$FIT_SDK_DIR" --no-save --ignore-scripts @garmin/fitsdk@21.217.0
-          node Streckenschmiede/scripts/validate_fit.mjs "file://$FIT_SDK_DIR/node_modules/@garmin/fitsdk/src/index.js" "$RUNNER_TEMP/streckenschmiede-reference.fit"
+          node Streckenschmiede/scripts/validate_fit.mjs "file://$FIT_SDK_DIR/node_modules/@garmin/fitsdk/src/index.js" "$RUNNER_TEMP/bikexercise-reference.fit"
       - name: Test GPX TCX CSV and FIT route import
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         env:
-          FIT_FIXTURE_PATH: ${{ runner.temp }}/streckenschmiede-reference.fit
+          FIT_FIXTURE_PATH: ${{ runner.temp }}/bikexercise-reference.fit
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideFileExport.swift Streckenschmiede/Sources/RideFileImport.swift Streckenschmiede/Tests/RideFileImportSelfTest.swift -o "$RUNNER_TEMP/ride-file-import-tests"
           "$RUNNER_TEMP/ride-file-import-tests"
@@ -251,8 +252,8 @@ jobs:
           DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; groups=json.load(sys.stdin)["devices"].values(); devices=[d for group in groups for d in group if d.get("isAvailable") and d.get("name", "").startswith("iPhone")]; preferred=[d for d in devices if "Pro" in d["name"]]; print((preferred or devices)[0]["udid"])')
           xcrun simctl shutdown all >/dev/null 2>&1 || true
           xcrun simctl boot "$DEVICE_ID" || true
-          xcodebuild -project Streckenschmiede.xcodeproj -scheme Streckenschmiede -configuration Release -sdk iphonesimulator -destination "id=$DEVICE_ID" -derivedDataPath "$RUNNER_TEMP/simulator" CODE_SIGNING_ALLOWED=NO build
-          APP="$RUNNER_TEMP/simulator/Build/Products/Release-iphonesimulator/Streckenschmiede.app"
+          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -sdk iphonesimulator -destination "id=$DEVICE_ID" -derivedDataPath "$RUNNER_TEMP/simulator" CODE_SIGNING_ALLOWED=NO build
+          APP="$RUNNER_TEMP/simulator/Build/Products/Release-iphonesimulator/BikeXercise.app"
           test -d "$APP"
           installed=0
           for attempt in $(seq 1 60); do
@@ -263,18 +264,18 @@ jobs:
             sleep 2
           done
           test "$installed" = 1
-          xcrun simctl privacy "$DEVICE_ID" grant location de.p1337.Streckenschmiede || true
+          xcrun simctl privacy "$DEVICE_ID" grant location de.p1337.LoRaLab || true
           xcrun simctl location "$DEVICE_ID" set 48.8300,9.3200
-          xcrun simctl launch "$DEVICE_ID" de.p1337.Streckenschmiede
+          xcrun simctl launch "$DEVICE_ID" de.p1337.LoRaLab
           sleep 5
           mkdir -p "$RUNNER_TEMP/ui"
           xcrun simctl io "$DEVICE_ID" screenshot "$RUNNER_TEMP/ui/outdoor.png"
       - name: Upload iPhone UI screenshot
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:
-          name: Streckenschmiede-iPhone-UI
+          name: BikeXercise-iPhone-UI
           path: ${{ runner.temp }}/ui/outdoor.png
           if-no-files-found: error
           retention-days: 30
@@ -283,14 +284,14 @@ jobs:
         working-directory: Streckenschmiede
         run: |
           set -o pipefail
-          xcodebuild -project Streckenschmiede.xcodeproj -scheme Streckenschmiede -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" CODE_SIGNING_ALLOWED=NO build
       - name: Upload compiled app for diagnostics
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:
-          name: Streckenschmiede-unsigned-diagnostic
-          path: ${{ runner.temp }}/unsigned/Build/Products/Release-iphoneos/Streckenschmiede.app
+          name: BikeXercise-unsigned-diagnostic
+          path: ${{ runner.temp }}/unsigned/Build/Products/Release-iphoneos/BikeXercise.app
           if-no-files-found: error
           retention-days: 14
       - name: Install and validate existing Apple identity
@@ -302,7 +303,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          export SIGNING_DIR=$(mktemp -d "$RUNNER_TEMP/streckenschmiede-signing.XXXXXX")
+          export SIGNING_DIR=$(mktemp -d "$RUNNER_TEMP/bikexercise-signing.XXXXXX")
           echo "SIGNING_DIR=$SIGNING_DIR" >> "$GITHUB_ENV"
           python3 - <<'PY'
           import base64, os
@@ -420,11 +421,11 @@ jobs:
           PY
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$SIGNING_DIR/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$(cat "$SIGNING_DIR/profile_uuid").mobileprovision"
-      - name: Archive signed Streckenschmiede
+      - name: Archive signed BikeXercise
         working-directory: Streckenschmiede
         run: |
           set -euo pipefail
-          xcodebuild -project Streckenschmiede.xcodeproj -scheme Streckenschmiede -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" -archivePath "$RUNNER_TEMP/Streckenschmiede.xcarchive" MARKETING_VERSION="2.50.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" DEVELOPMENT_TEAM="${{ steps.provision.outputs.team_id }}" PRODUCT_BUNDLE_IDENTIFIER="${{ steps.provision.outputs.bundle_id }}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${{ steps.provision.outputs.identity }}" PROVISIONING_PROFILE_SPECIFIER="${{ steps.provision.outputs.profile_uuid }}" archive
+          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" MARKETING_VERSION="2.50.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" DEVELOPMENT_TEAM="${{ steps.provision.outputs.team_id }}" PRODUCT_BUNDLE_IDENTIFIER="${{ steps.provision.outputs.bundle_id }}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${{ steps.provision.outputs.identity }}" PROVISIONING_PROFILE_SPECIFIER="${{ steps.provision.outputs.profile_uuid }}" archive
       - name: Export Apple-signed IPA
         env:
           TEAM_ID: ${{ steps.provision.outputs.team_id }}
@@ -447,10 +448,10 @@ jobs:
           }
           (Path(os.environ["RUNNER_TEMP"]) / "ExportOptions.plist").write_bytes(plistlib.dumps(options))
           PY
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Streckenschmiede.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
       - name: Verify Apple signature and package OTA store
         env:
-          STRECKENSCHMIEDE_BUNDLE_ID: ${{ steps.provision.outputs.bundle_id }}
+          BIKEXERCISE_BUNDLE_ID: ${{ steps.provision.outputs.bundle_id }}
           TEAM_ID: ${{ steps.provision.outputs.team_id }}
           PROFILE_UUID: ${{ steps.provision.outputs.profile_uuid }}
         run: |
@@ -484,12 +485,12 @@ jobs:
                   raise ValueError("Exported app is missing required Wi-Fi capability: " + key)
           print("Verified Apple Distribution signature, embedded OTA profile and both signed Wi-Fi entitlements.")
           PY
-          python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "https://p1337.github.io/meshtastic-backend/"
+          python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "https://${GITHUB_REPOSITORY%%/*}.github.io/${GITHUB_REPOSITORY#*/}/"
           if [ -f "$RUNNER_TEMP/ui/outdoor.png" ]; then cp "$RUNNER_TEMP/ui/outdoor.png" "$RUNNER_TEMP/site/ui-outdoor.png"; fi
       - name: Upload verified signed IPA and OTA files
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:
-          name: Streckenschmiede-signed-OTA
+          name: BikeXercise-signed-OTA
           path: ${{ runner.temp }}/site/
           if-no-files-found: error
           retention-days: 30

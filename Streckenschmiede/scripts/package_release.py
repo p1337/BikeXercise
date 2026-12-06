@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a signed iOS IPA and prepare Streckenschmiede's OTA GitHub Pages release.
+"""Verify a signed iOS IPA and prepare BikeXercise's OTA GitHub Pages release.
 
 No unsigned/development-only IPA can produce release.json with ready=true.
 Run on a macOS GitHub Actions runner; no third-party Python dependencies.
@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-EXPECTED_BUNDLE_ID = os.environ.get("STRECKENSCHMIEDE_BUNDLE_ID", "de.p1337.Streckenschmiede")
+EXPECTED_BUNDLE_ID = os.environ.get("BIKEXERCISE_BUNDLE_ID", os.environ.get("STRECKENSCHMIEDE_BUNDLE_ID", "de.p1337.LoRaLab"))
 
 
 def fail(message: str) -> None:
@@ -54,7 +54,7 @@ def verify_ipa(ipa: Path) -> tuple[str, str]:
         if f"{app}/embedded.mobileprovision" not in entries:
             fail("IPA is missing its provisioning profile")
 
-        with tempfile.TemporaryDirectory(prefix="streckenschmiede-verify-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="bikexercise-verify-") as tmp:
             archive.extractall(tmp)
             app_path = Path(tmp) / app
             subprocess.run(
@@ -73,7 +73,7 @@ def verify_ipa(ipa: Path) -> tuple[str, str]:
             if profile_suffix != EXPECTED_BUNDLE_ID and not (
                 profile_suffix.endswith(".*") and EXPECTED_BUNDLE_ID.startswith(profile_suffix[:-1])
             ):
-                fail("Provisioning profile does not match Streckenschmiede's bundle ID")
+                fail("Provisioning profile does not match BikeXercise's bundle ID")
             if not (profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices")):
                 fail("Provisioning profile is not for ad-hoc or in-house OTA distribution")
             expiry = profile.get("ExpirationDate")
@@ -97,7 +97,7 @@ def build_release(ipa: Path, store_html: Path, output: Path, base_url: str) -> N
     shutil.copyfile(store_html, output / "index.html")
     icon = store_html.parent.parent / "Sources" / "Assets.xcassets" / "AppIcon.appiconset" / "app-icon-1024.png"
     if not icon.is_file():
-        fail("Streckenschmiede app icon is missing")
+        fail("BikeXercise app icon is missing")
     shutil.copyfile(icon, output / "app-icon.png")
     ipa_url = urljoin(base_url, ipa_name)
     manifest = {

@@ -1,8 +1,8 @@
-name: Streckenschmiede
+name: BikeXercise
 options:
   bundleIdPrefix: de.p1337
 targets:
-  Streckenschmiede:
+  BikeXercise:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
@@ -80,7 +80,7 @@ targets:
               public.mime-type:
                 - application/vnd.ant.fit
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: de.p1337.Streckenschmiede
+      PRODUCT_BUNDLE_IDENTIFIER: de.p1337.LoRaLab
       MARKETING_VERSION: "2.49.0"
       CURRENT_PROJECT_VERSION: "1"
       CODE_SIGN_ENTITLEMENTS: CameraWiFi.entitlements
