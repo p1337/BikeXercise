@@ -6,6 +6,16 @@ import CoreGraphics
 /// map-view height, so 2D/3D projection and zoom no longer decide whether the
 /// marker can collide with the bottom controls.
 enum MapCameraPolicy {
+    /// A stopped rider has no reliable GPS travel direction. Keep the
+    /// existing map azimuth, including a rotation chosen by the user.
+    static func followHeading(current: Double, requested: Double, speedKmh: Double) -> Double {
+        let moving = speedKmh.isFinite && speedKmh >= 2
+        let chosen = moving && requested.isFinite ? requested : current
+        guard chosen.isFinite else { return 0 }
+        let wrapped = chosen.truncatingRemainder(dividingBy: 360)
+        return wrapped < 0 ? wrapped + 360 : wrapped
+    }
+
     static let minimumZoomMeters = 250.0
     static let maximumZoomMeters = 10_000.0
     /// The original lower-third anchor plus the requested 15% screen-height

@@ -159,6 +159,8 @@ struct IndoorFlightMap: UIViewRepresentable {
         private var lastPose: IndoorFlightPose?
         private var lastCameraRider: CLLocationCoordinate2D?
         private var lastFollowFrameTime: CFTimeInterval?
+        private var previousGroundPoint: CGPoint?
+        private var groundScreenVelocity: CGPoint = .zero
         private var appliedFollowDistance: Double?
         private var applyingCamera = false
 
@@ -325,24 +327,38 @@ struct IndoorFlightMap: UIViewRepresentable {
             }
             let target = lockedPoint(on: map)
             let measured = actual ?? map.convert(rider, toPointTo: map)
-            if lastPose != nil, measured.x.isFinite, measured.y.isFinite {
-                let dx = Double(measured.x - target.x)
-                let dy = Double(measured.y - target.y)
+            // Anticipate motion toward the controls using the one real
+            // annotation. Translate the map; never move the marker on screen
+            // independently or change the configured camera orientation.
+            if let previousGroundPoint, moved <= max(500, distance * 4),
+               measured.x.isFinite, measured.y.isFinite {
+                let vx = Double(measured.x - previousGroundPoint.x) / dt
+                let vy = Double(measured.y - previousGroundPoint.y) / dt
+                let alpha = CGFloat(1 - exp(-dt / 0.18))
+                groundScreenVelocity.x += (CGFloat(min(width, max(-width, vx))) - groundScreenVelocity.x) * alpha
+                groundScreenVelocity.y += (CGFloat(min(height, max(-height, vy))) - groundScreenVelocity.y) * alpha
+            } else { groundScreenVelocity = .zero }
+            previousGroundPoint = measured.x.isFinite && measured.y.isFinite ? measured : nil
+            let predicted = CGPoint(x: measured.x + groundScreenVelocity.x * 0.12,
+                                    y: measured.y + max(0, groundScreenVelocity.y) * 0.16)
+            if lastPose != nil, predicted.x.isFinite, predicted.y.isFinite {
+                let dx = Double(predicted.x - target.x)
+                let dy = Double(predicted.y - target.y)
                 if hypot(dx, dy) > 2 {
                     // Inverse projection gives the map translation that
                     // moves the real rider toward the measured control edge.
                     // Far outside the viewport, use a bounded directional
                     // estimate until the terrain projection is available.
                     let clamped = CGPoint(
-                        x: min(map.bounds.maxX - 2, max(2, measured.x)),
-                        y: min(map.bounds.maxY - 2, max(2, measured.y)))
+                        x: min(map.bounds.maxX - 2, max(2, predicted.x)),
+                        y: min(map.bounds.maxY - 2, max(2, predicted.y)))
                     let from = map.convert(target, toCoordinateFrom: map)
                     let to = map.convert(clamped, toCoordinateFrom: map)
                     let lateral = dx / width * distance
                     let forward = -dy / height * distance
                     var correctionEast = forward * sin(angle) + lateral * cos(angle)
                     var correctionNorth = forward * cos(angle) - lateral * sin(angle)
-                    if map.bounds.contains(measured),
+                    if map.bounds.contains(predicted),
                        CLLocationCoordinate2DIsValid(from), CLLocationCoordinate2DIsValid(to) {
                         let shift = local(to, origin: from)
                         if hypot(shift.east, shift.north) > 0.001,
@@ -390,7 +406,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             let height = Double(map.bounds.height)
             let controlsTop = parent.controlsTopFraction.map { $0 * height }
             return CGPoint(x: map.bounds.midX, y: CGFloat(MapCameraPolicy.controlLockedRiderY(
-                viewHeight: height, controlsTop: controlsTop, markerRadius: 15)))
+                viewHeight: height, controlsTop: controlsTop, markerRadius: 21)))
         }
 
         func render() {

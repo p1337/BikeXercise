@@ -51,6 +51,8 @@ struct RasterRideMap: UIViewRepresentable {
     let cameraTarget: RasterCameraTarget?
     let cameraDocked: Bool
     let cameraRevision: Int
+    let centerRequestRevision: Int
+    let speedKmh: Double
     let manualZoomRevision: Int
     let manualZoomMeters: Double
     let showsTraffic: Bool
@@ -144,6 +146,12 @@ struct RasterRideMap: UIViewRepresentable {
         private var lastFrameTime: CFTimeInterval?
         private var lastInputTime: CFTimeInterval = 0
         private var lastAnchorTime: CFTimeInterval = 0
+        private var previousGroundPoint: CGPoint?
+        private var groundScreenVelocity: CGPoint = .zero
+        private var lastCenterRequestRevision = 0
+        private var lastConfiguredPitch: CGFloat?
+        private var preservedPitch: CGFloat?
+        private var lastReliableCourse: Double?
         private var presented: RasterCameraTarget?
         private var presentedCourse: Double?
         private var lastCourse: Double?
@@ -432,20 +440,53 @@ struct RasterRideMap: UIViewRepresentable {
             return hypot(x, y)
         }
 
+        private func orientedTarget(_ raw: RasterCameraTarget, heading: Double, pitch: CGFloat,
+                                    rotateCenter: Bool = true) -> RasterCameraTarget {
+            // Rotate the look-ahead vector about the real GPS coordinate.
+            // Recentring never changes the rider's geographical position.
+            let origin = MKMapPoint(raw.riderCoordinate)
+            let center = MKMapPoint(raw.center)
+            let delta = (heading - raw.heading) * .pi / 180
+            let x = center.x - origin.x, y = center.y - origin.y
+            let rotated = MKMapPoint(x: origin.x + x * cos(delta) - y * sin(delta),
+                                     y: origin.y + x * sin(delta) + y * cos(delta)).coordinate
+            return RasterCameraTarget(center: rotateCenter && CLLocationCoordinate2DIsValid(rotated) ? rotated : raw.center,
+                riderCoordinate: raw.riderCoordinate, distance: raw.distance,
+                heading: heading, pitch: pitch, bottomOverlayHeight: raw.bottomOverlayHeight,
+                controlsTopFraction: raw.controlsTopFraction, cameraOcclusion: raw.cameraOcclusion,
+                cockpitBottomFraction: raw.cockpitBottomFraction)
+        }
+
         func applyCameraIfNeeded(on mapView: MKMapView) {
-            guard parent.followsPosition, let target = parent.cameraTarget else {
+            guard parent.followsPosition, let rawTarget = parent.cameraTarget else {
                 if frameLink != nil || presented != nil { stopFollowMotion() }
                 return
             }
             guard mapView.bounds.width > 0, mapView.bounds.height > 0 else { return }
-            let course = parent.courseDegrees ?? target.heading
+            let moving = parent.speedKmh.isFinite && parent.speedKmh >= 2
+            let centerRequested = lastCenterRequestRevision != parent.centerRequestRevision
+            if lastConfiguredPitch != rawTarget.pitch { preservedPitch = nil }
+            lastConfiguredPitch = rawTarget.pitch
+            if centerRequested { preservedPitch = mapView.camera.pitch }
+            lastCenterRequestRevision = parent.centerRequestRevision
+            let heading = MapCameraPolicy.followHeading(current: mapView.camera.heading,
+                requested: rawTarget.heading, speedKmh: parent.speedKmh)
+            let target = orientedTarget(rawTarget, heading: heading,
+                pitch: preservedPitch ?? rawTarget.pitch)
+            if moving, let course = parent.courseDegrees, course.isFinite, course >= 0 {
+                lastReliableCourse = course
+            }
+            let course = lastReliableCourse ?? (moving ? parent.courseDegrees ?? heading : heading)
             let geometryChanged = lastCameraBounds != mapView.bounds.size
             let explicit = lastCameraRevision != parent.cameraRevision
             guard geometryChanged || explicit || lastCameraTarget != target || lastCourse != course else { return }
 
             let now = CACurrentMediaTime()
             let oldTarget = lastCameraTarget
-            let old = presented ?? target
+            let old = moving ? (presented ?? target) :
+                orientedTarget(presented ?? target, heading: heading,
+                    pitch: centerRequested ? mapView.camera.pitch : (presented?.pitch ?? target.pitch),
+                    rotateCenter: false)
             let moved = oldTarget.map { meterDistance($0.riderCoordinate, target.riderCoordinate) >= 0.15 } ?? true
             let fixInterval = lastFixTime.map { now - $0 } ?? 0.8
             if moved { lastFixTime = now }
@@ -468,6 +509,7 @@ struct RasterRideMap: UIViewRepresentable {
                 anchorGoalX = 0; anchorGoalY = 0
                 lastAppliedCamera = nil
                 lastAnchorTime = now
+                previousGroundPoint = nil; groundScreenVelocity = .zero
                 setDisplayedPosition(target.riderCoordinate, course: course, on: mapView)
                 applyPresentedCamera(target, on: mapView, force: true)
             } else {
@@ -520,8 +562,9 @@ struct RasterRideMap: UIViewRepresentable {
             // Continuously solve the projected ground point against the
             // fixed screen anchor without resetting the camera offset.
             if let previous = presented, now - lastAnchorTime >= 0.08 {
+                let interval = max(0.08, now - lastAnchorTime)
                 lastAnchorTime = now
-                calibrateAnchor(previous, on: mapView)
+                calibrateAnchor(previous, on: mapView, interval: interval)
             }
             if let motion {
                 let f = OutdoorMapMotionPolicy.fraction(elapsed: now - motion.started, duration: motion.duration)
@@ -550,7 +593,11 @@ struct RasterRideMap: UIViewRepresentable {
             // Stop the render loop after settling. No continuous camera work
             // while stopped or after a lost GPS fix; never extrapolate GPS.
             if motion == nil && now - lastInputTime > 2.2 {
-                frameLink?.isPaused = true
+                let desired = desiredRiderPoint(pose, on: mapView)
+                let settled = groundPoint(on: mapView).map {
+                    hypot($0.x - desired.x, $0.y - desired.y) < 4
+                } ?? false
+                if settled || now - lastInputTime > 8 { frameLink?.isPaused = true }
             }
         }
 
@@ -583,14 +630,25 @@ struct RasterRideMap: UIViewRepresentable {
             return point.x.isFinite && point.y.isFinite ? point : nil
         }
 
-        private func calibrateAnchor(_ pose: RasterCameraTarget, on mapView: MKMapView) {
+        private func calibrateAnchor(_ pose: RasterCameraTarget, on mapView: MKMapView, interval: Double) {
             let desired = desiredRiderPoint(pose, on: mapView)
             let actual = groundPoint(on: mapView) ?? mapView.convert(pose.riderCoordinate, toPointTo: mapView)
             guard actual.x.isFinite, actual.y.isFinite else { return }
-            let dx = actual.x - desired.x, dy = actual.y - desired.y
+            if let previousGroundPoint {
+                let vx = (actual.x - previousGroundPoint.x) / CGFloat(interval)
+                let vy = (actual.y - previousGroundPoint.y) / CGFloat(interval)
+                let alpha = CGFloat(1 - exp(-interval / 0.18))
+                let width = mapView.bounds.width, height = mapView.bounds.height
+                groundScreenVelocity.x += (min(width, max(-width, vx)) - groundScreenVelocity.x) * alpha
+                groundScreenVelocity.y += (min(height, max(-height, vy)) - groundScreenVelocity.y) * alpha
+            } else { groundScreenVelocity = .zero }
+            previousGroundPoint = actual
+            let predicted = CGPoint(x: actual.x + groundScreenVelocity.x * 0.12,
+                                    y: actual.y + max(0, groundScreenVelocity.y) * 0.16)
+            let dx = predicted.x - desired.x, dy = predicted.y - desired.y
             guard abs(dx) > 3 || abs(dy) > 3 else { return }
-            let clamped = CGPoint(x: min(mapView.bounds.maxX-2, max(2,actual.x)),
-                                  y: min(mapView.bounds.maxY-2, max(2,actual.y)))
+            let clamped = CGPoint(x: min(mapView.bounds.maxX-2, max(2,predicted.x)),
+                                  y: min(mapView.bounds.maxY-2, max(2,predicted.y)))
             let desiredCoordinate = mapView.convert(desired, toCoordinateFrom: mapView)
             let actualCoordinate = mapView.convert(clamped, toCoordinateFrom: mapView)
             guard CLLocationCoordinate2DIsValid(desiredCoordinate),

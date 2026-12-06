@@ -302,6 +302,12 @@ enum MapCameraPolicySelfTest {
             cameraBehind: true, dt: dt)
         mapCameraExpect(fast.distance >= 483 / 3.6 * 1.25 - 0.000001,
             "extreme demo speeds require enough room for the camera to follow")
+        mapCameraExpect(MapCameraPolicy.followHeading(current: 137, requested: 0, speedKmh: 0) == 137,
+            "recentring at standstill preserves the real map heading")
+        mapCameraExpect(MapCameraPolicy.followHeading(current: 215, requested: 10, speedKmh: 1.9) == 215,
+            "low-speed GPS jitter does not rotate the map")
+        mapCameraExpect(MapCameraPolicy.followHeading(current: 137, requested: 270, speedKmh: 25) == 270,
+            "moving rider follows the direction of travel")
         let interval = OutdoorMapMotionPolicy.duration(fixInterval: 1)
         mapCameraExpect(interval >= 0.9 && interval <= 1.0, "smooth movement fills the GPS interval")
         mapCameraExpect(OutdoorMapMotionPolicy.duration(fixInterval: 10) == 1.15,

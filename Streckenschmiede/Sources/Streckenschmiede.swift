@@ -2505,7 +2505,7 @@ private struct RideDashboard: View {
     }
 
     private var cockpitTextSize: CockpitTextSize {
-        if cameraPresentation == .docked { return .compact }
+        // The camera layout must never override the rider's selected font size.
         return CockpitConfiguration.textSize(
             rawValue: rideCockpitTextSizeRaw,
             fieldCount: visibleFieldCount
@@ -2832,7 +2832,7 @@ private struct CockpitFieldCell: View {
                 .font(.system(size: titleSize, weight: .bold))
                 .foregroundStyle(Color.white.opacity(0.9))
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             numericValue
             .frame(maxWidth: .infinity)
@@ -2852,7 +2852,7 @@ private struct CockpitFieldCell: View {
             .monospacedDigit()
             .foregroundStyle(.white)
             .lineLimit(1)
-            .minimumScaleFactor(0.48)
+            .minimumScaleFactor(1)
             .modifier(RideGlyphContrast())
     }
 

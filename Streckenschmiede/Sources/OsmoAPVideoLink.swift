@@ -30,6 +30,7 @@ final class OsmoAPVideoLink {
     private var videoCursor: UInt16?
     private var lastVideo = 0.0
     private var lastFrame = 0.0
+    private var lastTick = 0.0
     private var streamStarted = 0.0
     private var settleUntil = 0.0
     private var nextHandshake = 0.0
@@ -50,6 +51,23 @@ final class OsmoAPVideoLink {
 
     func start() { queue.async { [weak self] in self?.openPoke() } }
     func stop() { queue.async { [self] in close() } }
+
+    /// The OS can suspend the application without closing its UDP socket.
+    /// Renew the stream registration and give the camera fresh time to
+    /// deliver frames instead of failing against an old frame timestamp.
+    func resumeAfterSuspension() {
+        queue.async { [weak self] in
+            guard let self, self.stage == .streaming else { return }
+            self.rearmStreaming(now: ProcessInfo.processInfo.systemUptime)
+        }
+    }
+
+    private func rearmStreaming(now: Double) {
+        streamStarted = now
+        nextHeartbeat = now
+        nextRegistration = now
+        nextTrigger = now
+    }
 
     private func openPoke() {
         guard stage == .idle else { return }
@@ -118,6 +136,9 @@ final class OsmoAPVideoLink {
 
     private func tick() {
         let now = ProcessInfo.processInfo.systemUptime
+        let suspensionGap = lastTick > 0 && now - lastTick > 2
+        lastTick = now
+        if suspensionGap && stage == .streaming { rearmStreaming(now: now) }
         switch stage {
         case .handshake:
             guard now >= nextHandshake else { return }

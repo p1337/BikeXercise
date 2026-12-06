@@ -386,6 +386,23 @@ final class OsmoDirectLive: NSObject, ObservableObject, CBCentralManagerDelegate
         if status != "DJI-Livebild verbunden" { status = "DJI-Livebild verbunden" }
     }
 
+    /// Give an established camera session a chance to resume after iOS
+    /// suspension. An ordinary app switch is not a disconnect request.
+    func resumeExistingVideo() {
+        guard phase == .streaming || phase == .connectingVideo else { return }
+        guard let link else {
+            reconnectVideo(preferWiFi: true)
+            return
+        }
+        link.resumeAfterSuspension()
+        if phase == .connectingVideo {
+            timeout(after: 8) { [weak self] in
+                guard let self, self.phase == .connectingVideo else { return }
+                self.fail("Livebild wird automatisch wiederhergestellt.")
+            }
+        }
+    }
+
     /// Retire the dead UDP session without forgetting the camera or removing
     /// its iOS Wi-Fi configuration. The model owns all reconnect decisions.
     func reconnectVideo(preferWiFi: Bool) {

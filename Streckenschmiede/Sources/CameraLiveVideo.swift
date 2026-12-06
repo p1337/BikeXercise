@@ -286,6 +286,8 @@ final class CameraLiveModel: ObservableObject {
     private var reconnectPolicy = CameraReconnectPolicy()
     private var reconnectAfter = Date.distantPast
     private var appIsForeground = true
+    private var foregroundGraceUntil = Date.distantPast
+    private var backgroundedAt: Date?
     private var connectionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var capturePolicy = CameraRideCapturePolicy()
     private var autoRemoteStartRideID: UUID?
@@ -516,6 +518,7 @@ final class CameraLiveModel: ObservableObject {
         guard !remote.paired, remote.connectedName == nil, !remote.scanning else { return }
         if server != nil { stopReceiver() }
         wantsDirectConnection = true
+        UserDefaults.standard.set(true, forKey: "cameraKeepDirectConnection")
         reconnectPolicy.succeeded()
         reconnectAfter = .distantPast
         ensureWatchdog()
@@ -662,7 +665,10 @@ final class CameraLiveModel: ObservableObject {
     }
 
     private func checkSignal() {
-        guard streamReceived else { return }
+        // A suspension is not a user disconnect. Let an existing session
+        // resume before judging its frame timestamps against wall time.
+        guard appIsForeground, Date() >= foregroundGraceUntil,
+              streamReceived else { return }
         if let lastVideoAt, Date().timeIntervalSince(lastVideoAt) > 3 {
             if isLive {
                 isLive = false
@@ -839,10 +845,21 @@ final class CameraLiveModel: ObservableObject {
     func rideChanged() { syncRideRecording() }
 
     func applicationForegrounded() {
+        let wasBackgrounded = backgroundedAt != nil
+        backgroundedAt = nil
         appIsForeground = true
         endConnectionBackgroundTask()
         ensureWatchdog()
-        checkSignal()
+        if wasBackgrounded && (wantsDirectConnection || server != nil) {
+            // Recover the existing Wi-Fi session first. Never clear the
+            // user's connection intent just because iOS suspended this app.
+            foregroundGraceUntil = Date().addingTimeInterval(2.5)
+            if wantsDirectConnection {
+                reconnectPolicy.succeeded()
+                direct.resumeExistingVideo()
+            }
+            resetPreview.send()
+        }
         reconnectAfter = .distantPast
         maintainDirectConnection()
         syncRideRecording()
@@ -850,6 +867,7 @@ final class CameraLiveModel: ObservableObject {
 
     func applicationBackgrounded() {
         appIsForeground = false
+        backgroundedAt = Date()
         // Keep the existing transport alive for as long as iOS actually
         // runs us, including the legitimate ongoing GPS ride session.
         // No fake audio or other perpetual background-execution workaround.

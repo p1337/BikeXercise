@@ -58,6 +58,7 @@ struct LiveRideMap: View {
     @AppStorage("rideMapStickToRoute") private var rideMapStickToRoute = false
     @AppStorage("rideMapLayer") private var rideMapLayerRaw = RideMapLayer.appleStandard.rawValue
     @State private var cameraRevision = 0
+    @State private var centerRequestRevision = 0
     @State private var manualZoomRevision = 0
     @State private var followsPosition = true
     @State private var controlsTopFraction: Double?
@@ -167,6 +168,7 @@ struct LiveRideMap: View {
                 }
                 mapButton(systemImage: "scope", accessibilityLabel: "Fahrrad auf der Karte zentrieren", foreground: followsPosition ? .orange : .white) {
                     followsPosition = true
+                    centerRequestRevision &+= 1
                     recenter()
                 }
                 mapButton(systemImage: "plus", accessibilityLabel: "Karte vergrößern") {
@@ -224,6 +226,8 @@ struct LiveRideMap: View {
                 cameraTarget: rasterCameraTarget,
                 cameraDocked: cameraPresentation == .docked,
                 cameraRevision: cameraRevision,
+                centerRequestRevision: centerRequestRevision,
+                speedKmh: speedKmh,
                 manualZoomRevision: manualZoomRevision,
                 manualZoomMeters: rideMapZoomMeters,
                 showsTraffic: showsTrafficOnCurrentLayer,
@@ -248,6 +252,8 @@ struct LiveRideMap: View {
                 cameraTarget: rasterCameraTarget,
                 cameraDocked: cameraPresentation == .docked,
                 cameraRevision: cameraRevision,
+                centerRequestRevision: centerRequestRevision,
+                speedKmh: speedKmh,
                 manualZoomRevision: manualZoomRevision,
                 manualZoomMeters: rideMapZoomMeters,
                 showsTraffic: showsTrafficOnCurrentLayer,
@@ -273,6 +279,8 @@ struct LiveRideMap: View {
                     cameraTarget: rasterCameraTarget,
                     cameraDocked: cameraPresentation == .docked,
                     cameraRevision: cameraRevision,
+                    centerRequestRevision: centerRequestRevision,
+                    speedKmh: speedKmh,
                 manualZoomRevision: manualZoomRevision,
                 manualZoomMeters: rideMapZoomMeters,
                     showsTraffic: showsTrafficOnCurrentLayer,
@@ -305,6 +313,8 @@ struct LiveRideMap: View {
             cameraTarget: rasterCameraTarget,
             cameraDocked: cameraPresentation == .docked,
             cameraRevision: cameraRevision,
+            centerRequestRevision: centerRequestRevision,
+            speedKmh: speedKmh,
                 manualZoomRevision: manualZoomRevision,
                 manualZoomMeters: rideMapZoomMeters,
             showsTraffic: showsTrafficOnCurrentLayer,
