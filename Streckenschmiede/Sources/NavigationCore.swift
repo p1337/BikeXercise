@@ -1,5 +1,37 @@
 import Foundation
 
+/// Presentation state only: hiding directions must never mutate the route,
+/// reset navigation progress, or suppress the enabled voice/haptic guidance.
+struct NavigationHintPresentation {
+    private(set) var isHidden = false
+
+    mutating func hide() { isHidden = true }
+    mutating func show() { isHidden = false }
+
+    func isVisible(hasRoute: Bool, hasProgress: Bool) -> Bool {
+        hasRoute && hasProgress && !isHidden
+    }
+
+    /// Keep a rider's choice through GPS updates and rerouting to the same
+    /// destination. A genuinely new destination starts with visible hints.
+    mutating func routeChanged(from previous: RideRoutePlan?, to next: RideRoutePlan?) {
+        guard let previous, let next,
+              previous.destinationName == next.destinationName,
+              let oldEnd = previous.points.last, let newEnd = next.points.last,
+              NavigationProgressEngine.routeLengthMeters([oldEnd, newEnd]) <= 35 else {
+            show()
+            return
+        }
+    }
+
+    static func shouldHide(horizontal: Double, vertical: Double,
+                           predictedVertical: Double) -> Bool {
+        guard horizontal.isFinite, vertical.isFinite, predictedVertical.isFinite,
+              vertical >= 12, vertical > abs(horizontal) * 1.15 else { return false }
+        return vertical >= 48 || predictedVertical >= 100
+    }
+}
+
 struct RoutePoint: Codable, Equatable, Sendable {
     let latitude: Double
     let longitude: Double

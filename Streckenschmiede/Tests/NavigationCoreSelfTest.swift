@@ -36,6 +36,35 @@ enum NavigationCoreSelfTest {
             )]
         )
 
+        var hints = NavigationHintPresentation()
+        navigationExpect(hints.isVisible(hasRoute: true, hasProgress: true), "new route displays directions")
+        hints.hide()
+        navigationExpect(!hints.isVisible(hasRoute: true, hasProgress: true), "hide only the directions")
+        hints.routeChanged(from: plan, to: plan)
+        navigationExpect(hints.isHidden, "same-destination route updates preserve hidden directions")
+        let rerouted = RideRoutePlan(
+            destinationName: plan.destinationName,
+            providerName: "OSM",
+            summary: "Neuberechnet",
+            distanceMeters: length,
+            expectedTravelTime: 660,
+            points: [route[0], RoutePoint(latitude: 48.005, longitude: 9.005), route[2]],
+            maneuvers: []
+        )
+        hints.routeChanged(from: plan, to: rerouted)
+        navigationExpect(hints.isHidden, "rerouting does not reopen a dismissed banner")
+        hints.show()
+        navigationExpect(hints.isVisible(hasRoute: true, hasProgress: true), "restore directions without routing")
+        hints.hide()
+        hints.routeChanged(from: plan, to: nil)
+        hints.routeChanged(from: nil, to: plan)
+        navigationExpect(!hints.isHidden, "a newly activated route starts visible")
+        navigationExpect(!hints.isVisible(hasRoute: false, hasProgress: true), "stale progress cannot show directions after route ends")
+        navigationExpect(NavigationHintPresentation.shouldHide(horizontal: 2, vertical: 60, predictedVertical: 80), "downward swipe hides")
+        navigationExpect(NavigationHintPresentation.shouldHide(horizontal: 2, vertical: 18, predictedVertical: 140), "fast downward swipe hides")
+        navigationExpect(!NavigationHintPresentation.shouldHide(horizontal: 70, vertical: 40, predictedVertical: 120), "horizontal pan is not a dismissal")
+        navigationExpect(!NavigationHintPresentation.shouldHide(horizontal: 0, vertical: -60, predictedVertical: -100), "upward swipe is not a dismissal")
+
         let beforeTurn = NavigationProgressEngine.progress(
             position: RoutePoint(latitude: 48, longitude: 9.009),
             plan: plan

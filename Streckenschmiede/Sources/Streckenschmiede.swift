@@ -917,11 +917,11 @@ struct MainView: View {
             Text(mapActionError ?? "Unbekannter Fehler")
         }
         .confirmationDialog(
-            "Route wirklich abbrechen?",
+            "Route wirklich beenden?",
             isPresented: $confirmingRouteClear,
             titleVisibility: .visible
         ) {
-            Button("Route abbrechen", role: .destructive) {
+            Button("Route beenden", role: .destructive) {
                 clearRoute()
             }
             Button("Weiter navigieren", role: .cancel) {}
@@ -1964,6 +1964,8 @@ private struct RideDashboard: View {
     @State private var routeDeviationWarningActive = false
     @State private var routeProgressTracker = RouteProgressTracker()
     @State private var trackedNavigationProgress: NavigationProgress?
+    @State private var navigationHints = NavigationHintPresentation()
+    @GestureState private var navigationHintDragOffset: CGFloat = 0
     @State private var routeReroutePolicy = RouteReroutePolicy()
     @State private var routeRerouteInFlight = false
     @State private var routeRerouteFailed = false
@@ -2002,7 +2004,7 @@ private struct RideDashboard: View {
                 speedKmh: ride.speedKmh,
                 distanceToNextManeuverMeters: navigationProgress?.distanceToNextManeuverMeters,
                 courseDegrees: ride.courseDegrees,
-                bottomOverlayHeight: navigationProgress == nil ? 0 : 82,
+                bottomOverlayHeight: navigationHintsVisible ? 82 : 0,
                 cameraPresentation: cameraPresentation,
                 cameraOverlayFrame: cameraPresentation == .floating ? floatingFrame : nil,
                 cockpitFrame: cockpitFrame,
@@ -2027,9 +2029,29 @@ private struct RideDashboard: View {
                         }
                 }
                 Spacer(minLength: 0)
-                if let navigationProgress {
+                if navigationHintsVisible, let navigationProgress {
                     navigationBanner(navigationProgress)
+                        .offset(y: navigationHintDragOffset)
+                        .opacity(max(0.35, 1 - Double(navigationHintDragOffset) / 180))
+                        .gesture(
+                            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                                .updating($navigationHintDragOffset) { value, offset, _ in
+                                    if value.translation.height > abs(value.translation.width) {
+                                        offset = max(0, value.translation.height)
+                                    }
+                                }
+                                .onEnded { value in
+                                    if NavigationHintPresentation.shouldHide(
+                                        horizontal: Double(value.translation.width),
+                                        vertical: Double(value.translation.height),
+                                        predictedVertical: Double(value.predictedEndTranslation.height)
+                                    ) {
+                                        hideNavigationHints()
+                                    }
+                                }
+                        )
                         .padding(.bottom, 132)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 10)
@@ -2133,7 +2155,8 @@ private struct RideDashboard: View {
         .onChange(of: ride.currentLocationTimestamp) { _, timestamp in
             updateNavigationProgress(at: timestamp)
         }
-        .onChange(of: routePlan) { _, _ in
+        .onChange(of: routePlan) { previous, next in
+            navigationHints.routeChanged(from: previous, to: next)
             updateRouteGeometry()
             resetNavigationProgress()
             updateNavigationProgress(at: ride.currentLocationTimestamp)
@@ -2146,7 +2169,7 @@ private struct RideDashboard: View {
         let bounds = geometry.frame(in: .global)
         let size = geometry.size
         let top = max(42, (cockpitFrame?.maxY ?? bounds.minY + 34) - bounds.minY + 8)
-        let bottom = max(top, size.height - (navigationProgress == nil ? 150 : 232))
+        let bottom = max(top, size.height - (navigationHintsVisible ? 232 : 150))
         let usableWidth = max(0, size.width - 92)
         let width = min(240, size.width * 0.51, usableWidth - 12, (bottom - top) * 16 / 9)
         if width >= 100 {
@@ -2201,23 +2224,56 @@ private struct RideDashboard: View {
         pendingFloatingDrop = nil
     }
 
-    private var routePlannerLauncher: some View {
-        Button(action: openRoutePlanner) {
-            VStack(spacing: 5) {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.system(size: 24, weight: .semibold))
-                Text("Ziel")
-                    .font(.caption2.weight(.bold))
+    @ViewBuilder private var routePlannerLauncher: some View {
+        if routePlan != nil {
+            Menu {
+                if navigationHints.isHidden {
+                    Button {
+                        withAnimation(.snappy) { navigationHints.show() }
+                    } label: {
+                        Label("Streckenhinweise anzeigen", systemImage: "chevron.up")
+                    }
+                } else {
+                    Button(action: hideNavigationHints) {
+                        Label("Streckenhinweise ausblenden", systemImage: "chevron.down")
+                    }
+                }
+                Button(action: openRoutePlanner) {
+                    Label("Neues Ziel planen", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                }
+                Divider()
+                Button(role: .destructive, action: clearRoute) {
+                    Label("Route beenden", systemImage: "xmark.circle")
+                }
+            } label: {
+                routeLauncherLabel
             }
-            .frame(width: 76, height: 66)
-            .modifier(RideGlyphContrast())
-            .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
-            .contentShape(Rectangle())
+            .buttonStyle(RideHapticPlainButtonStyle())
+            .foregroundStyle(Color.green)
+            .accessibilityLabel("Aktive Zielroute")
+            .accessibilityHint("Streckenhinweise anzeigen, neues Ziel planen oder Route beenden")
+        } else {
+            Button(action: openRoutePlanner) {
+                routeLauncherLabel
+            }
+            .buttonStyle(RideHapticPlainButtonStyle())
+            .foregroundStyle(Color.orange)
+            .accessibilityLabel("Zielroute planen")
+            .accessibilityHint("Adresse suchen und Fahrradnavigation ab der aktuellen Position starten")
         }
-        .buttonStyle(RideHapticPlainButtonStyle())
-        .foregroundStyle(routePlan == nil ? Color.orange : Color.green)
-        .accessibilityLabel("Zielroute planen")
-        .accessibilityHint("Adresse suchen und Fahrradnavigation ab der aktuellen Position starten")
+    }
+
+    private var routeLauncherLabel: some View {
+        VStack(spacing: 5) {
+            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                .font(.system(size: 24, weight: .semibold))
+            Text("Ziel")
+                .font(.caption2.weight(.bold))
+        }
+        .frame(width: 76, height: 66)
+        .modifier(RideGlyphContrast())
+        .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
+        .contentShape(Rectangle())
     }
 
     private var musicLauncher: some View {
@@ -2595,6 +2651,14 @@ private struct RideDashboard: View {
         trackedNavigationProgress
     }
 
+    private var navigationHintsVisible: Bool {
+        navigationHints.isVisible(hasRoute: routePlan != nil, hasProgress: navigationProgress != nil)
+    }
+
+    private func hideNavigationHints() {
+        withAnimation(.snappy) { navigationHints.hide() }
+    }
+
     private func updateNavigationProgress(at timestamp: Date?) {
         guard let timestamp, let routePlan, let coordinate = ride.currentCoordinate else {
             resetNavigationProgress()
@@ -2746,7 +2810,7 @@ private struct RideDashboard: View {
                 }
             }
             Spacer(minLength: 0)
-            clearRouteButton
+            hideNavigationHintsButton
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -2770,15 +2834,16 @@ private struct RideDashboard: View {
             : "Neuberechnung startet bei anhaltender Abweichung"
     }
 
-    private var clearRouteButton: some View {
-        Button(action: clearRoute) {
-            Image(systemName: "xmark")
+    private var hideNavigationHintsButton: some View {
+        Button(action: hideNavigationHints) {
+            Image(systemName: "chevron.down")
                 .font(.caption.weight(.black))
                 .frame(width: 36, height: 36)
                 .modifier(RideGlassControl())
         }
         .buttonStyle(RideHapticPlainButtonStyle())
-        .accessibilityLabel("Navigation beenden")
+        .accessibilityLabel("Streckenhinweise ausblenden")
+        .accessibilityHint("Die Route und Navigation bleiben aktiv")
     }
 
     private func formatRouteDistance(_ meters: Double) -> String {
