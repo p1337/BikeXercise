@@ -110,6 +110,16 @@ enum MapCameraPolicy {
         return nearest
     }
 
+    /// One shared screen-space contract: measure the actual control edge.
+    static func controlLockedRiderY(viewHeight: Double, controlsTop: Double?,
+                                    markerRadius: Double, fallbackFraction: Double = 0.70) -> Double {
+        guard viewHeight.isFinite, viewHeight > 0 else { return 0 }
+        let radius = min(viewHeight / 2, max(0, markerRadius.isFinite ? markerRadius : 0))
+        let top = controlsTop.flatMap { $0.isFinite && $0 >= 0 && $0 <= viewHeight ? $0 : nil }
+        let target = top.map { $0 - minimumRiderControlGap - radius } ?? viewHeight * fallbackFraction
+        return min(viewHeight - radius, max(radius, target))
+    }
+
     static func riderScreenY(
         viewHeight: Double,
         controlHitSize: Double,
@@ -223,7 +233,7 @@ enum IndoorCameraMotionPolicy {
         mutating func step(requestedDistance: Double, speedMps: Double,
                            railForward: Double, railLateral: Double,
                            markerX: Double?, markerY: Double?,
-                           cameraBehind: Bool, dt: Double) -> Output {
+                           cameraBehind: Bool, dt: Double, lockedTargetY: Double? = nil) -> Output {
             let time = clamp(dt.isFinite ? dt : 1.0 / 30, 1.0 / 120, 0.10)
             let speed = max(0, speedMps.isFinite ? speedMps : 0)
             let manual = clamp(requestedDistance.isFinite ? requestedDistance : 112, 60, 12_000)
@@ -234,9 +244,17 @@ enum IndoorCameraMotionPolicy {
             let valid = markerX.map(\.isFinite) == true && markerY.map(\.isFinite) == true
             let x = valid ? (markerX ?? 0.5) : 0.5
             let y = valid ? (markerY ?? 0.64) : 0.64
-            let correction = valid ? IndoorCameraMotionPolicy.correctionTarget(x: x, y: y) : nil
+            let lockedY = lockedTargetY.flatMap { $0.isFinite ? clamp($0, 0.15, 0.90) : nil }
+            let correction: (x: Double, y: Double)?
+            if valid, let lockedY {
+                correction = abs(x - 0.5) > 0.012 || abs(y - lockedY) > 0.012
+                    ? (x: 0.5, y: lockedY) : nil
+            } else {
+                correction = valid ? IndoorCameraMotionPolicy.correctionTarget(x: x, y: y) : nil
+            }
             let severe = !valid || !cameraBehind ||
-                x < 0.10 || x > 0.90 || y < 0.15 || y > 0.86
+                x < 0.10 || x > 0.90 || y < 0.15 || y > 0.86 ||
+                (lockedY.map { abs(y - $0) > 0.15 || abs(x - 0.5) > 0.20 } ?? false)
 
             let beforeForward = forwardTrim
             let beforeLateral = lateralTrim
@@ -244,12 +262,13 @@ enum IndoorCameraMotionPolicy {
                 // In a forward-facing camera, moving the look-at point
                 // forward makes the rider move DOWN in the viewport.
                 // A low marker therefore requires a NEGATIVE forward trim.
-                forwardTrim = clamp(forwardTrim - (y - correction.y) * 1.8 * time, -0.48, 0.48)
-                lateralTrim = clamp(lateralTrim + (x - correction.x) * 1.8 * time, -0.48, 0.48)
+                let gain = lockedY == nil ? 1.8 : 4.5
+                forwardTrim = clamp(forwardTrim - (y - correction.y) * gain * time, -0.48, 0.48)
+                lateralTrim = clamp(lateralTrim + (x - correction.x) * gain * time, -0.48, 0.48)
                 stableTime = 0
             } else if valid && !severe {
                 stableTime += time
-                if stableTime > 0.9 && x > 0.34 && x < 0.66 && y > 0.53 && y < 0.72 {
+                if lockedY == nil && stableTime > 0.9 && x > 0.34 && x < 0.66 && y > 0.53 && y < 0.72 {
                     forwardTrim = approach(forwardTrim, 0, dt: time, timeConstant: 3.5, maxRate: 0.12)
                     lateralTrim = approach(lateralTrim, 0, dt: time, timeConstant: 3.5, maxRate: 0.12)
                 }
@@ -285,8 +304,8 @@ enum IndoorCameraMotionPolicy {
             let railWeight = 1 - recovery
             let trimWeight = 1 - recovery * 0.72
             let lead = newDistance * 0.065
-            let baseF = railForward.isFinite ? railForward : 0
-            let baseL = railLateral.isFinite ? railLateral : 0
+            let baseF = lockedY == nil && railForward.isFinite ? railForward : 0
+            let baseL = lockedY == nil && railLateral.isFinite ? railLateral : 0
             let desiredF = clamp((baseF + lead) * railWeight +
                                  forwardTrim * newDistance * trimWeight,
                                  -newDistance * 0.25, newDistance * 0.25)

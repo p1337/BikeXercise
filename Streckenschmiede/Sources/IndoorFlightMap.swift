@@ -48,6 +48,7 @@ struct IndoorFlightMap: UIViewRepresentable {
     let routeAlong: Double
     let freeRide: Bool
     let signalPaths: [[CLLocationCoordinate2D]]
+    let controlsTopFraction: Double?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -80,6 +81,8 @@ struct IndoorFlightMap: UIViewRepresentable {
     final class Surface: UIView {
         let map = MKMapView(frame: .zero)
         let ink = RouteInk(frame: .zero)
+        let riderHUD = UIImageView(frame: CGRect(x: 0, y: 0, width: 24, height: 30))
+        let actualGroundDot = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
         var onLayout: (() -> Void)?
         var onFrame: (() -> Void)?
         private var laidOutSize: CGSize = .zero
@@ -97,6 +100,18 @@ struct IndoorFlightMap: UIViewRepresentable {
             addSubview(ink)
             ink.isUserInteractionEnabled = false
             ink.accessibilityElementsHidden = true
+            actualGroundDot.backgroundColor = .systemOrange
+            actualGroundDot.layer.cornerRadius = 4
+            actualGroundDot.layer.borderWidth = 1
+            actualGroundDot.layer.borderColor = UIColor.white.cgColor
+            actualGroundDot.isUserInteractionEnabled = false
+            actualGroundDot.isHidden = true
+            addSubview(actualGroundDot)
+            riderHUD.isUserInteractionEnabled = false
+            riderHUD.isAccessibilityElement = true
+            riderHUD.accessibilityLabel = "Fahrradposition – Kameraanker"
+            riderHUD.isHidden = true
+            addSubview(riderHUD)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -185,6 +200,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             synchronizeAnchors(on: map, force: force)
             synchronizeBranchAnchors(on: map)
             synchronizeMarker(on: map)
+            surface.riderHUD.image = Self.arrowImage
             // SwiftUI updates can arrive more than once per displayed frame.
             // Only initialize here; the display link owns subsequent camera
             // updates and measures the marker after native layout has settled.
@@ -338,7 +354,8 @@ struct IndoorFlightMap: UIViewRepresentable {
                 railForward: railForward, railLateral: railLateral,
                 markerX: actual.map { Double($0.x) / width },
                 markerY: actual.map { Double($0.y) / height },
-                cameraBehind: behind, dt: dt)
+                cameraBehind: behind, dt: dt,
+                lockedTargetY: Double(lockedPoint(on: map).y) / height)
 
             let center = shifted(rider,
                 east: output.forward * sin(angle) + output.lateral * cos(angle),
@@ -368,11 +385,26 @@ struct IndoorFlightMap: UIViewRepresentable {
             lastCameraRider = rider
         }
 
+        private func lockedPoint(on map: MKMapView) -> CGPoint {
+            let height = Double(map.bounds.height)
+            let controlsTop = parent.controlsTopFraction.map { $0 * height }
+            return CGPoint(x: map.bounds.midX, y: CGFloat(MapCameraPolicy.controlLockedRiderY(
+                viewHeight: height, controlsTop: controlsTop, markerRadius: 15)))
+        }
+
         func render() {
             guard !applyingCamera, let surface, surface.window != nil else { return }
             let map = surface.map
             guard map.bounds.width > 0, map.bounds.height > 0 else { return }
             let markerPoint = marker.flatMap { annotationPoint($0, on: map) }
+            let locked = lockedPoint(on: map)
+            surface.riderHUD.center = locked
+            surface.riderHUD.isHidden = marker == nil
+            if let markerPoint, map.bounds.contains(markerPoint),
+               hypot(markerPoint.x - locked.x, markerPoint.y - locked.y) > 12 {
+                surface.actualGroundDot.center = markerPoint
+                surface.actualGroundDot.isHidden = false
+            } else { surface.actualGroundDot.isHidden = true }
             let samples = orderedAnchors.map {
                 ProjectedSample(meters: $0.meters, point: annotationPoint($0, on: map))
             }
@@ -384,11 +416,10 @@ struct IndoorFlightMap: UIViewRepresentable {
         }
 
         private func rotateMarker(on map: MKMapView) {
-            guard let marker, let view = map.view(for: marker) else { return }
             let rotation = CGFloat((parent.riderHeading - map.camera.heading) * .pi / 180)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            view.transform = CGAffineTransform(rotationAngle: rotation)
+            surface?.riderHUD.transform = CGAffineTransform(rotationAngle: rotation)
             CATransaction.commit()
         }
 
@@ -413,7 +444,9 @@ struct IndoorFlightMap: UIViewRepresentable {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
                 ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
             view.annotation = annotation
-            view.image = Self.arrowImage
+            // Keep the true ground projection for route geometry and feedback.
+            // The independent HUD draws the full-size rider arrow.
+            view.image = Self.anchorImage
             view.centerOffset = .zero
             view.displayPriority = .required
             view.collisionMode = .none
@@ -421,7 +454,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             view.canShowCallout = false
             view.isHidden = false
             view.isEnabled = false
-            view.accessibilityLabel = "Fahrradposition"
+            view.isAccessibilityElement = false
             return view
         }
 

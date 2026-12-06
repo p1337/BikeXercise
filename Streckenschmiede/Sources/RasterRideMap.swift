@@ -106,6 +106,7 @@ struct RasterRideMap: UIViewRepresentable {
         context.coordinator.updatePosition(on: mapView)
         context.coordinator.updateSavedMarkers(on: mapView)
         context.coordinator.applyCameraIfNeeded(on: mapView)
+        context.coordinator.updateLockedMarker(on: mapView)
         context.coordinator.applyManualZoomIfNeeded(on: mapView)
     }
 
@@ -125,6 +126,36 @@ struct RasterRideMap: UIViewRepresentable {
         private var committedTrackIndex = 0
         private var lastTrackID: UUID?
         private var positionAnnotation: RidePositionAnnotation?
+        // The HUD is fixed while the real MapKit annotation remains the
+        // terrain projection probe. A dot exposes residual alignment error.
+        private let lockedMarker: UIView = {
+            let view = UIView(frame: CGRect(x: 0, y: 0, width: 42, height: 42))
+            view.backgroundColor = UIColor.black.withAlphaComponent(0.86)
+            view.layer.cornerRadius = 21
+            view.layer.borderWidth = 2
+            view.layer.borderColor = UIColor.white.cgColor
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = true
+            view.accessibilityLabel = "Fahrradposition – Kameraanker"
+            let arrow = UIImageView(image: UIImage(systemName: "location.north.fill"))
+            arrow.tag = 77
+            arrow.tintColor = .systemOrange
+            arrow.contentMode = .scaleAspectFit
+            arrow.frame = CGRect(x: 10, y: 9, width: 22, height: 24)
+            view.addSubview(arrow)
+            view.isHidden = true
+            return view
+        }()
+        private let actualGroundDot: UIView = {
+            let view = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
+            view.backgroundColor = .systemOrange
+            view.layer.cornerRadius = 4
+            view.layer.borderWidth = 1
+            view.layer.borderColor = UIColor.white.cgColor
+            view.isUserInteractionEnabled = false
+            view.isHidden = true
+            return view
+        }()
         private var markerAnnotations: [MapMarkerAnnotation] = []
         private var routeDragAnnotation: RouteDragAnnotation?
         private var isDraggingRouteLine = false
@@ -517,10 +548,9 @@ struct RasterRideMap: UIViewRepresentable {
             let dt = min(0.10, max(1.0 / 120, now - (lastFrameTime ?? now - 1.0 / 30)))
             lastFrameTime = now
 
-            // Re-evaluate the viewport anchor at most twice a second. The
-            // correction is blended into the SAME camera pose, never a
-            // second setCamera call or an asynchronous correction burst.
-            if let previous = presented, now - lastAnchorTime >= 0.45 {
+            // Continuously solve the projected ground point against the
+            // fixed screen anchor without resetting the camera offset.
+            if let previous = presented, now - lastAnchorTime >= 0.08 {
                 lastAnchorTime = now
                 calibrateAnchor(previous, on: mapView)
             }
@@ -547,6 +577,7 @@ struct RasterRideMap: UIViewRepresentable {
             anchorOffsetY = OutdoorMapMotionPolicy.anchorStep(current: anchorOffsetY, target: anchorGoalY, dt: dt, bound: bound)
             setDisplayedPosition(pose.riderCoordinate, course: presentedCourse, on: mapView)
             applyPresentedCamera(pose, on: mapView)
+            updateLockedMarker(on: mapView)
 
             // Stop the render loop after settling. No continuous camera work
             // while stopped or after a lost GPS fix; never extrapolate GPS.
@@ -558,33 +589,65 @@ struct RasterRideMap: UIViewRepresentable {
         private func desiredRiderPoint(_ target: RasterCameraTarget, on mapView: MKMapView) -> CGPoint {
             let height = Double(mapView.bounds.height)
             let measuredTop = target.controlsTopFraction.map { $0 * height }
-            let safeY = MapCameraPolicy.riderScreenY(
-                viewHeight: height,
-                controlHitSize: 90,
-                controlsBottomPadding: 34 + Double(mapView.safeAreaInsets.bottom),
-                markerDiameter: 42,
-                additionalBottomReservedHeight: Double(target.bottomOverlayHeight),
-                measuredControlsTop: measuredTop
-            )
-            let fallback = measuredTop == nil ? height * 0.70 : height
-            let preferred = CGPoint(x: mapView.bounds.midX, y: CGFloat(max(21, min(fallback, safeY - 10))))
+            let fallbackTop = height - 90 - 34 - Double(mapView.safeAreaInsets.bottom)
+            let controlsTop = max(0, (measuredTop ?? fallbackTop) - Double(target.bottomOverlayHeight))
+            let y = MapCameraPolicy.controlLockedRiderY(viewHeight: height,
+                controlsTop: controlsTop, markerRadius: 21)
+            let preferred = CGPoint(x: mapView.bounds.midX, y: CGFloat(y))
             let size = mapView.bounds.size
-            let occlusion = target.cameraOcclusion.map {
-                CGRect(x: $0.minX * size.width, y: $0.minY * size.height,
-                       width: $0.width * size.width, height: $0.height * size.height)
+            if let overlay = target.cameraOcclusion {
+                let occlusion = CGRect(x: overlay.minX * size.width, y: overlay.minY * size.height,
+                    width: overlay.width * size.width, height: overlay.height * size.height)
+                if occlusion.insetBy(dx: -32, dy: -32).contains(preferred) {
+                    return CGPoint(x: preferred.x, y: max(21, min(preferred.y, occlusion.minY - 36)))
+                }
             }
-            return MapCameraPolicy.unobscuredRiderPoint(
-                preferred: preferred, mapSize: size, overlay: occlusion,
-                cockpitBottom: (target.cockpitBottomFraction ?? 0) * size.height
-            )
+            return preferred
+        }
+
+        private func groundPoint(on mapView: MKMapView) -> CGPoint? {
+            guard let annotation = positionAnnotation else { return nil }
+            if let view = mapView.view(for: annotation), view.superview != nil, view.window != nil {
+                let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: mapView)
+                if point.x.isFinite && point.y.isFinite { return point }
+            }
+            let point = mapView.convert(annotation.coordinate, toPointTo: mapView)
+            return point.x.isFinite && point.y.isFinite ? point : nil
+        }
+
+        func updateLockedMarker(on mapView: MKMapView) {
+            let native = positionAnnotation.flatMap { mapView.view(for: $0) }
+            guard parent.followsPosition, let target = parent.cameraTarget,
+                  positionAnnotation != nil, mapView.bounds.height > 0 else {
+                native?.alpha = 1
+                lockedMarker.isHidden = true
+                actualGroundDot.isHidden = true
+                return
+            }
+            if lockedMarker.superview !== mapView { mapView.addSubview(lockedMarker) }
+            if actualGroundDot.superview !== mapView { mapView.addSubview(actualGroundDot) }
+            let point = desiredRiderPoint(target, on: mapView)
+            lockedMarker.center = point
+            let course = positionAnnotation?.courseDegrees ?? mapView.camera.heading
+            lockedMarker.viewWithTag(77)?.transform = CGAffineTransform(
+                rotationAngle: CGFloat((course - mapView.camera.heading) * .pi / 180))
+            native?.alpha = 0.01
+            lockedMarker.isHidden = false
+            if let ground = groundPoint(on: mapView),
+               mapView.bounds.contains(ground), hypot(ground.x - point.x, ground.y - point.y) > 12 {
+                actualGroundDot.center = ground
+                actualGroundDot.isHidden = false
+            } else { actualGroundDot.isHidden = true }
+            mapView.bringSubviewToFront(actualGroundDot)
+            mapView.bringSubviewToFront(lockedMarker)
         }
 
         private func calibrateAnchor(_ pose: RasterCameraTarget, on mapView: MKMapView) {
             let desired = desiredRiderPoint(pose, on: mapView)
-            let actual = mapView.convert(pose.riderCoordinate, toPointTo: mapView)
+            let actual = groundPoint(on: mapView) ?? mapView.convert(pose.riderCoordinate, toPointTo: mapView)
             guard actual.x.isFinite, actual.y.isFinite else { return }
             let dx = actual.x - desired.x, dy = actual.y - desired.y
-            guard abs(dx) > 9 || abs(dy) > 7 else { return }
+            guard abs(dx) > 3 || abs(dy) > 3 else { return }
             let clamped = CGPoint(x: min(mapView.bounds.maxX-2, max(2,actual.x)),
                                   y: min(mapView.bounds.maxY-2, max(2,actual.y)))
             let desiredCoordinate = mapView.convert(desired, toCoordinateFrom: mapView)
@@ -597,7 +660,7 @@ struct RasterRideMap: UIViewRepresentable {
             let bound = pose.distance * units * 0.65
             let shift = hypot(to.x-from.x, to.y-from.y)
             guard shift.isFinite, shift > 0.1 else { return }
-            let factor = min(0.65, bound * 0.5 / shift)
+            let factor = min(0.80, bound * 0.5 / shift)
             anchorGoalX = min(bound, max(-bound, anchorOffsetX + (to.x-from.x)*factor))
             anchorGoalY = min(bound, max(-bound, anchorOffsetY + (to.y-from.y)*factor))
         }
@@ -632,6 +695,7 @@ struct RasterRideMap: UIViewRepresentable {
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
             updatePositionRotation(on: mapView)
+            updateLockedMarker(on: mapView)
         }
 
         func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {

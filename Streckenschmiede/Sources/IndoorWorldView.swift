@@ -141,6 +141,8 @@ struct IndoorWorldView: View {
     @State private var lastLineIndex = -1
     private enum DemoKey: Hashable { case left, right, straight, uTurn, minus, plus, zoomIn, zoomOut }
     @State private var fullscreen = false
+    @State private var flightSurfaceFrame = CGRect.zero
+    @State private var flightControlsFrame = CGRect.zero
     @State private var pendingTurn: Double?
     @State private var originalGuidedPath: [CLLocationCoordinate2D] = []
     @State private var originalProgressIndex = 0
@@ -737,6 +739,9 @@ struct IndoorWorldView: View {
                         rideSurface
                             .frame(width: surface.size.width, height: surface.size.height)
                             .clipped()
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                flightSurfaceFrame = $0
+                            }
                     }.ignoresSafeArea()
                     if pendingTurn != nil || junctionWarning {
                         turnIndicatorOverlay
@@ -752,6 +757,10 @@ struct IndoorWorldView: View {
                                 }
                                 if mode == .video && (routeError || (!running && accumulated >= (realVideoCourse?.distanceMeters ?? .infinity))) {
                                     Text(message).font(.caption2).foregroundStyle(routeError ? .orange : .green)
+                                }
+                                if straightRequested {
+                                    Label(turnHoldDistance == nil ? "Geradeaus gewählt" : (message.isEmpty ? "Geradeaus wird geprüft" : message),
+                                          systemImage: "arrow.up").font(.caption2.bold()).foregroundStyle(.orange)
                                 }
                                 if demo { Text("DEMO").font(.caption.bold()).foregroundStyle(.orange) }
                                 else if abs(trainerSpeedFactor - 1) > 0.001 { Text("Virtuelles Tempo").font(.caption.bold()).foregroundStyle(.orange) }
@@ -849,6 +858,9 @@ struct IndoorWorldView: View {
                             }.buttonStyle(RideGlassButtonStyle()).tint(.orange)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                            flightControlsFrame = $0
+                        }
                     }.padding(10)
                         .frame(maxWidth: geo.size.width, maxHeight: geo.size.height)
                 }
@@ -935,8 +947,15 @@ struct IndoorWorldView: View {
                         route: flightRoute,
                         routeAlong: flightRouteAlong,
                         freeRide: mode == .free && !guided,
-                        signalPaths: signalPaths)
+                        signalPaths: signalPaths,
+                        controlsTopFraction: flightControlsTopFraction)
             .allowsHitTesting(false)
+    }
+
+    private var flightControlsTopFraction: Double? {
+        guard flightSurfaceFrame.height > 0, flightControlsFrame.height > 0 else { return nil }
+        let fraction = Double((flightControlsFrame.minY - flightSurfaceFrame.minY) / flightSurfaceFrame.height)
+        return fraction.isFinite && fraction > 0 && fraction < 1 ? fraction : nil
     }
 
     private var flightRouteAlong: Double {
@@ -1343,13 +1362,32 @@ struct IndoorWorldView: View {
         let previous = pendingTurn.map { IndoorTurnDirection(command: $0) }
         cancelDetourSelection()
         cancelTurnFallback()
-        guard turnCompletionDistance == nil, turnCompletionIndex == nil else { return }
-        if IndoorTurnSelection.shouldCancel(current: previous, input: input) {
+        // A preselected branch is not irrevocable before crossing.
+        if turnCompletionDistance != nil || turnCompletionIndex != nil {
+            if let distance = activeTurnDistance, flightRouteAlong < distance {
+                if lastPassedJunction == activeTurnJunction { lastPassedJunction = nil }
+                activeTurnJunction = nil
+                branchRecovery = nil
+                continuationGeneration = UUID()
+                continuationTask?.cancel(); continuationTask = nil
+                cancelFreeRoute()
+            }
+            clearTurnSignal()
+        } else if previous != nil && previous != input {
+            clearTurnSignal()
+        }
+        // Straight is an explicit new command, never merely "cancel signal".
+        if input == .straight {
             clearTurnSignal()
             straightRequested = true
-            message = "Abbiegung abgebrochen – geradeaus, wenn möglich."
+            pendingTurn = 0
+            turnReferenceHeading = heading
+            message = "Geradeaus gewählt."
             lastJunctionCheck = .distantPast
-            if let p = riderPosition ?? current { tryPendingRoadTurn(at: p) }
+            if let p = riderPosition ?? current {
+                refreshRoadNetwork(at: p)
+                tryPendingRoadTurn(at: p)
+            }
             return
         }
         straightRequested = false
@@ -1506,34 +1544,75 @@ struct IndoorWorldView: View {
         // Update the visible neighborhood and branch list even while a
         // previously selected turn or a recovery maneuver is being ridden.
         nearbyTurns = choices
-        guard network != nil, recoveryUntil == nil,
+        guard recoveryUntil == nil,
               turnCompletionIndex == nil, turnCompletionDistance == nil else { return }
         if let network, let nextT = upcoming.first(where: { $0.isT }) {
             prepareJunctionBranches(nextT, network: network)
         }
 
-        let decisionDistance = max(4, speed / 3.6 * 0.6)
+        let decisionDistance = max(8, speed / 3.6 * 1.2)
         if straightRequested {
+            // The explicit choice precedes automatic and destination routing.
             if let junction = upcoming.first {
                 let straight = junction.allBranches.first { $0.direction == .straight && !isRejected($0) }
-                if let straight { signalPaths = [signalGeometry(straight.coordinates)] }
-                else { signalPaths = [] }
-                guard junction.distanceAhead <= decisionDistance else { return }
-                straightRequested = false
-                if let straight, junction.planned != .straight {
-                    pendingTurn = 0
-                    blinkDirection = 0
+                if let straight {
+                    signalPaths = [signalGeometry(straight.coordinates)]
+                    let distance = along + junction.distanceAhead
+                    let total = routeDistances.last ?? distance
+                    let after = coordinateAtDistance(min(total, distance + 8))
+                    let alreadyStraight = junction.planned == .straight &&
+                        (after.map { q in
+                            meterDistance(q, junction.coordinate) >= 3 &&
+                            sampledRoad(straight.coordinates, spacing: 3).contains { meterDistance($0, q) < 4 }
+                        } ?? false)
+                    if alreadyStraight {
+                        turnHoldDistance = nil
+                        activeTurnJunction = junction.id
+                        activeTurnDistance = distance
+                        turnCompletionDistance = distance + 8
+                        straightRequested = false
+                        return
+                    }
+                    // Commit early: a fast demo must not cross between scans.
                     let branch = network?.bufferedBranch(at: junction, branch: straight,
                         length: hasRideDestination ? 260 : 1150) ?? straight
-                    if commitRoadBranch(branch, junctionID: junction.id, from: rider) { return }
-                    clearTurnSignal()
+                    pendingTurn = 0
+                    if commitRoadBranch(branch, junctionID: junction.id, from: rider) {
+                        straightRequested = false
+                        message = ""
+                        return
+                    }
+                }
+                // Do not silently take the blue turn. Hold the virtual rider
+                // before the unresolved exit; another direction releases it.
+                if junction.planned != .straight || straight != nil {
+                    turnHoldDistance = along + max(0, junction.distanceAhead - 1)
+                    if straight == nil { signalPaths = [] }
+                    message = straight == nil ? "Geradeaus nicht bestätigt – Richtung wählen." : "Geradeaus wird geprüft."
+                    if straight == nil {
+                        requestTurnFallback(anchorDistance: along + junction.distanceAhead,
+                            anchor: junction.coordinate, approach: junction.approachHeading, direction: .straight)
+                    }
+                    return
                 }
                 lastPassedJunction = junction.id
+                turnHoldDistance = nil
+                straightRequested = false
+                pendingTurn = nil
                 signalPaths = []
                 return
             }
-            if let total = routeDistances.last, total - along < 12 { straightRequested = false }
+            if let (distance, corner, approach) = firstConflictingCorner(desired: .straight) {
+                turnHoldDistance = max(along, distance - 1)
+                requestTurnFallback(anchorDistance: distance, anchor: corner,
+                    approach: approach, direction: .straight)
+            } else if turnFallbackTask == nil {
+                turnHoldDistance = nil
+            }
+            // No verified junction yet: retain the command.
+            return
         }
+        guard network != nil else { return }
         if let side = pendingTurn {
             let desired = IndoorTurnDirection(command: side)
             junctionWarning = false
@@ -1611,7 +1690,7 @@ struct IndoorWorldView: View {
         guard branch.coordinates.count > 1, !isRejected(branch),
               recoveryUntil == nil,
               let direction = pendingTurn, IndoorTurnDirection(command: direction) == branch.direction else { return false }
-        if continuationPending && branchRecovery != nil { return false }
+        if continuationPending && branchRecovery != nil && !straightRequested { return false }
         let prepared = preparedBranch(for: branch, junctionID: junctionID)
         let chosenGeometry = prepared?.coordinates ?? branch.coordinates
         let junctionAlong = flightRouteAlong + max(0, branch.distanceAhead)
@@ -1721,6 +1800,7 @@ struct IndoorWorldView: View {
                     distanceAhead: max(0, anchorDistance - flightRouteAlong), coordinates: road,
                     direction: direction)
                 if commitRoadBranch(branch, junctionID: nil, from: rider) {
+                    straightRequested = false
                     message = ""
                     return
                 }
@@ -2751,8 +2831,11 @@ struct IndoorWorldView: View {
             return
         }
         let availableDistance = (routeDistances.last ?? 0) - (routeDistances.indices.contains(index) ? routeDistances[index] + carry : 0)
-        let step = mode == .video ? speed / 3.6 * dt : min(speed / 3.6 * dt, max(0, availableDistance))
-        // A selected turn never brakes the trainer at a junction.
+        var step = mode == .video ? speed / 3.6 * dt : min(speed / 3.6 * dt, max(0, availableDistance))
+        // A hold constrains the simulated position, not trainer resistance.
+        if mode != .video, let hold = turnHoldDistance {
+            step = min(step, max(0, hold - flightRouteAlong))
+        }
         accumulated += step
         if mode == .video { player?.rate = Float(min(2, max(0.25, speed / 20))) }
         do {

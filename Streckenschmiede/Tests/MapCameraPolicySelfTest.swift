@@ -191,7 +191,29 @@ enum MapCameraPolicySelfTest {
         )
         mapCameraExpect(mapCameraApproximatelyEqual(invalidMeasurement, riderY),
             "invalid geometry must fall back to estimated bounds")
+        // Regression: the real control edge is the anchor at every screen size.
+        for height in [300.0, 568, 844, 932, 1_200] {
+            for fraction in [0.55, 0.72, 0.88] {
+                let edge = height * fraction
+                for radius in [15.0, 21] {
+                    let y = MapCameraPolicy.controlLockedRiderY(
+                        viewHeight: height, controlsTop: edge, markerRadius: radius)
+                    mapCameraExpect(mapCameraApproximatelyEqual(y + radius + 15, edge),
+                        "locked marker must maintain exactly 15 points of control clearance")
+                }
+            }
+        }
         let dt = 1.0 / 30
+        var lockedLow = IndoorCameraMotionPolicy.FollowController()
+        var lockedHigh = IndoorCameraMotionPolicy.FollowController()
+        let lowLock = lockedLow.step(requestedDistance: 112, speedMps: 95 / 3.6,
+            railForward: 45, railLateral: 20, markerX: 0.55, markerY: 0.76,
+            cameraBehind: true, dt: dt, lockedTargetY: 0.65)
+        let highLock = lockedHigh.step(requestedDistance: 112, speedMps: 95 / 3.6,
+            railForward: -45, railLateral: -20, markerX: 0.45, markerY: 0.54,
+            cameraBehind: true, dt: dt, lockedTargetY: 0.65)
+        mapCameraExpect(lowLock.forward < highLock.forward && lowLock.lateral > highLock.lateral,
+            "locked target corrects both axes even inside the old wide tracking corridor")
         var h = 0.0, v = 0.0
         for i in 0..<120 {
             let step = IndoorCameraMotionPolicy.stepHeading(current: h, target: i % 2 == 0 ? 2 : 358, angularVelocity: v, dt: dt)
