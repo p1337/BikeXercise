@@ -170,7 +170,13 @@ final class CameraSampleSurface: UIView {
     // Rotate only the video sublayer, not the SwiftUI hosting view. A
     // 90-degree rotation swaps its available axes before aspect fitting.
     // Preview controls and the map keep their original orientation.
-    private let display = AVSampleBufferDisplayLayer()
+    let display = AVSampleBufferDisplayLayer()
+    var onWindowChange: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?()
+    }
     private var ready = false
     private var pictureOrientation = CameraPictureOrientation.normal
     private var mirrored = false
@@ -286,15 +292,16 @@ final class CameraLiveModel: ObservableObject {
     private var reconnectPolicy = CameraReconnectPolicy()
     private var reconnectAfter = Date.distantPast
     private var appIsForeground = true
+    lazy var pictureInPicture = CameraPictureInPicture(model: self)
     private var foregroundGraceUntil = Date.distantPast
     private var lastWatchdogTick: Date?
     private var transportExecutionAllowed: Bool {
         CameraLifecyclePolicy.canMaintainTransport(foreground: appIsForeground,
-            activeRide: ride?.active == true, finiteBackgroundTask: connectionBackgroundTask != .invalid)
+            activeRide: ride?.active == true || pictureInPicture.isRunning, finiteBackgroundTask: connectionBackgroundTask != .invalid)
     }
     private var reconnectAllowed: Bool {
         CameraLifecyclePolicy.canReconnect(foreground: appIsForeground,
-            activeRide: ride?.active == true, finiteBackgroundTask: connectionBackgroundTask != .invalid,
+            activeRide: ride?.active == true || pictureInPicture.isRunning, finiteBackgroundTask: connectionBackgroundTask != .invalid,
             rememberedCamera: direct.hasRememberedCamera, cameraSubnet: direct.hasCameraSubnet)
     }
     private var backgroundedAt: Date?
@@ -593,6 +600,7 @@ final class CameraLiveModel: ObservableObject {
     }
 
     func stopReceiver() {
+        pictureInPicture.stop()
         wantsDirectConnection = false
         UserDefaults.standard.set(false, forKey: "cameraKeepDirectConnection")
         capturePolicy.suppress(.phone)
@@ -876,7 +884,7 @@ final class CameraLiveModel: ObservableObject {
                 reconnectPolicy.succeeded()
                 direct.resumeExistingVideo()
             }
-            resetPreview.send()
+            if !pictureInPicture.isRunning { resetPreview.send() }
         }
         reconnectAfter = .distantPast
         maintainDirectConnection()
@@ -897,7 +905,7 @@ final class CameraLiveModel: ObservableObject {
                 // still receive frames; never stop a healthy recording
                 // just because this temporary background task expires.
                 self.endConnectionBackgroundTask()
-                if self.ride?.active != true && self.hasPhoneRecording {
+                if self.ride?.active != true && !self.pictureInPicture.isRunning && self.hasPhoneRecording {
                     self.capturePolicy.transportInterrupted()
                     self.stopPhoneRecording(reason: "iOS beendet Hintergrundlaufzeit")
                 }

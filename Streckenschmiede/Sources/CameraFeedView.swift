@@ -64,6 +64,9 @@ struct CameraDashboardPreview: View {
         }
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 1) {
+                if model.isLive && presentation == .docked {
+                    CameraPiPButton(controller: model.pictureInPicture, compact: true)
+                }
                 if presentation == .docked {
                     control("arrow.up.and.down.and.arrow.left.and.right", "Kamerabild frei verschieben") {
                         onPresentation(.floating)
@@ -128,31 +131,64 @@ struct CameraStreamPreview: UIViewRepresentable {
     let orientation: CameraPictureOrientation
 
     final class Coordinator {
-        var video: AnyCancellable?
-        var reset: AnyCancellable?
+        weak var pictureInPicture: CameraPictureInPicture?
     }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> CameraSampleSurface {
         let surface = CameraSampleSurface(frame: .zero)
         surface.isUserInteractionEnabled = false
         surface.setPictureOrientation(orientation, mirrored: mirrored)
-        context.coordinator.video = model.frames.sink { [weak surface, weak model] frame in
-            guard let surface, let model else { return }
-            surface.setPictureOrientation(model.pictureOrientation, mirrored: model.mirrorPreview)
-            surface.show(frame)
-        }
-        context.coordinator.reset = model.resetPreview.sink { [weak surface] _ in
-            surface?.reset()
-        }
+        context.coordinator.pictureInPicture = model.pictureInPicture
+        model.pictureInPicture.attach(surface)
         return surface
     }
+
     func updateUIView(_ uiView: CameraSampleSurface, context: Context) {
         uiView.setPictureOrientation(orientation, mirrored: mirrored)
     }
+
     static func dismantleUIView(_ uiView: CameraSampleSurface, coordinator: Coordinator) {
-        coordinator.video?.cancel()
-        coordinator.reset?.cancel()
-        uiView.reset()
+        coordinator.pictureInPicture?.detach(uiView)
+    }
+}
+
+/// System PiP, not an app-local floating window.
+private struct CameraPiPSettings: View {
+    @ObservedObject var controller: CameraPictureInPicture
+
+    var body: some View {
+        if controller.supported {
+            Toggle("Bild-in-Bild bei App-Wechsel", isOn: $controller.automatic)
+                .font(.subheadline)
+            if let error = controller.error {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+private struct CameraPiPButton: View {
+    @ObservedObject var controller: CameraPictureInPicture
+    var compact = false
+
+    var body: some View {
+        if controller.supported {
+            Button {
+                controller.toggle()
+            } label: {
+                Image(systemName: controller.isRunning ? "pip.exit" : "pip.enter")
+                    .font(.system(size: compact ? 14 : 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RideHapticPlainButtonStyle())
+            .disabled(!controller.possible && !controller.isRunning)
+            .accessibilityLabel(controller.isRunning ? "Bild-in-Bild beenden" : "Bild-in-Bild über anderen Apps")
+        }
     }
 }
 
@@ -360,7 +396,11 @@ struct CameraFeedView: View {
                             .font(.caption2.bold())
                     }.padding(7).background(.black.opacity(0.7), in: Capsule()).padding(8)
                 }
+                .overlay(alignment: .topTrailing) {
+                    CameraPiPButton(controller: model.pictureInPicture).padding(5)
+                }
                 .onTapGesture { showInCockpit() }
+            CameraPiPSettings(controller: model.pictureInPicture)
             VStack(alignment: .leading, spacing: 9) {
                 Text("Bildausrichtung").font(.subheadline.bold())
                 Picker("Bildausrichtung", selection: $model.previewRotation) {
