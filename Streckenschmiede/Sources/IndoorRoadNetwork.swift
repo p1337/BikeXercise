@@ -215,6 +215,23 @@ enum IndoorRouteCommitPolicy {
         return true
     }
 
+    /// Reject short out-and-back spikes in automatically supplied geometry.
+    /// Long intentional loops and explicit rider reversals are not rewritten.
+    static func containsShortRetrace(_ path: [CLLocationCoordinate2D]) -> Bool {
+        guard path.count >= 3 else { return false }
+        for i in 1..<(path.count - 1) {
+            let a = path[i - 1], b = path[i], c = path[i + 1]
+            let ab = IndoorDeadEndRecovery.distance(a, b)
+            let bc = IndoorDeadEndRecovery.distance(b, c)
+            guard min(ab, bc) >= 0.5 else { continue }
+            let angle = abs((bearing(b, c) - bearing(a, b) + 540)
+                .truncatingRemainder(dividingBy: 360) - 180)
+            if angle >= 170 && IndoorDeadEndRecovery.distance(a, c) <= 3 { return true }
+            if angle >= 175 && min(ab, bc) >= 3 && min(ab, bc) <= 100 { return true }
+        }
+        return false
+    }
+
     static func sameRoute(_ lhs: [CLLocationCoordinate2D], _ rhs: [CLLocationCoordinate2D]) -> Bool {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy {
             $0.0.latitude == $0.1.latitude && $0.0.longitude == $0.1.longitude
@@ -239,7 +256,10 @@ enum IndoorRouteCommitPolicy {
             if let last = joined.last, IndoorDeadEndRecovery.distance(last, coordinate) < 0.3 { continue }
             joined.append(coordinate)
         }
-        return joined.count > prefixCount ? joined : nil
+        guard joined.count > prefixCount else { return nil }
+        let seam = Array(joined.dropFirst(max(0, prefixCount - 2)))
+        guard !containsShortRetrace(seam) else { return nil }
+        return joined
     }
 }
 
