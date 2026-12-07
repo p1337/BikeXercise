@@ -221,7 +221,8 @@ struct IndoorWorldView: View {
     }
 
     var body: some View {
-        ScrollView {
+        GeometryReader { viewport in
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 16) {
                 if mode == .free { addressSetup }
                 if points.count > 1 || (mode == .free && freeCoordinate != nil) { routePreview }
@@ -280,8 +281,12 @@ struct IndoorWorldView: View {
                 }.buttonStyle(RideGlassButtonStyle())
                     .overlay { RideStartBorderPulse(active: canStartRide && !fullscreen) }
                     .disabled(!canStartRide)
-            }.padding()
+            }
+            .frame(width: max(0, viewport.size.width - 32), alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
         }.scrollDismissesKeyboard(.interactively)
+        }
         .navigationTitle(mode.rawValue)
         .fullScreenCover(isPresented: $fullscreen, onDismiss: {
             running = false
@@ -596,7 +601,8 @@ struct IndoorWorldView: View {
                     else { addressFocus = nil; Task { await findStart() } }
                 }
             )
-                .frame(minHeight: 40)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 40)
+                .clipped()
                 .padding(.horizontal, 10)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
                 Button {

@@ -13,7 +13,7 @@ struct SelectAllAddressField: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextField {
-        let field = UITextField()
+        let field = WidthConstrainedAddressTextField()
         field.delegate = context.coordinator
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
         field.borderStyle = .none
@@ -23,7 +23,13 @@ struct SelectAllAddressField: UIViewRepresentable {
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: max(0, width), height: max(40, uiView.intrinsicContentSize.height))
     }
 
     func updateUIView(_ field: UITextField, context: Context) {
@@ -76,5 +82,11 @@ struct SelectAllAddressField: UIViewRepresentable {
             parent.onSubmit()
             return false
         }
+    }
+}
+
+private final class WidthConstrainedAddressTextField: UITextField {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
     }
 }
