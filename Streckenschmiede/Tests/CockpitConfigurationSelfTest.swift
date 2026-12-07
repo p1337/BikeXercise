@@ -110,6 +110,34 @@ enum CockpitConfigurationSelfTest {
         }
         cockpitExpect(CameraCockpitGridPolicy.block(slot: 3, fieldCount: 4, requestedSpan: 4)?.slots == [0,1,2,3], "four-field camera is a true two-by-two tile")
         cockpitExpect(CameraCockpitGridPolicy.block(slot: 2, fieldCount: 6, requestedSpan: 2)?.slots == [1,2], "two-field camera stays on one row")
+        let portrait = CGRect(x: 0, y: 0, width: 390, height: 800)
+        let landscape = CGRect(x: 40, y: 10, width: 760, height: 350)
+        cockpitExpect(!CameraDockLayoutPolicy.usesColumns(size: portrait.size, docked: true),
+            "portrait camera stays above the map")
+        cockpitExpect(CameraDockLayoutPolicy.usesColumns(size: landscape.size, docked: true),
+            "landscape dock is side by side")
+        cockpitExpect(!CameraDockLayoutPolicy.usesColumns(size: landscape.size, docked: false),
+            "a floating or compact camera does not split the display")
+        let dock = CameraDockLayoutPolicy.dockFrame(in: landscape)
+        cockpitExpect(dock == CGRect(x: 40, y: 10, width: 380, height: 350),
+            "left half dock covers exactly half of usable width")
+        cockpitExpect(CameraDockLayoutPolicy.dockFrame(in: portrait).height == 390.0 * 9.0 / 16.0,
+            "original portrait dock sizing is retained")
+        cockpitExpect(CameraDockLayoutPolicy.isDockEdge(CGPoint(x: 44, y: 320), root: landscape, reach: 27),
+            "landscape docking target is the left edge")
+        cockpitExpect(!CameraDockLayoutPolicy.isDockEdge(CGPoint(x: 700, y: 12), root: landscape, reach: 27),
+            "landscape top edge on the map is not the dock target")
+        let narrow = CGRect(x: 420, y: 58, width: 380, height: 302)
+        let picker = CameraDockLayoutPolicy.pickerFrame(in: narrow,
+            anchor: CGRect(x: 760, y: 80, width: 50, height: 112))
+        cockpitExpect(narrow.contains(picker) && picker.height > 200 && picker.width == 300,
+            "anchored field list remains entirely within the available map pane")
+        let shortPicker = CameraDockLayoutPolicy.pickerFrame(in: portrait,
+            anchor: CGRect(x: 20, y: 100, width: 170, height: 112))
+        cockpitExpect(shortPicker.minY >= 212 && portrait.contains(shortPicker),
+            "portrait field list opens below the selected tile")
+        cockpitExpect(CameraDockLayoutPolicy.stripCellWidth(available: 340, fieldCount: 8, textSize: .large) >= 320,
+            "large fonts are not shrunk when eight fields must scroll")
         print("Cockpit configuration and camera span self-test passed")
     }
 }

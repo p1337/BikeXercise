@@ -72,7 +72,7 @@ struct CameraDashboardPreview: View {
                         onPresentation(.floating)
                     }
                 } else {
-                    control("rectangle.topthird.inset.filled", "Kamera oben andocken") {
+                    control("rectangle.split.2x1", "Kamera andocken") {
                         onPresentation(.docked)
                     }
                 }

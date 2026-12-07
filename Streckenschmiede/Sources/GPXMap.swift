@@ -41,6 +41,7 @@ struct LiveRideMap: View {
     let courseDegrees: Double?
     let bottomOverlayHeight: CGFloat
     let cameraPresentation: CameraCockpitPresentation
+    var compactControls = false
     let cameraOverlayFrame: CGRect?
     let cockpitFrame: CGRect?
     let activeBikeName: String?
@@ -63,11 +64,14 @@ struct LiveRideMap: View {
     @State private var followsPosition = true
     @State private var controlsTopFraction: Double?
     @State private var mapViewportFrame: CGRect?
-    private let mapControlHitSize: CGFloat = 90
+    private var mapControlHitSize: CGFloat { compactControls ? 44 : 90 }
     private let mapControlVisualSize: CGFloat = 50
 
     // Leave room for the home indicator and, on OSM maps, the separate attribution link.
-    private var mapControlsBottomPadding: CGFloat { selectedMapLayer.usesOSMData ? 28 : 18 }
+    private var mapControlsBottomPadding: CGFloat {
+        if compactControls { return selectedMapLayer.usesOSMData ? 16 : 6 }
+        return selectedMapLayer.usesOSMData ? 28 : 18
+    }
     private let attributionBottomPadding: CGFloat = 4
 
     private var effectiveZoomMeters: Double {
@@ -187,7 +191,8 @@ struct LiveRideMap: View {
                     .modifier(RideGlyphContrast())
                     .padding(.horizontal, 12)
                     // Compact visible text, but a wide, independently tappable row.
-                    .frame(minWidth: 140, maxWidth: 260, minHeight: 32, maxHeight: 32)
+                    .frame(minWidth: 140, maxWidth: 260,
+                           minHeight: compactControls ? 24 : 32, maxHeight: compactControls ? 24 : 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(RideHapticPlainButtonStyle())

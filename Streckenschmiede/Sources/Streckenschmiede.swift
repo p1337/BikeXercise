@@ -764,7 +764,11 @@ struct MainView: View {
         NavigationStack {
             GeometryReader { geometry in
                 let docked = selectedMode == .outdoor && cameraPresentation == .docked
-                VStack(spacing: 0) {
+                let split = CameraDockLayoutPolicy.usesColumns(size: geometry.size, docked: docked)
+                let dockFrame = CameraDockLayoutPolicy.dockFrame(in: CGRect(origin: .zero, size: geometry.size))
+                // AnyLayout preserves the identity of the map and live camera on rotation.
+                let layout = split ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                layout {
                     if docked {
                         CameraDashboardPreview(
                             model: camera,
@@ -773,8 +777,7 @@ struct MainView: View {
                             onPresentation: { cameraPresentation = $0 },
                             openSettings: { showingCameraFeed = true }
                         )
-                        .frame(width: geometry.size.width,
-                               height: min(geometry.size.width * 9 / 16, geometry.size.height * 0.36))
+                        .frame(width: dockFrame.width, height: dockFrame.height)
                         .clipped()
                         .background {
                             GeometryReader { proxy in
@@ -792,6 +795,7 @@ struct MainView: View {
                     sensors: sensors,
                     camera: camera,
                     cameraPresentation: $cameraPresentation,
+                    landscapeDocked: split,
                     pendingCameraSlot: $pendingCameraSlot,
                     pendingFloatingDrop: $pendingFloatingDrop,
                     cameraDrag: cameraDrag,
@@ -819,7 +823,8 @@ struct MainView: View {
                     .padding(.top, docked ? 4 : -18)
                     .padding(.trailing, 10)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: split ? geometry.size.width - dockFrame.width : geometry.size.width,
+                           height: docked && !split ? max(0, geometry.size.height - dockFrame.height) : geometry.size.height)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
@@ -1833,7 +1838,7 @@ private struct CameraCockpitFrames: Equatable {
     func destination(at point: CGPoint, root: CGRect) -> CameraDropDestination {
         if let dock, dock.contains(point) { return .dock }
         // The narrow strip above the data fields is the docking zone.
-        if point.y <= root.minY + 27 { return .dock }
+        if CameraDockLayoutPolicy.isDockEdge(point, root: root, reach: 27) { return .dock }
         if let cockpit, cockpit.insetBy(dx: -10, dy: -10).contains(point),
            let nearest = slots.min(by: { a, b in
                let ax = a.value.midX - point.x, ay = a.value.midY - point.y
@@ -1842,7 +1847,7 @@ private struct CameraCockpitFrames: Equatable {
            }) {
             return .slot(nearest.key)
         }
-        if point.y <= root.minY + 65 { return .dock }
+        if CameraDockLayoutPolicy.isDockEdge(point, root: root, reach: 65) { return .dock }
         return .floating
     }
 }
@@ -1900,15 +1905,19 @@ private struct CameraPlacementGhost: View {
                         .position(x: frame.midX - root.minX, y: frame.midY - root.minY)
                 }
                 if destination == .dock {
+                    let dock = CameraDockLayoutPolicy.dockFrame(in: root)
+                    let split = root.width > root.height
                     Rectangle().fill(.orange.opacity(0.18))
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(.orange).frame(height: 3)
+                        .overlay(alignment: split ? .trailing : .bottom) {
+                            Rectangle().fill(.orange)
+                                .frame(width: split ? 3 : nil, height: split ? nil : 3)
                         }
-                        .frame(height: min(root.width * 9 / 16, root.height * 0.36))
+                        .frame(width: dock.width, height: dock.height)
+                        .position(x: dock.midX - root.minX, y: dock.midY - root.minY)
                 }
                 VStack(spacing: 5) {
                     Image(systemName: "video.fill").font(.title2)
-                    Text(destination == .dock ? "Oben andocken" :
+                    Text(destination == .dock ? (root.width > root.height ? "Links andocken" : "Oben andocken") :
                          destination == .floating ? "Frei platzieren" : "Ins Datenfeld")
                         .font(.caption.bold())
                 }
@@ -1930,6 +1939,7 @@ private struct RideDashboard: View {
     @ObservedObject var sensors: SensorHub
     @ObservedObject var camera: CameraLiveModel
     @Binding var cameraPresentation: CameraCockpitPresentation
+    var landscapeDocked = false
     @Binding var pendingCameraSlot: Int?
     @Binding var pendingFloatingDrop: CGPoint?
     let cameraDrag: CameraPlacementDrag
@@ -1950,7 +1960,7 @@ private struct RideDashboard: View {
     @State private var showingMusicControls = false
     @State private var showingMusicLibrary = false
     @State private var editingCockpitSlot: Int?
-    @State private var showingCockpitPicker = false
+    @State private var cockpitSlotFrames: [Int: CGRect] = [:]
     @State private var cockpitFrame: CGRect?
     @State private var floatingFrame: CGRect?
     @AppStorage("rideCameraSpanV1") private var cameraSpan = 1
@@ -2006,8 +2016,9 @@ private struct RideDashboard: View {
                 speedKmh: ride.speedKmh,
                 distanceToNextManeuverMeters: navigationProgress?.distanceToNextManeuverMeters,
                 courseDegrees: ride.courseDegrees,
-                bottomOverlayHeight: navigationHintsVisible ? 82 : 0,
+                bottomOverlayHeight: navigationHintsVisible ? (landscapeDocked ? 58 : 82) : 0,
                 cameraPresentation: cameraPresentation,
+                compactControls: landscapeDocked,
                 cameraOverlayFrame: cameraPresentation == .floating ? floatingFrame : nil,
                 cockpitFrame: cockpitFrame,
                 activeBikeName: activeBikeName,
@@ -2016,11 +2027,13 @@ private struct RideDashboard: View {
                 onRouteLineMove: insertIntermediateMapPoint,
                 onRouteMarkerMove: moveRouteMarker
             )
-            .ignoresSafeArea(edges: cameraPresentation == .docked ? .bottom : .all)
+            .ignoresSafeArea(edges: landscapeDocked ? [] : (cameraPresentation == .docked ? .bottom : .all))
 
             VStack(spacing: 0) {
                 if !cockpitSlots.isEmpty {
-                    cockpitOverlay
+                    Group {
+                        if landscapeDocked { landscapeFieldStrip } else { cockpitOverlay }
+                    }
                         .background {
                             GeometryReader { geometry in
                                 Color.clear.preference(
@@ -2052,34 +2065,53 @@ private struct RideDashboard: View {
                                     }
                                 }
                         )
-                        .padding(.bottom, 132)
+                        .padding(.bottom, landscapeDocked ? 88 : 132)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 10)
             .padding(.top, cameraPresentation == .docked ? 50 : 34)
 
-            VStack(alignment: .trailing, spacing: 12) {
-                routePlannerLauncher
-                if rideMusicControlsEnabled {
-                    if showingMusicControls {
-                        AppleMusicRideFlyout(
-                            openLibrary: { showingMusicLibrary = true },
-                            close: {
-                                withAnimation(.snappy) { showingMusicControls = false }
-                            }
-                        )
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else {
-                        musicLauncher
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
+            if landscapeDocked {
+                HStack(spacing: 4) {
+                    routePlannerLauncher
+                    if rideMusicControlsEnabled { musicLauncher }
+                    rideControlButton
                 }
-
-                rideControlButton
+                .padding(.leading, 6)
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if rideMusicControlsEnabled && showingMusicControls {
+                    AppleMusicRideFlyout(
+                        openLibrary: { showingMusicLibrary = true },
+                        close: { withAnimation(.snappy) { showingMusicControls = false } }
+                    )
+                    .padding(.leading, 52)
+                    .padding(.top, 52)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            } else {
+                VStack(alignment: .trailing, spacing: 12) {
+                    routePlannerLauncher
+                    if rideMusicControlsEnabled {
+                        if showingMusicControls {
+                            AppleMusicRideFlyout(
+                                openLibrary: { showingMusicLibrary = true },
+                                close: {
+                                    withAnimation(.snappy) { showingMusicControls = false }
+                                }
+                            )
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else {
+                            musicLauncher
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                    rideControlButton
+                }
+                .padding(.trailing, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             }
-            .padding(.trailing, 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         }
         .overlay {
             if cameraPresentation == .floating {
@@ -2091,6 +2123,7 @@ private struct RideDashboard: View {
         .onPreferenceChange(CameraCockpitFramesKey.self) { frames in
             if cockpitFrame != frames.cockpit { cockpitFrame = frames.cockpit }
             if floatingFrame != frames.floating { floatingFrame = frames.floating }
+            if cockpitSlotFrames != frames.slots { cockpitSlotFrames = frames.slots }
         }
         .onChange(of: pendingCameraSlot) { _, slot in
             if let slot {
@@ -2105,25 +2138,35 @@ private struct RideDashboard: View {
         }
         .background(Color.black)
         .sensoryFeedback(.warning, trigger: routeWarningHapticTrigger)
-        .sheet(isPresented: $showingCockpitPicker) {
+        .overlay {
             if let slot = editingCockpitSlot {
-                NavigationStack {
-                    List {
-                        ForEach([RideDataField.cameraFeed] + RideDataField.allCases.filter { $0 != .cameraFeed }) { candidate in
-                            Button {
+                GeometryReader { geo in
+                    let root = geo.frame(in: .global)
+                    let usable = landscapeDocked ? CGRect(x: root.minX, y: root.minY + 48,
+                        width: root.width, height: max(0, root.height - 48)) : root
+                    let panel = CameraDockLayoutPolicy.pickerFrame(in: usable, anchor: cockpitSlotFrames[slot])
+                    ZStack(alignment: .topLeading) {
+                        Color.black.opacity(0.12)
+                            .contentShape(Rectangle())
+                            .onTapGesture { closeCockpitPicker() }
+                            .accessibilityHidden(true)
+                        CockpitFieldPicker(
+                            slot: slot,
+                            selected: selectedCockpitField(at: slot),
+                            systemImage: fieldSystemImage,
+                            onSelect: { candidate in
                                 selectCockpitField(candidate, slot: slot)
-                                showingCockpitPicker = false
-                            } label: {
-                                Label(candidate.title, systemImage: fieldSystemImage(candidate))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
+                                closeCockpitPicker()
+                            },
+                            close: closeCockpitPicker
+                        )
+                        .id(slot)
+                        .frame(width: panel.width, height: panel.height)
+                        .position(x: panel.midX - root.minX, y: panel.midY - root.minY)
                     }
-                    .navigationTitle("Datenfeld \(slot + 1)")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Schließen") { showingCockpitPicker = false } } }
                 }
-                .presentationDetents([.large])
+                .transition(.opacity)
+                .zIndex(20)
             }
         }
         .sheet(isPresented: $showingMusicLibrary) {
@@ -2293,7 +2336,7 @@ private struct RideDashboard: View {
             Text("Ziel")
                 .font(.caption2.weight(.bold))
         }
-        .frame(width: 76, height: 66)
+        .frame(width: landscapeDocked ? 44 : 76, height: landscapeDocked ? 42 : 66)
         .modifier(RideGlyphContrast())
         .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
         .contentShape(Rectangle())
@@ -2311,7 +2354,7 @@ private struct RideDashboard: View {
                     .font(.system(size: 16, weight: .black))
                     .offset(x: 6, y: -5)
             }
-            .frame(width: 76, height: 88)
+            .frame(width: landscapeDocked ? 44 : 76, height: landscapeDocked ? 42 : 88)
             .modifier(RideGlyphContrast())
             .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
             .contentShape(Rectangle())
@@ -2347,7 +2390,7 @@ private struct RideDashboard: View {
         } label: {
             Image(systemName: rideControlIcon)
                 .font(.system(size: 19, weight: .black))
-                .frame(width: 76, height: 88)
+                .frame(width: landscapeDocked ? 44 : 76, height: landscapeDocked ? 42 : 88)
                 .modifier(RideGlyphContrast())
                 .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
                 .contentShape(Rectangle())
@@ -2421,6 +2464,34 @@ private struct RideDashboard: View {
         case .medium: return 62
         case .large: return 112
         }
+    }
+
+    /// In a half-screen landscape map, a horizontal field strip keeps the
+    /// configured font size and count without covering the entire map.
+    private var landscapeFieldStrip: some View {
+        GeometryReader { geometry in
+            let cellWidth = CameraDockLayoutPolicy.stripCellWidth(
+                available: geometry.size.width, fieldCount: visibleFieldCount, textSize: cockpitTextSize)
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(spacing: 4) {
+                    ForEach(cockpitSlots, id: \.self) { slot in
+                        cockpitFieldMenu(slot: slot)
+                            .frame(width: cellWidth, height: cellHeight)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: CameraCockpitFramesKey.self,
+                                        value: CameraCockpitFrames(slots: [slot: proxy.frame(in: .global)]))
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .frame(height: cellHeight + 4)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 16))
+        .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 16)))
     }
 
     private var cockpitOverlay: some View {
@@ -2566,8 +2637,19 @@ private struct RideDashboard: View {
     }
 
     private func openCockpitPicker(_ slot: Int) {
-        editingCockpitSlot = slot
-        showingCockpitPicker = true
+        withAnimation(.easeOut(duration: 0.16)) { editingCockpitSlot = slot }
+    }
+
+    private func closeCockpitPicker() {
+        withAnimation(.easeOut(duration: 0.16)) { editingCockpitSlot = nil }
+    }
+
+    private func selectedCockpitField(at slot: Int) -> RideDataField {
+        let field = CockpitConfiguration.field(rawValue: fieldBinding(for: slot).wrappedValue, slot: slot)
+        if field == .cameraFeed && cameraPresentation != .compact {
+            return CockpitConfiguration.field(rawValue: fallbackField(at: slot), slot: slot)
+        }
+        return field
     }
 
     private func selectCockpitField(_ candidate: RideDataField, slot: Int) {
@@ -2882,6 +2964,73 @@ private struct RideDashboard: View {
             : "\(minutes) Min"
     }
 
+}
+
+/// A stable local SwiftUI scroll view, not a transient UIKit Menu or a
+/// separate sheet. Its identity and options are independent of live metrics.
+private struct CockpitFieldPicker: View {
+    let slot: Int
+    let selected: RideDataField
+    let systemImage: (RideDataField) -> String
+    let onSelect: (RideDataField) -> Void
+    let close: () -> Void
+
+    private let fields = [RideDataField.cameraFeed] + RideDataField.allCases.filter { $0 != .cameraFeed }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Datenfeld \(slot + 1)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Auswahl schließen")
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 5)
+            Divider()
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(fields) { field in
+                        Button { onSelect(field) } label: {
+                            HStack(spacing: 13) {
+                                Image(systemName: systemImage(field))
+                                    .foregroundStyle(.orange)
+                                    .frame(width: 25)
+                                Text(field.title)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 4)
+                                if selected == field {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.orange)
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected == field ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.20), lineWidth: 0.8))
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 7)
+        .accessibilityElement(children: .contain)
+    }
 }
 
 private struct CockpitFieldCell: View {

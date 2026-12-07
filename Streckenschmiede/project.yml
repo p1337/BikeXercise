@@ -25,6 +25,10 @@ targets:
         NSCameraUsageDescription: "Ein Foto deines Fahrrads für dein lokales Fahrradprofil aufnehmen"
         NSHealthShareUsageDescription: "Deine Radfahrten und GPS-Routen aus Apple Health lokal importieren und virtuell nachfahren"
         NSAppleMusicUsageDescription: "Apple Music nur nach deiner Freigabe im Outdoor-Cockpit anzeigen und steuern"
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - location
           - bluetooth-central

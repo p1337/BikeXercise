@@ -226,3 +226,51 @@ enum CameraCockpitGridPolicy {
                                   height: height, columns: columns)
     }
 }
+
+
+/// Geometry-only rules shared by the real dock, drag preview and field picker.
+/// Neither rotation nor opening a picker changes the saved field sizes.
+enum CameraDockLayoutPolicy {
+    static func usesColumns(size: CGSize, docked: Bool) -> Bool {
+        docked && size.width > size.height && size.height > 0
+    }
+
+    static func dockFrame(in root: CGRect) -> CGRect {
+        if usesColumns(size: root.size, docked: true) {
+            return CGRect(x: root.minX, y: root.minY, width: root.width / 2, height: root.height)
+        }
+        return CGRect(x: root.minX, y: root.minY, width: root.width,
+                      height: min(root.width * 9 / 16, root.height * 0.36))
+    }
+
+    static func isDockEdge(_ point: CGPoint, root: CGRect, reach: CGFloat) -> Bool {
+        root.width > root.height ? point.x <= root.minX + reach : point.y <= root.minY + reach
+    }
+
+    static func stripCellWidth(available: CGFloat, fieldCount: Int, textSize: CockpitTextSize) -> CGFloat {
+        let minimum: CGFloat
+        switch textSize {
+        case .compact: minimum = 84
+        case .medium: minimum = 112
+        case .large: minimum = 320
+        }
+        return max(minimum, (max(0, available) - CGFloat(max(0, fieldCount - 1)) * 4) / CGFloat(max(1, fieldCount)))
+    }
+
+    static func pickerFrame(in root: CGRect, anchor: CGRect?) -> CGRect {
+        let inset: CGFloat = 8
+        let width = min(300, max(0, root.width - inset * 2))
+        let maxHeight = min(510, max(0, root.height - inset * 2))
+        let preferredX = anchor.map { $0.minX } ?? root.minX + inset
+        let x = min(max(root.minX + inset, preferredX), root.maxX - inset - width)
+        let below = anchor.map { max(0, root.maxY - inset - $0.maxY - 5) } ?? maxHeight
+        let above = anchor.map { max(0, $0.minY - root.minY - inset - 5) } ?? 0
+        let useBelow = below >= min(230, maxHeight)
+        let useAbove = !useBelow && above >= min(230, maxHeight) && above > below
+        let height = min(maxHeight, useBelow ? below : (useAbove ? above : maxHeight))
+        let preferredY = useBelow ? (anchor?.maxY ?? root.minY) + 5 :
+            (useAbove ? (anchor?.minY ?? root.maxY) - height - 5 : root.midY - height / 2)
+        let y = min(max(root.minY + inset, preferredY), root.maxY - inset - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
