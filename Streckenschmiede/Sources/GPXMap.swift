@@ -5,6 +5,7 @@ import UIKit
 import FoundationXML
 #endif
 import CoreLocation
+import CoreMotion
 import MapKit
 import UniformTypeIdentifiers
 
@@ -52,6 +53,9 @@ struct LiveRideMap: View {
 
     @AppStorage("rideMapZoomMeters") private var rideMapZoomMeters = 1_500.0
     @AppStorage("rideMapAutoZoom") private var rideMapAutoZoom = true
+    @AppStorage("rideMapIntelligentZoom") private var intelligentZoom = false
+    @StateObject private var vehicleMotion = MapVehicleMotion()
+    @State private var manualZoomUntil: Date?
     @AppStorage("rideMapHeadingUp") private var rideMapHeadingUp = true
     @AppStorage("rideMap3DEnabled") private var rideMap3DEnabled = true
     @AppStorage("rideMapTiltDegrees") private var rideMapTiltDegrees = 30.0
@@ -75,17 +79,22 @@ struct LiveRideMap: View {
     private let attributionBottomPadding: CGFloat = 4
 
     private var effectiveZoomMeters: Double {
-        guard rideMapAutoZoom else { return rideMapZoomMeters }
+        guard rideMapAutoZoom, !(manualZoomUntil.map { $0 > Date() } ?? false) else { return rideMapZoomMeters }
         return MapCameraPolicy.automaticZoomMeters(
             savedZoomMeters: rideMapZoomMeters,
-            speedKmh: speedKmh,
-            distanceToNextManeuverMeters: distanceToNextManeuverMeters
+            speedKmh: intelligentZoom && vehicleMotion.automotive ? speedKmh : min(speedKmh, 45),
+            distanceToNextManeuverMeters: distanceToNextManeuverMeters,
+            automotive: intelligentZoom && vehicleMotion.automotive
         )
     }
 
     var body: some View {
         observedPreferences
             .accessibilityLabel("Live-Fahrtkarte mit aktueller Position und gefahrenem Track")
+            .onAppear { vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom) }
+            .onDisappear { vehicleMotion.setEnabled(false) }
+            .onChange(of: intelligentZoom) { _, _ in vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom); manualZoomUntil = nil }
+            .onChange(of: rideMapAutoZoom) { _, _ in vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom); manualZoomUntil = nil }
     }
 
     private var layeredMap: some View {
@@ -166,7 +175,8 @@ struct LiveRideMap: View {
         VStack(spacing: 2) {
             HStack(spacing: 4) {
                 mapButton(systemImage: "minus", accessibilityLabel: "Karte verkleinern") {
-                    rideMapZoomMeters = min(10_000, rideMapZoomMeters * 1.5)
+                    rideMapZoomMeters = min(10_000, effectiveZoomMeters * 1.5)
+                    manualZoomUntil = Date().addingTimeInterval(60)
                     if followsPosition { recenter() }
                     else { requestManualZoom() }
                 }
@@ -176,7 +186,8 @@ struct LiveRideMap: View {
                     recenter()
                 }
                 mapButton(systemImage: "plus", accessibilityLabel: "Karte vergrößern") {
-                    rideMapZoomMeters = max(250, rideMapZoomMeters / 1.5)
+                    rideMapZoomMeters = max(250, effectiveZoomMeters / 1.5)
+                    manualZoomUntil = Date().addingTimeInterval(60)
                     if followsPosition { recenter() }
                     else { requestManualZoom() }
                 }
@@ -920,4 +931,23 @@ struct RideGlassSlider: View {
             }
         }
     }
+}
+
+private final class MapVehicleMotion: ObservableObject {
+    @Published private(set) var automotive = false
+    private let manager = CMMotionActivityManager()
+    private var enabled = false
+    func setEnabled(_ value: Bool) {
+        guard enabled != value else { return }
+        enabled = value
+        manager.stopActivityUpdates()
+        automotive = false
+        guard value, CMMotionActivityManager.isActivityAvailable() else { return }
+        manager.startActivityUpdates(to: .main) { [weak self] activity in
+            guard let self, self.enabled, let activity, activity.confidence != .low else { return }
+            if activity.automotive && !activity.cycling { self.automotive = true }
+            else if activity.cycling || activity.walking || activity.running { self.automotive = false }
+        }
+    }
+    deinit { manager.stopActivityUpdates() }
 }

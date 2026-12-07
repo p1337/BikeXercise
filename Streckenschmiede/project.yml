@@ -20,6 +20,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSLocationWhenInUseUsageDescription: "GPS-Fahrten aufzeichnen und auf der Fahrradkarte navigieren"
         NSLocationAlwaysAndWhenInUseUsageDescription: "Eine gestartete Fahrradfahrt auch bei gesperrtem Display weiter aufzeichnen"
+        NSMotionUsageDescription: "Erkennt Fahrrad- und Autofahrten für den optionalen intelligenten Kartenzoom"
         NSBluetoothAlwaysUsageDescription: "Fahrradtrainer, Sensoren, Zwift Click und kompatible DJI Actioncams verbinden"
         NSLocalNetworkUsageDescription: "Lokales Kamerabild einer Actioncam über WLAN empfangen und auf dem iPhone aufzeichnen"
         NSCameraUsageDescription: "Ein Foto deines Fahrrads für dein lokales Fahrradprofil aufnehmen"

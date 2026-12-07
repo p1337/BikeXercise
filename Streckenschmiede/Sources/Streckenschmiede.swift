@@ -3384,6 +3384,7 @@ struct SettingsView: View {
     @AppStorage("rideMapLayer") private var rideMapLayerRaw = RideMapLayer.appleStandard.rawValue
     @AppStorage("rideMapZoomMeters") private var rideMapZoomMeters = 1_500.0
     @AppStorage("rideMapAutoZoom") private var rideMapAutoZoom = true
+    @AppStorage("rideMapIntelligentZoom") private var intelligentZoom = false
     @AppStorage("rideMapHeadingUp") private var rideMapHeadingUp = true
     @AppStorage("rideMap3DEnabled") private var rideMap3DEnabled = true
     @AppStorage("rideMapTiltDegrees") private var rideMapTiltDegrees = 30.0
@@ -3637,8 +3638,12 @@ struct SettingsView: View {
                 Text("Diese Karte erscheint standardmäßig im Fahrtcockpit. Beim Übernehmen einer neuen Route fragt die App nochmals nach der sichtbaren Karte.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("Automatischer Zoom", isOn: $rideMapAutoZoom)
-                Text("Passt den Ausschnitt an das Tempo an und zoomt vor dem nächsten bestätigten Abbiegehinweis stufenweise näher heran.")
+                Picker("Zoomverhalten", selection: Binding<Int>(get: { !rideMapAutoZoom ? 0 : (intelligentZoom ? 2 : 1) }, set: { mode in intelligentZoom = mode == 2; rideMapAutoZoom = mode != 0 })) {
+                    Text("Manuell").tag(0)
+                    Text("Automatisch").tag(1)
+                    Text("Intelligent").tag(2)
+                }
+                Text("Automatisch passt den Zoom ans Fahrradtempo an. Intelligent nutzt zusätzlich die iPhone-Bewegungserkennung für Autofahrten. Plus und Minus haben 60 Sekunden Vorrang.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Fahrtrichtung oben und Vorausblick", isOn: $rideMapHeadingUp)

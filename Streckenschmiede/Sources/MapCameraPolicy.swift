@@ -30,7 +30,8 @@ enum MapCameraPolicy {
     static func automaticZoomMeters(
         savedZoomMeters: Double,
         speedKmh: Double,
-        distanceToNextManeuverMeters: Double?
+        distanceToNextManeuverMeters: Double?,
+        automotive: Bool = false
     ) -> Double {
         let saved = min(max(
             savedZoomMeters.isFinite ? savedZoomMeters : minimumZoomMeters,
@@ -38,7 +39,9 @@ enum MapCameraPolicy {
         ), maximumZoomMeters)
         let safeSpeed = speedKmh.isFinite ? max(0, speedKmh) : 0
         var zoom = saved
-        if safeSpeed >= 30 {
+        if automotive {
+            zoom = max(saved, min(5_000, max(750, safeSpeed * 35)))
+        } else if safeSpeed >= 30 {
             zoom = max(zoom, 2_500)
         } else if safeSpeed >= 15 {
             zoom = max(zoom, 1_500)
