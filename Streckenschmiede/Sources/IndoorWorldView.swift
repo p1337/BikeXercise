@@ -97,6 +97,8 @@ struct IndoorWorldView: View {
     @State private var continuationFailures = 0
     @State private var reversalReturnPath: [CLLocationCoordinate2D] = []
     @State private var automaticDeadEnds: [CLLocationCoordinate2D] = []
+    @State private var lastAutomaticReversalUptime = -Double.infinity
+    @State private var lastAutomaticReversalDistance = -Double.infinity
     @State private var goalBufferEndpoints: [CLLocationCoordinate2D] = []
     private struct TurnOption: Identifiable {
         let junction: IndoorRoadNetwork.Junction
@@ -1190,6 +1192,7 @@ struct IndoorWorldView: View {
         lastContinuationAttempt = .distantPast
         continuationFailure = nil; continuationFailures = 0
         reversalReturnPath = []; automaticDeadEnds = []; goalBufferEndpoints = []
+        lastAutomaticReversalUptime = -Double.infinity; lastAutomaticReversalDistance = -Double.infinity
         cancelTurnFallback()
         cancelFreeRoute()
         cancelJunctionPreload()
@@ -1558,13 +1561,17 @@ struct IndoorWorldView: View {
     /// Only actual arrival at a graph-confirmed terminal permits a not-turn.
     /// A failed routing request or an unfinished buffer is never sufficient.
     private func recoverConfirmedDeadEnd(at endpoint: CLLocationCoordinate2D) -> Bool {
-        guard mode != .video, running, points.count > 1,
+        guard mode == .free, !hasRideDestination, !guided, running, points.count > 1,
+              ProcessInfo.processInfo.systemUptime - lastAutomaticReversalUptime >= 20,
+              accumulated - lastAutomaticReversalDistance >= 50,
               meterDistance(riderPosition ?? endpoint, endpoint) <= 0.5,
               !automaticDeadEnds.contains(where: { meterDistance($0, endpoint) <= 8 }),
               activeRideDestination.map({ meterDistance($0, endpoint) > 35 }) ?? true,
               let network = localRoadNetwork,
               let returnPath = network.confirmedDeadEndReturn(at: endpoint,
                   incomingHeading: bearing(points[points.count - 2], endpoint)) else { return false }
+        lastAutomaticReversalUptime = ProcessInfo.processInfo.systemUptime
+        lastAutomaticReversalDistance = accumulated
         automaticDeadEnds.append(endpoint)
         if automaticDeadEnds.count > 32 { automaticDeadEnds.removeFirst() }
         performUTurn(confirmedReturn: returnPath)
@@ -1756,7 +1763,7 @@ struct IndoorWorldView: View {
         turnHoldDistance = nil
         junctionWarning = false
         signalPaths = []
-        if mode == .free, !guided, let network {
+        if mode == .free, !guided, !hasRideDestination, !continuationPending, let network {
             for junction in upcoming {
                 guard junction.distanceAhead <= max(100, speed / 3.6 * 3),
                       let straight = junction.allBranches.first(where: { $0.direction == .straight }) else { continue }
@@ -1779,7 +1786,7 @@ struct IndoorWorldView: View {
         guard branch.coordinates.count > 1, !isRejected(branch), recoveryUntil == nil else { return false }
         let direction: Double
         if automaticStraight {
-            guard mode == .free, !guided, pendingTurn == nil, branch.direction == .straight else { return false }
+            guard mode == .free, !guided, !hasRideDestination, !continuationPending, pendingTurn == nil, branch.direction == .straight else { return false }
             direction = 0
         } else {
             guard let requested = pendingTurn,
