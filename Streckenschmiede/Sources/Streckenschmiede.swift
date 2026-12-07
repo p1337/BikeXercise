@@ -1110,35 +1110,35 @@ struct MainView: View {
         .accessibilityAddTraits(selectedMode == mode ? .isSelected : [])
     }
 
-    private var indoorView: some View {
+    private func indoorLaunchTile(_ title: String, icon: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(height: 48)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .frame(height: 140)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.16)))
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+    }
+
+    private var recordedIndoorRides: some View {
         Form {
-            Section("Virtuelle Fahrten") {
+            Section("Strecken nachfahren") {
                 NavigationLink { IndoorWorldView(mode: .route, sensors: sensors) } label: {
                     Label("GPX-Streckenfahrt", systemImage: "map.fill")
-                }
-                NavigationLink { IndoorWorldView(mode: .free, sensors: sensors) } label: {
-                    Label("Freie Welt", systemImage: "globe.europe.africa")
                 }
                 NavigationLink { RealVideoLibraryView(ride: ride, sensors: sensors) } label: {
                     Label("Real Video", systemImage: "video.fill")
                 }
-                Text("Experimentelle Fahrmodi – Bluetooth und Wiedergabe noch nicht am D100 getestet.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Live-Sensordaten") {
-                HStack {
-                    SensorValue(title: "Puls", value: sensors.heartRateBpm.map { "\($0) bpm" } ?? "–")
-                    SensorValue(title: "Kadenz", value: sensors.cadenceRpm.map { String(format: "%.0f rpm", $0) } ?? "–")
-                    SensorValue(title: "Leistung", value: sensors.powerWatts.map { "\($0) W" } ?? "–")
-                }
-                HStack {
-                    SensorValue(title: "Balance", value: sensors.pedalBalancePercent.map { String(format: "%.1f %%", $0) } ?? "–")
-                    SensorValue(title: "Temperatur", value: sensors.temperatureCelsius.map { String(format: "%.1f °C", $0) } ?? "–")
-                    SensorValue(title: "Sensorakku", value: sensors.batteryPercent.map { "\($0) %" } ?? "–")
-                }
-                SensorValue(title: "Kalorien", value: sensors.totalEnergyKcal.map { "\($0) kcal" } ?? "–")
-            }
-            TrainerControlPanel(sensors: sensors)
             Section("Gefahrene Strecken") {
                 NavigationLink {
                     HealthRouteLibraryView(sensors: sensors)
@@ -1158,6 +1158,41 @@ struct MainView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+        .navigationTitle("Aufgezeichnete Fahrten")
+    }
+
+    private var indoorView: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    NavigationLink { IndoorWorldView(mode: .free, sensors: sensors) } label: {
+                        indoorLaunchTile("Freie Fahrt", icon: "globe.europe.africa")
+                    }
+                    .buttonStyle(.plain)
+                    NavigationLink { recordedIndoorRides } label: {
+                        indoorLaunchTile("Aufgezeichnete Fahrten", icon: "map.fill")
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            Section("Live-Sensordaten") {
+                HStack {
+                    SensorValue(title: "Puls", value: sensors.heartRateBpm.map { "\($0) bpm" } ?? "–")
+                    SensorValue(title: "Kadenz", value: sensors.cadenceRpm.map { String(format: "%.0f rpm", $0) } ?? "–")
+                    SensorValue(title: "Leistung", value: sensors.powerWatts.map { "\($0) W" } ?? "–")
+                }
+                HStack {
+                    SensorValue(title: "Balance", value: sensors.pedalBalancePercent.map { String(format: "%.1f %%", $0) } ?? "–")
+                    SensorValue(title: "Temperatur", value: sensors.temperatureCelsius.map { String(format: "%.1f °C", $0) } ?? "–")
+                    SensorValue(title: "Sensorakku", value: sensors.batteryPercent.map { "\($0) %" } ?? "–")
+                }
+                SensorValue(title: "Kalorien", value: sensors.totalEnergyKcal.map { "\($0) kcal" } ?? "–")
+            }
+            TrainerControlPanel(sensors: sensors)
             Section("Fahrradsensoren und Trainer") {
                 Text(sensors.status)
                     .foregroundStyle(.secondary)
