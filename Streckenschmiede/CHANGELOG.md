@@ -1,5 +1,10 @@
 # BikeXercise – Changelog
 
+## Ad-hoc-Neusignierung für Beta-Geräte
+
+- Neuer Release-Build mit dem im GitHub-Environment `apple-signing` hinterlegten Provisioning-Profil. Keine Änderung der App-Funktionen, Bundle-ID oder des Signaturzertifikats.
+
+
 ## Store-Reparatur nach Repository-Umbenennung
 
 - Build 311 war korrekt signiert, sein OTA-Manifest zeigte aufgrund der laufenden Repository-Umbenennung noch auf den alten Pages-Pfad. Einmalige Wiederveröffentlichung derselben IPA, mit exakt dem im erfolgreichen Signaturbuild bestätigten SHA-256, ohne neue Kompilierung.
