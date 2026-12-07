@@ -712,6 +712,8 @@ struct MainView: View {
     @State private var outdoorOSMGeneration = UUID()
     @State private var showingCameraFeed = false
     @State private var showingSettings = false
+    @State private var showingFreeIndoorRide = false
+    @State private var showingRecordedIndoorRides = false
     @AppStorage("rideCameraPresentationV1") private var cameraPresentation: CameraCockpitPresentation = .compact
     @State private var cameraDrag = CameraPlacementDrag()
     @State private var cameraFrames = CameraCockpitFrames()
@@ -846,6 +848,12 @@ struct MainView: View {
                 applyDisplayAwakePolicy(rideScreenIsVisible: false)
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showingFreeIndoorRide) {
+                IndoorWorldView(mode: .free, sensors: sensors)
+            }
+            .navigationDestination(isPresented: $showingRecordedIndoorRides) {
+                recordedIndoorRides
+            }
             .navigationDestination(isPresented: $showingSettings) {
                 SettingsView(
                     ride: ride,
@@ -1166,11 +1174,11 @@ struct MainView: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    NavigationLink { IndoorWorldView(mode: .free, sensors: sensors) } label: {
+                    Button { showingFreeIndoorRide = true } label: {
                         indoorLaunchTile("Freie Fahrt", icon: "globe.europe.africa")
                     }
                     .buttonStyle(.plain)
-                    NavigationLink { recordedIndoorRides } label: {
+                    Button { showingRecordedIndoorRides = true } label: {
                         indoorLaunchTile("Aufgezeichnete Fahrten", icon: "map.fill")
                     }
                     .buttonStyle(.plain)
