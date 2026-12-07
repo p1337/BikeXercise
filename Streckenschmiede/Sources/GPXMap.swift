@@ -55,7 +55,6 @@ struct LiveRideMap: View {
     @AppStorage("rideMapAutoZoom") private var rideMapAutoZoom = true
     @AppStorage("rideMapIntelligentZoom") private var intelligentZoom = false
     @StateObject private var vehicleMotion = MapVehicleMotion()
-    @State private var manualZoomUntil: Date?
     @AppStorage("rideMapHeadingUp") private var rideMapHeadingUp = true
     @AppStorage("rideMap3DEnabled") private var rideMap3DEnabled = true
     @AppStorage("rideMapTiltDegrees") private var rideMapTiltDegrees = 30.0
@@ -79,7 +78,7 @@ struct LiveRideMap: View {
     private let attributionBottomPadding: CGFloat = 4
 
     private var effectiveZoomMeters: Double {
-        guard rideMapAutoZoom, !(manualZoomUntil.map { $0 > Date() } ?? false) else { return rideMapZoomMeters }
+        guard rideMapAutoZoom else { return rideMapZoomMeters }
         return MapCameraPolicy.automaticZoomMeters(
             savedZoomMeters: rideMapZoomMeters,
             speedKmh: intelligentZoom && vehicleMotion.automotive ? speedKmh : min(speedKmh, 45),
@@ -93,8 +92,8 @@ struct LiveRideMap: View {
             .accessibilityLabel("Live-Fahrtkarte mit aktueller Position und gefahrenem Track")
             .onAppear { vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom) }
             .onDisappear { vehicleMotion.setEnabled(false) }
-            .onChange(of: intelligentZoom) { _, _ in vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom); manualZoomUntil = nil }
-            .onChange(of: rideMapAutoZoom) { _, _ in vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom); manualZoomUntil = nil }
+            .onChange(of: intelligentZoom) { _, _ in vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom) }
+            .onChange(of: rideMapAutoZoom) { _, _ in vehicleMotion.setEnabled(rideMapAutoZoom && intelligentZoom) }
     }
 
     private var layeredMap: some View {
@@ -176,7 +175,7 @@ struct LiveRideMap: View {
             HStack(spacing: 4) {
                 mapButton(systemImage: "minus", accessibilityLabel: "Karte verkleinern") {
                     rideMapZoomMeters = min(10_000, effectiveZoomMeters * 1.5)
-                    manualZoomUntil = Date().addingTimeInterval(60)
+                    rideMapAutoZoom = false
                     if followsPosition { recenter() }
                     else { requestManualZoom() }
                 }
@@ -187,7 +186,7 @@ struct LiveRideMap: View {
                 }
                 mapButton(systemImage: "plus", accessibilityLabel: "Karte vergrößern") {
                     rideMapZoomMeters = max(250, effectiveZoomMeters / 1.5)
-                    manualZoomUntil = Date().addingTimeInterval(60)
+                    rideMapAutoZoom = false
                     if followsPosition { recenter() }
                     else { requestManualZoom() }
                 }

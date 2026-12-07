@@ -3643,7 +3643,7 @@ struct SettingsView: View {
                     Text("Automatisch").tag(1)
                     Text("Intelligent").tag(2)
                 }
-                Text("Automatisch passt den Zoom ans Fahrradtempo an. Intelligent nutzt zusätzlich die iPhone-Bewegungserkennung für Autofahrten. Plus und Minus haben 60 Sekunden Vorrang.")
+                Text("Automatisch passt den Zoom ans Fahrradtempo an. Intelligent nutzt zusätzlich die iPhone-Bewegungserkennung für Autofahrten. Plus und Minus wechseln dauerhaft zum manuellen Zoom. Automatik kann hier erneut aktiviert werden.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Fahrtrichtung oben und Vorausblick", isOn: $rideMapHeadingUp)
