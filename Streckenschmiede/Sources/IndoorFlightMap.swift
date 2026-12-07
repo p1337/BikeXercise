@@ -422,10 +422,10 @@ struct IndoorFlightMap: UIViewRepresentable {
                         groundScreenVelocity.y += (CGFloat(min(height, max(-height, vy))) - groundScreenVelocity.y) * alpha
                     } else { groundScreenVelocity = .zero }
                     previousGroundPoint = measured
-                    let predicted = CGPoint(x: measured.x + groundScreenVelocity.x * 0.12,
-                                            y: measured.y + max(0, groundScreenVelocity.y) * 0.16)
+                    let predicted = CGPoint(x: measured.x + groundScreenVelocity.x * 0.04,
+                                            y: measured.y + max(0, groundScreenVelocity.y) * 0.04)
                     let dx = Double(predicted.x - target.x), dy = Double(predicted.y - target.y)
-                    if hypot(dx, dy) > 2 {
+                    if hypot(dx, dy) > 8 {
                         let lateral = min(1, max(-1, dx / width)) * distance
                         let forward = -min(1, max(-1, dy / height)) * distance
                         var correctionEast = forward * sin(angle) + lateral * cos(angle)
@@ -445,9 +445,9 @@ struct IndoorFlightMap: UIViewRepresentable {
                             }
                         }
                         let magnitude = hypot(correctionEast, correctionNorth)
-                        let limit = max(0.5, distance * 1.8 * dt)
+                        let limit = max(0.5, distance * 0.25 * dt)
                         if magnitude.isFinite, magnitude > 0 {
-                            let factor = min(1 - exp(-dt / 0.10), limit / magnitude)
+                            let factor = min(1 - exp(-dt / 0.55), limit / magnitude)
                             east += correctionEast * factor
                             north += correctionNorth * factor
                         }
@@ -474,7 +474,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             defer { applyingCamera = false }
             let camera = MKMapCamera(lookingAtCenter: center,
                                      fromDistance: distance,
-                                     pitch: 89, heading: pose.heading)
+                                     pitch: 85, heading: pose.heading)
             // No travel animation from the old native camera.
             UIView.performWithoutAnimation {
                 CATransaction.begin()
