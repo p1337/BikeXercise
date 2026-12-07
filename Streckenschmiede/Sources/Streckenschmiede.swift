@@ -1949,6 +1949,8 @@ private struct RideDashboard: View {
     let rerouteActiveRoute: (RoutePoint, Double) async -> Bool
     @State private var showingMusicControls = false
     @State private var showingMusicLibrary = false
+    @State private var editingCockpitSlot: Int?
+    @State private var showingCockpitPicker = false
     @State private var cockpitFrame: CGRect?
     @State private var floatingFrame: CGRect?
     @AppStorage("rideCameraSpanV1") private var cameraSpan = 1
@@ -2103,6 +2105,27 @@ private struct RideDashboard: View {
         }
         .background(Color.black)
         .sensoryFeedback(.warning, trigger: routeWarningHapticTrigger)
+        .sheet(isPresented: $showingCockpitPicker) {
+            if let slot = editingCockpitSlot {
+                NavigationStack {
+                    List {
+                        ForEach([RideDataField.cameraFeed] + RideDataField.allCases.filter { $0 != .cameraFeed }) { candidate in
+                            Button {
+                                selectCockpitField(candidate, slot: slot)
+                                showingCockpitPicker = false
+                            } label: {
+                                Label(candidate.title, systemImage: fieldSystemImage(candidate))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .navigationTitle("Datenfeld \(slot + 1)")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Schließen") { showingCockpitPicker = false } } }
+                }
+                .presentationDetents([.large])
+            }
+        }
         .sheet(isPresented: $showingMusicLibrary) {
             AppleMusicPlayerSheet()
         }
@@ -2518,33 +2541,14 @@ private struct RideDashboard: View {
                     }
                 }
                 Button(action: openCameraFeed) { Label("Kameraeinstellungen", systemImage: "gearshape") }
-                Menu("Datenfeld ändern") {
-                    ForEach(RideDataField.allCases.filter { $0 != .cameraFeed }) { candidate in
-                        Button {
-                            binding.wrappedValue = candidate.rawValue
-                            cameraFallbackRaw = ""
-                        } label: { Label(candidate.title, systemImage: fieldSystemImage(candidate)) }
-                    }
+                Button { openCockpitPicker(slot) } label: {
+                    Label("Datenfeld ändern", systemImage: "list.bullet")
                 }
             }
         } else {
             let display = fieldDisplay(field)
             let source = fieldSource(field)
-            Menu {
-            ForEach(RideDataField.allCases) { candidate in
-                Button {
-                    if candidate == .cameraFeed {
-                        moveCamera(to: slot)
-                    } else if detached {
-                        cameraFallbackRaw = candidate.rawValue
-                    } else {
-                        binding.wrappedValue = candidate.rawValue
-                    }
-                } label: {
-                    Label(candidate.title, systemImage: fieldSystemImage(candidate))
-                }
-            }
-        } label: {
+            Button { openCockpitPicker(slot) } label: {
             CockpitFieldCell(
                 title: field.title,
                 value: display.value,
@@ -2558,6 +2562,25 @@ private struct RideDashboard: View {
             "Datenfeld \(slot + 1): \(field.title), \(display.value) \(display.unit), Quelle \(source.accessibilityLabel)"
         )
         .accessibilityHint("Antippen, um den angezeigten Wert zu ändern")
+        }
+    }
+
+    private func openCockpitPicker(_ slot: Int) {
+        editingCockpitSlot = slot
+        showingCockpitPicker = true
+    }
+
+    private func selectCockpitField(_ candidate: RideDataField, slot: Int) {
+        guard (0..<visibleFieldCount).contains(slot) else { return }
+        let binding = fieldBinding(for: slot)
+        let configured = CockpitConfiguration.field(rawValue: binding.wrappedValue, slot: slot)
+        if candidate == .cameraFeed {
+            moveCamera(to: slot)
+        } else if configured == .cameraFeed && cameraPresentation != .compact {
+            cameraFallbackRaw = candidate.rawValue
+        } else {
+            binding.wrappedValue = candidate.rawValue
+            if configured == .cameraFeed { cameraFallbackRaw = "" }
         }
     }
 
