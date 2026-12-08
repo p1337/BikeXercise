@@ -363,6 +363,7 @@ struct IndoorWorkoutSessionView: View {
     @State private var now = Date()
     @State private var workoutID = UUID()
     @State private var workoutMayControl = false
+    @State private var workoutAuthorization: WorkoutTrainerAuthorization?
     @State private var workoutWasOwner = false
     @State private var showingStopConfirmation = false
 
@@ -600,12 +601,18 @@ struct IndoorWorkoutSessionView: View {
     private func beginWorkoutControl() {
         workoutID = UUID()
         workoutWasOwner = false
-        workoutMayControl = sensors.trainerOrdinaryControlsReady && sensors.trainerIsRunning
+        workoutAuthorization = sensors.trainerOrdinaryControlsReady ? sensors.currentWorkoutTrainerAuthorization : nil
+        workoutMayControl = workoutAuthorization != nil
     }
 
     private func applyTargetIfPossible() {
         guard session.phase == .running, workoutMayControl,
               let step = session.currentStep else { return }
+        guard let authorization = workoutAuthorization,
+              authorization == sensors.currentWorkoutTrainerAuthorization else {
+            stopOwnedTrainer()
+            return
+        }
         let ownership = sensors.workoutTrainerOwnership
         if workoutWasOwner && (ownership.session != workoutID || ownership.terminalRequested) {
             workoutMayControl = false
@@ -615,13 +622,14 @@ struct IndoorWorkoutSessionView: View {
             if workoutWasOwner { stopOwnedTrainer() }
             return
         }
-        if sensors.requestWorkoutPower(session: workoutID, step: session.stepIndex, requested: requested) {
+        if sensors.requestWorkoutPower(session: workoutID, authorization: authorization, step: session.stepIndex, requested: requested) {
             workoutWasOwner = true
         }
     }
 
     private func stopOwnedTrainer() {
         workoutMayControl = false
+        workoutAuthorization = nil
         sensors.stopWorkoutTrainer(session: workoutID)
     }
 

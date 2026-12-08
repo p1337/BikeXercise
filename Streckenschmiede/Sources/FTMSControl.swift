@@ -394,3 +394,14 @@ struct WorkoutTrainerOwnership: Equatable {
         terminalRequested = true
     }
 }
+
+ 
+/// A workout must keep the trainer and control generation explicitly authorized at its start.
+struct WorkoutTrainerAuthorization: Equatable {
+    let trainer: UUID
+    let generation: UUID
+
+    func permits(trainer: UUID?, generation: UUID, ready: Bool) -> Bool {
+        ready && self.trainer == trainer && self.generation == generation
+    }
+}

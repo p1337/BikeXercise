@@ -56,9 +56,15 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var trainerQuarantinedIDs: Set<UUID> = []
     @Published private(set) var trainerRecovery = TrainerRecoveryGate()
     @Published private(set) var workoutTrainerOwnership = WorkoutTrainerOwnership()
+    private var trainerAuthorizationGeneration = UUID()
     private var trainerPendingToken: UUID?
     private var trainerWriteConfirmed = false
     private var trainerDeferredResponse: FTMSControlResponse?
+    var currentWorkoutTrainerAuthorization: WorkoutTrainerAuthorization? {
+        guard let id = trainerDeviceID, trainerTransportReady, trainerHasControl,
+              trainerIsRunning, trainerStopGate.permitsOrdinaryCommands else { return nil }
+        return WorkoutTrainerAuthorization(trainer: id, generation: trainerAuthorizationGeneration)
+    }
     var trainerTransportReady: Bool {
         guard let id = trainerDeviceID else { return false }
         return readyFTMSControlPoint(id) != nil
@@ -326,7 +332,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak peripheral] in
             guard let self, let peripheral, self.desiredConnections.contains(peripheral.identifier),
                   self.foregroundActive, self.connectionAllowed(peripheral.identifier),
-                  self.manager.state == .poweredOn, peripheral.state == .disconnected else { return }
+                  self.manager.state == .poweredOn, self.peripherals[peripheral.identifier] === peripheral,
+                  peripheral.state == .disconnected else { return }
             self.manager.connect(peripheral)
         }
     }
@@ -514,7 +521,64 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
     }
 
+    // CoreBluetooth may invalidate peripherals without a usable disconnect callback.
+    // Preserve the physical-stop incident and pairing preferences, never the old control channel.
+    private func invalidateBluetoothTransport() {
+        trainerAuthorizationGeneration = UUID()
+        if let id = trainerDeviceID { clearTrainerSelection(deviceID: id) }
+        else { clearTrainerProcedure(); trainerHasControl = false; trainerIsRunning = false }
+        ftmsControlPoints.removeAll()
+        ftmsIndicationGates.removeAll()
+        ftmsCapabilities.removeAll()
+        ftmsResistanceRanges.removeAll()
+        ftmsInclinationRanges.removeAll()
+        ftmsPowerRanges.removeAll()
+        // Quarantine stays until a real disconnect/recovery; radio loss is not a stop confirmation.
+        reconnectTimer?.cancel()
+        reconnectTimer = nil
+        nextAutoAttempt.removeAll()
+        manualScanActive = false
+        clickDeadlines.values.forEach { $0.cancel() }
+        clickDeadlines.removeAll()
+        clickReconnectTasks.values.forEach { $0.cancel() }
+        clickReconnectTasks.removeAll()
+        clickWriteCharacteristics.removeAll()
+        clickSubscribedUUIDs.removeAll()
+        clickWriteQueues.removeAll()
+        revolutionStates.removeAll()
+        metricUpdateTimes.removeAll()
+        for peripheral in peripherals.values { peripheral.delegate = nil }
+        peripherals.removeAll()
+        for id in Array(records.keys) {
+            records[id]?.connectionState = "Getrennt"
+            records[id]?.canControlFTMS = false
+            records[id]?.heartRateBpm = nil
+            records[id]?.cadenceRpm = nil
+            records[id]?.powerWatts = nil
+            records[id]?.pedalBalancePercent = nil
+            records[id]?.speedKmh = nil
+            records[id]?.temperatureCelsius = nil
+            records[id]?.batteryPercent = nil
+            records[id]?.totalEnergyKcal = nil
+            clickTrackers[id]?.reset()
+            if records[id]?.isClick == true {
+                var session = clickSessions[id] ?? ClickSessionMachine()
+                _ = session.advance(to: .disconnected)
+                clickSessions[id] = session
+                updateClickSnapshot(id)
+            }
+        }
+        for id in Array(records.keys) { clearLiveValues(from: id) }
+        publishDevices()
+    }
+
+    private func isCurrentConnectedPeripheral(_ peripheral: CBPeripheral) -> Bool {
+        manager?.state == .poweredOn && peripherals[peripheral.identifier] === peripheral &&
+            peripheral.state == .connected && connectionAllowed(peripheral.identifier)
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn { invalidateBluetoothTransport() }
         switch central.state {
         case .poweredOn:
             status = "Bluetooth bereit"
@@ -524,6 +588,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 ensureRecord(for: peripheral, name: peripheral.name, rssi: 0)
                 if isClickName(peripheral.name), !isTrainer(peripheral.identifier) {
                     markClick(peripheral.identifier, suggestedSide: nil)
+                }
+                updateConnectionState(for: peripheral)
+                if peripheral.state == .connected, connectionAllowed(peripheral.identifier) {
+                    peripheral.discoverServices(Self.supportedServices + Self.clickServices)
                 }
             }
             startAutoReconnect()
@@ -668,6 +736,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerControlStatus = "Den bisherigen Trainer zuerst mit Not-Stopp anhalten"
             return
         }
+        trainerAuthorizationGeneration = UUID()
         trainerCommandTimeout?.cancel()
         trainerPendingCommand = nil
         trainerDeviceID = id
@@ -700,8 +769,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     @discardableResult
-    func requestWorkoutPower(session: UUID, step: Int, requested: Int) -> Bool {
-        guard let id = trainerDeviceID, trainerTransportReady, trainerHasControl,
+    func requestWorkoutPower(session: UUID, authorization: WorkoutTrainerAuthorization, step: Int, requested: Int) -> Bool {
+        guard authorization == currentWorkoutTrainerAuthorization,
+              authorization.permits(trainer: trainerDeviceID, generation: trainerAuthorizationGeneration, ready: trainerTransportReady),
+              let id = trainerDeviceID, trainerHasControl,
               trainerIsRunning, trainerCapabilities.power, !trainerCommandInFlight,
               trainerStopGate.permitsOrdinaryCommands,
               let range = ftmsPowerRanges[id] else { return false }
@@ -786,6 +857,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
+        guard central.state == .poweredOn else { return }
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let advertisedServices = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let overflowServices = advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? []
@@ -820,6 +892,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard central.state == .poweredOn, peripherals[peripheral.identifier] === peripheral,
+              peripheral.state == .connected else { return }
         if !connectionAllowed(peripheral.identifier) { central.cancelPeripheralConnection(peripheral); return }
         nextAutoAttempt.removeValue(forKey: peripheral.identifier)
         clickReconnectTasks.removeValue(forKey: peripheral.identifier)?.cancel()
@@ -846,6 +920,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didFailToConnect peripheral: CBPeripheral,
         error: Error?
     ) {
+        guard central.state == .poweredOn, peripherals[peripheral.identifier] === peripheral else { return }
         if records[peripheral.identifier]?.isClick == true,
            desiredConnections.contains(peripheral.identifier) {
             records[peripheral.identifier]?.connectionState = "Fehler"
@@ -865,6 +940,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
+        guard peripherals[peripheral.identifier] === peripheral, peripheral.state != .connected else { return }
         updateConnectionState(for: peripheral)
         let id = peripheral.identifier
         revolutionStates.removeValue(forKey: id)
@@ -914,7 +990,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard connectionAllowed(peripheral.identifier) else { return }
+        guard isCurrentConnectedPeripheral(peripheral) else { return }
         if let error {
             status = "Dienste nicht lesbar: \(error.localizedDescription)"
             return
@@ -970,7 +1046,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return
         }
         let id = peripheral.identifier
-        guard connectionAllowed(id) else { return }
+        guard isCurrentConnectedPeripheral(peripheral),
+              peripheral.services?.contains(where: { $0 === service }) == true else { return }
         let isClickService = Self.clickServices.contains(service.uuid)
         if isClickService && isTrainer(id) { return }
         if isClickService {
@@ -1021,6 +1098,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didUpdateNotificationStateFor characteristic: CBCharacteristic,
         error: Error?
     ) {
+        guard isCurrentConnectedPeripheral(peripheral) else { return }
         let uuid = characteristic.uuid.uuidString.uppercased()
         let id = peripheral.identifier
         if Self.clickNotificationUUIDs.contains(uuid), records[id]?.isClick == true {
@@ -1059,9 +1137,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didUpdateValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
-        guard error == nil, let data = characteristic.value else { return }
+        guard isCurrentConnectedPeripheral(peripheral), error == nil, let data = characteristic.value else { return }
         let id = peripheral.identifier
-        guard connectionAllowed(id) else { return }
         let receivedAt = Date()
         do {
             switch characteristic.uuid.uuidString.uppercased() {
@@ -1166,6 +1243,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didWriteValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
+        guard isCurrentConnectedPeripheral(peripheral) else { return }
         let uuid = characteristic.uuid.uuidString.uppercased()
         if uuid == ClickGATT.write.uppercased(), records[peripheral.identifier]?.isClick == true {
             if let error {
@@ -1191,6 +1269,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard isCurrentConnectedPeripheral(peripheral) else { return }
         flushClickWriteQueue(peripheral)
     }
 
@@ -1371,6 +1450,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                   self.desiredConnections.contains(id),
                   self.connectionAllowed(id),
                   self.manager.state == .poweredOn,
+                  self.peripherals[id] === peripheral,
                   peripheral.state == .disconnected else { return }
             var session = self.clickSessions[id] ?? ClickSessionMachine()
             _ = session.advance(to: .connecting)
@@ -1553,7 +1633,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             }
         }
         guard response.result == .success else {
-            if response.result == .controlNotPermitted { trainerHasControl = false }
+            if response.result == .controlNotPermitted { trainerAuthorizationGeneration = UUID(); trainerHasControl = false }
             trainerControlStatus = response.result.message
             return
         }
@@ -1562,12 +1642,15 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerHasControl = true
             trainerControlStatus = "Trainersteuerung übernommen"
         case .startOrResume:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = true
             trainerControlStatus = "Trainer läuft"
         case .stop:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = false
             trainerControlStatus = "Trainer gestoppt"
         case .pause:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = false
             trainerControlStatus = "Trainer pausiert"
         case let .setResistance(value):
@@ -1586,18 +1669,23 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard trainerDeviceID == deviceID else { return }
         switch trainerStatus {
         case .reset:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = false
             trainerControlStatus = "Trainer wurde zurückgesetzt"
         case .stopped:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = false
             trainerControlStatus = "Trainer wurde am Gerät gestoppt"
         case .paused:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = false
             trainerControlStatus = "Trainer wurde am Gerät pausiert"
         case .safetyStop:
+            trainerAuthorizationGeneration = UUID()
             trainerIsRunning = false
             trainerControlStatus = "Sicherheitsstopp am Trainer"
         case .started:
+            if !trainerIsRunning { trainerAuthorizationGeneration = UUID() }
             trainerIsRunning = true
             trainerControlStatus = "Trainer wurde am Gerät gestartet"
         case .controlPermissionLost:
@@ -1615,6 +1703,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func failTrainerCommand(_ message: String) {
+        trainerAuthorizationGeneration = UUID()
         if let id = trainerDeviceID {
             workoutTrainerOwnership.transportLost(trainer: id)
             trainerRecovery.record(id)
@@ -1637,6 +1726,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func loseTrainerControl(_ message: String) {
+        trainerAuthorizationGeneration = UUID()
         if trainerCommandInFlight || trainerIsRunning || workoutTrainerOwnership.session != nil ||
             trainerStopGate.state == .waitingForPrevious || trainerStopGate.state == .waitingForStop ||
             trainerStopGate.state == .manualRequired {

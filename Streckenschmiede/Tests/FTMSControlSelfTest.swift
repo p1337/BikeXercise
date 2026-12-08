@@ -194,6 +194,18 @@ enum FTMSControlSelfTest {
         ftmsExpect(ownership.terminalRequested && ownership.confirmed == nil, "transport loss latches stop")
         ftmsExpect(!ownership.permitsTarget(session: otherSession, trainer: trainerB, target: target), "foreign trainer blocked")
         ftmsExpect(ownership.release(trainer: trainerA, stopConfirmed: true), "explicit physical stop releases")
+        let oldGeneration = UUID(), newGeneration = UUID()
+        let authorization = WorkoutTrainerAuthorization(trainer: trainerA, generation: oldGeneration)
+        ftmsExpect(authorization.permits(trainer: trainerA, generation: oldGeneration, ready: true), "authorized trainer")
+        ftmsExpect(!authorization.permits(trainer: trainerB, generation: oldGeneration, ready: true), "different trainer")
+        ftmsExpect(!authorization.permits(trainer: trainerA, generation: newGeneration, ready: true), "same trainer after reconnection")
+        ftmsExpect(!authorization.permits(trainer: nil, generation: oldGeneration, ready: true), "no trainer")
+        ftmsExpect(!authorization.permits(trainer: trainerA, generation: oldGeneration, ready: false), "radio or control unavailable")
+        ftmsExpect(!authorization.permits(trainer: trainerB, generation: newGeneration, ready: true), "new trainer and connection")
+        ftmsExpect(!authorization.permits(trainer: trainerA, generation: newGeneration, ready: false), "old authorization after fault")
+        ftmsExpect(authorization != WorkoutTrainerAuthorization(trainer: trainerB, generation: oldGeneration), "snapshot differs by trainer")
+        ftmsExpect(authorization != WorkoutTrainerAuthorization(trainer: trainerA, generation: newGeneration), "snapshot differs by generation")
+        ftmsExpect(authorization == WorkoutTrainerAuthorization(trainer: trainerA, generation: oldGeneration), "same snapshot")
         print("FTMS control self-test passed")
     }
 }
