@@ -1,8 +1,8 @@
 import Foundation
 
-/// SI model: kinetic energy, drivetrain efficiency, gravity, rolling
-/// resistance and aerodynamic drag. Defaults are explicitly assumptions,
-/// not a measured rider or a claim about a particular trainer.
+/// SI force model. Watts are crank-side power; efficiency is a model
+/// assumption. Calm air, translational total mass, and a finite launch force
+/// are explicit assumptions, not measurements of the rider or trainer.
 struct IndoorPowerPhysics {
     var metersPerSecond: Double = 0
     var massKg: Double = 90
@@ -10,26 +10,37 @@ struct IndoorPowerPhysics {
     var dragArea: Double = 0.40
     var efficiency: Double = 0.96
     var airDensity: Double = 1.225
-    static let maximumSpeed = 100.0 / 3.6
 
     mutating func step(watts: Double, grade: Double, seconds: Double) {
-        guard watts.isFinite, grade.isFinite, seconds.isFinite, seconds > 0 else { return }
-        let m = min(250, max(35, massKg))
-        let angle = atan(min(0.30, max(-0.30, grade)))
-        let gravity = m * 9.80665 * sin(angle)
-        let rolling = m * 9.80665 * max(0, rollingCoefficient) * cos(angle)
-        let power = max(0, min(2500, watts)) * min(1, max(0.5, efficiency))
-        var v = min(Self.maximumSpeed, max(0, metersPerSecond.isFinite ? metersPerSecond : 0))
+        guard watts.isFinite, grade.isFinite, seconds.isFinite, seconds > 0,
+              massKg.isFinite, massKg > 0,
+              rollingCoefficient.isFinite, rollingCoefficient >= 0,
+              dragArea.isFinite, dragArea >= 0,
+              airDensity.isFinite, airDensity >= 0,
+              efficiency.isFinite, (0...1).contains(efficiency) else { return }
+        let angle = atan(grade) // grade = elevation change / horizontal distance
+        let gravity = massKg * 9.80665 * sin(angle)
+        let rolling = massKg * 9.80665 * rollingCoefficient * cos(angle)
+        let power = max(0, watts) * efficiency
+        let dragCoefficient = 0.5 * airDensity * dragArea
+        var v = max(0, metersPerSecond.isFinite ? metersPerSecond : 0)
+        // A suspended timer must not invent elapsed ride time.
         var remaining = min(0.25, seconds)
-        while remaining > 0 {
+        while remaining > 1e-9 {
             let dt = min(remaining, 0.02)
-            // Bound launch torque rather than divide power by zero.
+            // Low-speed regularization and finite launch force (350 N model
+            // assumption); no equilibrium-speed lookup or virtual speed cap.
             let drive = min(350, power / max(0.7, v))
-            let drag = 0.5 * max(0, airDensity) * max(0, dragArea) * v * v
-            let acceleration = (drive - gravity - rolling - drag) / m
-            v = min(Self.maximumSpeed, max(0, v + acceleration * dt))
+            let freeVelocity = max(0, v + (drive - gravity - rolling) / massKg * dt)
+            // Implicit quadratic drag: vNew + k*vNew^2 = freeVelocity.
+            // This dissipates energy even for large drag or fast descents,
+            // without a numerical sign reversal or arbitrary speed ceiling.
+            let k = dragCoefficient / massKg * dt
+            let discriminant = 1 + 4 * k * freeVelocity
+            guard freeVelocity.isFinite, discriminant.isFinite, discriminant >= 1 else { return }
+            v = freeVelocity / ((1 + sqrt(discriminant)) * 0.5)
+            guard v.isFinite else { return }
             remaining -= dt
-            if remaining < 1e-9 { break }
         }
         metersPerSecond = v
     }

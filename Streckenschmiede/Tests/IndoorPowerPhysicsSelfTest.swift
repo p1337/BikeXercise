@@ -23,7 +23,67 @@ struct IndoorPowerPhysicsSelfTest {
         precondition(moving.kmh == 0)
         moving.step(watts: .nan, grade: 0, seconds: 1)
         precondition(moving.kmh == 0)
-        precondition(run(2500, grade: -0.30).kmh <= 100.0001)
+        // BX-025: independently solve force balance, not a stored speed.
+        precondition(run(2500, grade: -0.30).kmh > 100)
+        do {
+            func equilibrium(watts: Double, grade: Double, mass: Double = 90) -> Double {
+                let theta = atan(grade)
+                let constant = mass * 9.80665 * (sin(theta) + 0.006 * cos(theta))
+                var lo = 0.0001, hi = 100.0
+                for _ in 0..<100 {
+                    let v = (lo + hi) / 2
+                    let force = watts * 0.96 / v - constant - 0.5 * 1.225 * 0.4 * v * v
+                    if force > 0 { lo = v } else { hi = v }
+                }
+                return (lo + hi) / 2
+            }
+            for (w, g) in [(100.0, 0.0), (250, 0), (250, 0.05), (250, -0.05), (2500, -0.30)] {
+                let p = run(w, grade: g, seconds: 300)
+                precondition(abs(p.metersPerSecond - equilibrium(watts: w, grade: g)) < 0.03)
+            }
+            var dynamic = run(250)
+            let level = dynamic.metersPerSecond
+            dynamic.step(watts: 250, grade: 0.06, seconds: 0.02)
+            precondition(dynamic.metersPerSecond < level && dynamic.metersPerSecond > level - 0.15)
+            let uphill = dynamic.metersPerSecond
+            dynamic.step(watts: 250, grade: -0.06, seconds: 0.02)
+            precondition(dynamic.metersPerSecond > uphill && dynamic.metersPerSecond < uphill + 0.15)
+            var noDrag = IndoorPowerPhysics()
+            noDrag.dragArea = 0
+            noDrag.rollingCoefficient = 0
+            noDrag.metersPerSecond = 4
+            let m = noDrag.massKg, v0 = noDrag.metersPerSecond, g = 0.08
+            var distance = 0.0
+            for _ in 0..<500 {
+                let old = noDrag.metersPerSecond
+                noDrag.step(watts: 0, grade: -g, seconds: 0.02)
+                distance += (old + noDrag.metersPerSecond) / 2 * 0.02
+            }
+            let deltaEnergy = m / 2 * (pow(noDrag.metersPerSecond, 2) - pow(v0, 2))
+            precondition(abs(deltaEnergy - m * 9.80665 * sin(atan(g)) * distance) < 0.000001)
+            func transient(_ dt: Double, mass: Double = 90) -> Double {
+                var p = IndoorPowerPhysics()
+                p.massKg = mass
+                for _ in 0..<Int(20 / dt) { p.step(watts: 250, grade: 0.05, seconds: dt) }
+                return p.metersPerSecond
+            }
+            for dt in [0.01, 0.02, 1.0 / 30, 0.1] {
+                precondition(abs(transient(dt) - transient(0.005)) < 0.1)
+            }
+            precondition(transient(0.02, mass: 120) < transient(0.02, mass: 80))
+            precondition(transient(0.02, mass: 300) < transient(0.02, mass: 250))
+            var fast = IndoorPowerPhysics()
+            fast.metersPerSecond = 100
+            fast.step(watts: 0, grade: -0.05, seconds: 0.25)
+            precondition(fast.metersPerSecond > 0 && fast.metersPerSecond < 100)
+            var launch = IndoorPowerPhysics()
+            launch.step(watts: 2500, grade: 0, seconds: 0.02)
+            precondition(launch.metersPerSecond <= 350.0 / 90 * 0.02 && launch.metersPerSecond > 0)
+            let old = launch.metersPerSecond
+            launch.massKg = .nan
+            launch.step(watts: 250, grade: 0, seconds: 0.02)
+            precondition(launch.metersPerSecond == old)
+        }
         typealias Sample = IndoorGradeProfile.Sample
         let ramp = stride(from: 0.0, through: 200.0, by: 5.0).map {
             Sample(meters: $0, elevation: 400 + 0.06 * $0)

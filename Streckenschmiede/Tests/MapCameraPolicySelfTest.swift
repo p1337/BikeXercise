@@ -365,6 +365,48 @@ enum MapCameraPolicySelfTest {
             anchor = next
         }
         mapCameraExpect(anchor > 79, "anchor converges smoothly")
+        // BX-024: effective renderer zoom/pitch, including maximum zoom.
+        do {
+            let frame = 1.0 / 30
+            for nominal in [60.0, 112, 1000, 12000] {
+                var controller = IndoorCameraSaturationPolicy()
+                var previous = controller.step(nominal: nominal, flat: false, errorFraction: 0,
+                                               offsetFraction: 0, seconds: frame)
+                mapCameraExpect(abs(previous.distance - nominal) < 0.00001 && previous.pitch == 55, "initial camera")
+                for _ in 0..<240 {
+                    let next = controller.step(nominal: nominal, flat: false, errorFraction: 0.06,
+                                               offsetFraction: 0.83, seconds: frame)
+                    mapCameraExpect(next.distance >= previous.distance - 0.00001 && next.distance <= 12000, "pressure zoom")
+                    mapCameraExpect(next.pitch <= previous.pitch && previous.pitch - next.pitch <= 15 * frame + 0.00001 && next.pitch >= 20, "pitch slew")
+                    mapCameraExpect(abs(log(next.distance / previous.distance)) <= 0.75 * frame + 0.000001, "distance slew")
+                    previous = next
+                }
+                mapCameraExpect(previous.pitch < 25, "max zoom still adjusts pitch")
+                if nominal < 4000 { mapCameraExpect(previous.distance > nominal * 2, "assistance") }
+                let held = previous
+                for _ in 0..<180 {
+                    previous = controller.step(nominal: nominal, flat: false, errorFraction: 0.005,
+                                               offsetFraction: 0.82, seconds: frame)
+                }
+                mapCameraExpect(previous.pitch == held.pitch && previous.distance >= held.distance - 0.001, "no release near saturation")
+                for _ in 0..<1200 {
+                    let next = controller.step(nominal: nominal, flat: false, errorFraction: 0.005,
+                                               offsetFraction: 0.1, seconds: frame)
+                    mapCameraExpect(next.pitch - previous.pitch <= 4 * frame + 0.00001 && log(previous.distance / next.distance) <= 0.45 * frame + 0.000001, "slow recovery")
+                    previous = next
+                }
+                mapCameraExpect(previous.pitch > 54 && abs(previous.distance / nominal - 1) < 0.01, "recovery")
+            }
+            var flat = IndoorCameraSaturationPolicy()
+            for _ in 0..<300 {
+                let a = flat.step(nominal: 60, flat: true, errorFraction: nil, offsetFraction: 0, seconds: frame)
+                mapCameraExpect(a.pitch == 0, "flat mode")
+            }
+            var invalid = IndoorCameraSaturationPolicy()
+            let a = invalid.step(nominal: .nan, flat: false, errorFraction: .infinity, offsetFraction: .nan, seconds: .nan)
+            mapCameraExpect(abs(a.distance - 112) < 0.001 && a.pitch == 55, "invalid projection")
+            print("BX-024 effective camera policy: 8000 assertions passed")
+        }
         print("Map camera policy self-test passed")
     }
 }

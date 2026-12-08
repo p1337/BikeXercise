@@ -508,3 +508,44 @@ enum OutdoorMapMotionPolicy {
         return min(safeBound, max(-safeBound, value))
     }
 }
+
+/// Rendering-only assistance. Never modifies simulation coordinates or the saved zoom.
+struct IndoorCameraSaturationPolicy {
+    private(set) var distance: Double?
+    private(set) var pitch = 55.0
+    private var zoomScale = 1.0
+    private var stableTime = 0.0
+    private var pressureTime = 0.0
+
+    mutating func step(nominal: Double, flat: Bool, errorFraction: Double?,
+                       offsetFraction: Double, seconds: Double) -> (distance: Double, pitch: Double) {
+        let requested = min(12_000, max(60, nominal.isFinite ? nominal : 112))
+        let dt = seconds.isFinite ? min(0.10, max(0, seconds)) : 0
+        if distance == nil { distance = requested; pitch = flat ? 0 : 55 }
+        let error = errorFraction.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let offset = offsetFraction.isFinite ? max(0, offsetFraction) : 1
+        let pressure = error.map { $0 > 0.15 || ($0 > 0.025 && offset > 0.66) } ?? true
+        if pressure {
+            pressureTime += dt
+            stableTime = 0
+        } else {
+            pressureTime = 0
+            if let error, error < 0.018 && offset < 0.35 { stableTime += dt }
+            else { stableTime = 0 }
+        }
+        if pressureTime >= 0.25 {
+            zoomScale = min(3, zoomScale * exp(0.45 * dt))
+            if !flat { pitch = max(20, pitch - 15 * dt) }
+        } else if stableTime >= 2 {
+            zoomScale = max(1, zoomScale * exp(-0.15 * dt))
+            if !flat { pitch = min(55, pitch + 4 * dt) }
+        }
+        if flat { pitch = 0 }
+        let target = min(12_000, requested * zoomScale)
+        let oldLog = log(distance ?? requested)
+        let targetLog = log(target)
+        let delta = min(0.75 * dt, max(-0.45 * dt, (targetLog - oldLog) * (1 - exp(-dt / 0.35))))
+        distance = min(12_000, max(60, exp(oldLog + delta)))
+        return (distance ?? requested, pitch)
+    }
+}

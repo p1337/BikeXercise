@@ -207,6 +207,8 @@ struct IndoorFlightMap: UIViewRepresentable {
         private var previousGroundPoint: CGPoint?
         private var groundScreenVelocity: CGPoint = .zero
         private var appliedFollowDistance: Double?
+        private var appliedFollowPitch: Double?
+        private var saturation = IndoorCameraSaturationPolicy()
         private var applyingCamera = false
         private var needsReanchor = true
         private var installedResumeRevision: Int?
@@ -238,6 +240,8 @@ struct IndoorFlightMap: UIViewRepresentable {
             previousGroundPoint = nil
             groundScreenVelocity = .zero
             appliedFollowDistance = nil
+            appliedFollowPitch = nil
+            saturation = IndoorCameraSaturationPolicy()
             projectionSettlesAt = 0
             lastSampleAlong = -Double.infinity
         }
@@ -470,7 +474,9 @@ struct IndoorFlightMap: UIViewRepresentable {
             let dt = min(0.10, max(1.0 / 120, gap))
             lastFollowFrameTime = now
             let angle = pose.heading * .pi / 180
-            let distance = IndoorResumePolicy.cameraDistance(pose.distance)
+            let nominalDistance = IndoorResumePolicy.cameraDistance(pose.distance)
+            // Compare native state with last applied effective zoom, not saved zoom.
+            let referenceDistance = lastPose?.distance ?? nominalDistance
             let moved = lastCameraRider.map { previous -> Double in
                 let d = local(rider, origin: previous)
                 return hypot(d.east, d.north)
@@ -488,7 +494,27 @@ struct IndoorFlightMap: UIViewRepresentable {
                 previousOffset: previousOffset.map { hypot($0.east, $0.north) },
                 nativeOffset: native.map { hypot($0.east, $0.north) },
                 nativeDistance: checkNative ? map.camera.centerCoordinateDistance : nil,
-                requestedDistance: distance)
+                requestedDistance: referenceDistance)
+
+            let target = lockedPoint(on: map)
+            // Actual native annotation is the only 3D feedback measurement.
+            let projectedRider: CGPoint? = actual ?? (parent.streetView ? map.convert(rider, toPointTo: map) : nil)
+            let measured = projectedRider.flatMap { point -> CGPoint? in
+                guard point.x.isFinite, point.y.isFinite,
+                      abs(Double(point.x) - width * 0.5) <= width * 1.5,
+                      abs(Double(point.y) - height * 0.5) <= height * 1.5 else { return nil }
+                return point
+            }
+            let errorFraction = measured.map {
+                hypot(Double($0.x - target.x) / width, Double($0.y - target.y) / height)
+            }
+            let offsetFraction = previousOffset.map {
+                hypot($0.east, $0.north) / IndoorResumePolicy.maximumOffset(distance: referenceDistance)
+            } ?? 0
+            let effective = saturation.step(nominal: nominalDistance, flat: parent.streetView,
+                errorFraction: errorFraction, offsetFraction: offsetFraction,
+                seconds: reanchor || now < projectionSettlesAt ? 0 : dt)
+            let distance = effective.distance
 
             var east = distance * 0.065 * sin(angle)
             var north = distance * 0.065 * cos(angle)
@@ -503,13 +529,8 @@ struct IndoorFlightMap: UIViewRepresentable {
                 north = previousOffset.north
             }
 
-            let target = lockedPoint(on: map)
             if !reanchor && now >= projectionSettlesAt {
-                let measured = actual ?? map.convert(rider, toPointTo: map)
-                let safeProjection = measured.x.isFinite && measured.y.isFinite &&
-                    abs(Double(measured.x) - width * 0.5) <= width * 1.5 &&
-                    abs(Double(measured.y) - height * 0.5) <= height * 1.5
-                if safeProjection {
+                if let measured {
                     if let previousGroundPoint {
                         let vx = Double(measured.x - previousGroundPoint.x) / dt
                         let vy = Double(measured.y - previousGroundPoint.y) / dt
@@ -518,8 +539,12 @@ struct IndoorFlightMap: UIViewRepresentable {
                         groundScreenVelocity.y += (CGFloat(min(height, max(-height, vy))) - groundScreenVelocity.y) * alpha
                     } else { groundScreenVelocity = .zero }
                     previousGroundPoint = measured
-                    let predicted = CGPoint(x: measured.x + groundScreenVelocity.x * 0.04,
-                                            y: measured.y + max(0, groundScreenVelocity.y) * 0.04)
+                    // Native 3D motion includes our own camera updates, so
+                    // extrapolating it as rider velocity creates feedback jitter.
+                    let predicted = parent.streetView
+                        ? CGPoint(x: measured.x + groundScreenVelocity.x * 0.04,
+                                  y: measured.y + max(0, groundScreenVelocity.y) * 0.04)
+                        : measured
                     let dx = Double(predicted.x - target.x), dy = Double(predicted.y - target.y)
                     if hypot(dx, dy) > 8 {
                         let lateral = min(1, max(-1, dx / width)) * distance
@@ -528,7 +553,7 @@ struct IndoorFlightMap: UIViewRepresentable {
                         var correctionNorth = forward * cos(angle) - lateral * sin(angle)
                         // Never inverse-project across the horizon or accept
                         // a kilometer-scale correction from a bad viewport.
-                        if map.bounds.contains(predicted), map.bounds.contains(target) {
+                        if parent.streetView, map.bounds.contains(predicted), map.bounds.contains(target) {
                             let from = map.convert(target, toCoordinateFrom: map)
                             let to = map.convert(predicted, toCoordinateFrom: map)
                             if CLLocationCoordinate2DIsValid(from), CLLocationCoordinate2DIsValid(to) {
@@ -551,6 +576,13 @@ struct IndoorFlightMap: UIViewRepresentable {
                 } else {
                     previousGroundPoint = nil
                     groundScreenVelocity = .zero
+                    // Missing annotation: slowly reduce the offset while
+                    // zoom/pitch assistance seeks it, never reset at the limit.
+                    if !parent.streetView {
+                        let retain = exp(-dt / 1.2)
+                        east *= retain
+                        north *= retain
+                    }
                 }
             }
 
@@ -562,7 +594,8 @@ struct IndoorFlightMap: UIViewRepresentable {
                 let d = local(center, origin: previous.center)
                 return hypot(d.east, d.north) > 0.04 ||
                     abs(IndoorCameraMotionPolicy.angleDelta(previous.heading, pose.heading)) > 0.04 ||
-                    abs(previous.distance - distance) > 0.12
+                    abs(previous.distance - distance) > 0.12 ||
+                    abs((appliedFollowPitch ?? effective.pitch) - effective.pitch) > 0.04
             } ?? true
             guard reanchor || force || changed || moved > 0.1 else { return }
 
@@ -570,7 +603,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             defer { applyingCamera = false }
             let camera = MKMapCamera(lookingAtCenter: center,
                                      fromDistance: distance,
-                                     pitch: parent.streetView ? 0 : 55, heading: pose.heading)
+                                     pitch: CGFloat(effective.pitch), heading: pose.heading)
             // No travel animation from the old native camera.
             UIView.performWithoutAnimation {
                 CATransaction.begin()
@@ -580,6 +613,7 @@ struct IndoorFlightMap: UIViewRepresentable {
                 CATransaction.commit()
             }
             appliedFollowDistance = distance
+            appliedFollowPitch = effective.pitch
             lastPose = IndoorFlightPose(center: center, distance: distance, heading: pose.heading)
             lastCameraRider = rider
         }
