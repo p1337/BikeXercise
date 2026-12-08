@@ -12,15 +12,111 @@ final class HealthRouteLibrary: ObservableObject {
     @Published var busy = false
     @Published var message = ""
     private let store = HKHealthStore()
+    private var refreshTask: Task<Void, Never>?
+    private var refreshPending = false
+    private var authorizationPending = false
+    private var observers: [HKObserverQuery] = []
+    private var hasLoadedWorkoutSnapshot = false
 
-    // Authorization is explicit once; subsequent automatic refreshes never prompt.
+    // A view disappearing must not cancel an in-progress database import.
+    // Coalesce overlapping requests instead of silently losing an observer event.
     func refresh(requestAuthorization: Bool = false) async {
         guard automaticSyncEnabled || requestAuthorization else { return }
-        guard !busy else { return }
         guard HKHealthStore.isHealthDataAvailable() else {
             message = "Apple Health ist nicht verfügbar."; return
         }
-        busy = true; defer { busy = false }
+        refreshPending = true
+        authorizationPending = authorizationPending || requestAuthorization
+        if let refreshTask {
+            await refreshTask.value
+            return
+        }
+        busy = true
+        let task = Task { @MainActor in
+            defer { self.refreshTask = nil; self.busy = false }
+            while self.refreshPending && !Task.isCancelled {
+                let authorize = self.authorizationPending
+                self.authorizationPending = false
+                self.refreshPending = false
+                await self.performRefresh(requestAuthorization: authorize)
+            }
+        }
+        refreshTask = task
+        await task.value
+    }
+
+    private func startObserversIfNeeded() {
+        guard automaticSyncEnabled, observers.isEmpty else { return }
+        let types: [HKSampleType] = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
+        for type in types {
+            let predicate = type == HKObjectType.workoutType() ? HKQuery.predicateForWorkouts(with: .cycling) : nil
+            let query = HKObserverQuery(sampleType: type, predicate: predicate) { [weak self] _, completion, error in
+                Task { @MainActor in
+                    defer { completion() }
+                    guard let self else { return }
+                    if let error {
+                        self.message = error.localizedDescription
+                        return
+                    }
+                    await self.refresh()
+                }
+            }
+            observers.append(query)
+            store.execute(query)
+        }
+        // Background delivery requires an additional signed entitlement.
+        // Do not request it or change the provisioning profile implicitly.
+    }
+
+    private func anchorURL() throws -> URL {
+        try UnifiedRideStore.directory().appendingPathComponent("health-workout-anchor-v1")
+    }
+
+    private func readAnchor() -> HKQueryAnchor? {
+        guard let url = try? anchorURL(), let data = try? Data(contentsOf: url) else { return nil }
+        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: data)
+    }
+
+    private func saveAnchor(_ anchor: HKQueryAnchor) throws {
+        let data = try NSKeyedArchiver.archivedData(withRootObject: anchor, requiringSecureCoding: true)
+        try data.write(to: anchorURL(), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private struct WorkoutChanges {
+        let added: [HKWorkout]
+        let deleted: Set<UUID>
+        let anchor: HKQueryAnchor?
+    }
+
+    private func changes(after anchor: HKQueryAnchor?) async throws -> WorkoutChanges {
+        try await withCheckedThrowingContinuation { continuation in
+            let query = HKAnchoredObjectQuery(type: HKObjectType.workoutType(),
+                predicate: HKQuery.predicateForWorkouts(with: .cycling), anchor: anchor,
+                limit: HKObjectQueryNoLimit) { _, samples, deleted, next, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else {
+                        continuation.resume(returning: WorkoutChanges(added: samples as? [HKWorkout] ?? [],
+                            deleted: Set((deleted ?? []).map(\.uuid)), anchor: next))
+                    }
+                }
+            store.execute(query)
+        }
+    }
+
+    private func visibleWorkoutSnapshot() async throws -> [HKWorkout] {
+        try await withCheckedThrowingContinuation { continuation in
+            let query = HKSampleQuery(sampleType: HKObjectType.workoutType(),
+                predicate: HKQuery.predicateForWorkouts(with: .cycling),
+                limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume(returning: samples as? [HKWorkout] ?? []) }
+                }
+            store.execute(query)
+        }
+    }
+
+    private func performRefresh(requestAuthorization: Bool) async {
+        guard automaticSyncEnabled || requestAuthorization else { return }
         do {
             var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
             let quantityIdentifiers: [HKQuantityTypeIdentifier] = [.heartRate, .cyclingCadence, .cyclingPower, .cyclingSpeed, .activeEnergyBurned, .distanceCycling]
@@ -33,23 +129,45 @@ final class HealthRouteLibrary: ObservableObject {
                 automaticSyncEnabled = true
                 UserDefaults.standard.set(true, forKey: Self.automaticSyncKey)
             }
-            let predicate = HKQuery.predicateForWorkouts(with: .cycling)
-            let result: [HKWorkout] = try await withCheckedThrowingContinuation { continuation in
-                let query = HKSampleQuery(sampleType: HKObjectType.workoutType(), predicate: predicate,
-                    limit: HKObjectQueryNoLimit, sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)]) { _, samples, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else { continuation.resume(returning: samples as? [HKWorkout] ?? []) }
-                }
-                store.execute(query)
+            startObserversIfNeeded()
+            var anchor = readAnchor()
+            // The list needs a one-time visible snapshot after relaunch. Only
+            // changed, new or incomplete local rows need to be written again.
+            var snapshot = workouts
+            if !hasLoadedWorkoutSnapshot, anchor != nil {
+                snapshot = try await visibleWorkoutSnapshot()
             }
+            let delta: WorkoutChanges
+            do { delta = try await changes(after: anchor) }
+            catch {
+                guard anchor != nil else { throw error }
+                // A stale/corrupt cursor can be recovered by an idempotent replay.
+                delta = try await changes(after: nil)
+                anchor = nil
+            }
+            var byID: [UUID: HKWorkout] = [:]
+            if anchor != nil {
+                for workout in snapshot { byID[workout.uuid] = workout }
+            }
+            for workout in delta.added { byID[workout.uuid] = workout }
+            for id in delta.deleted { byID.removeValue(forKey: id) }
+            // Never propagate Health deletions to the user's local archive.
+            let result = byID.values.sorted { $0.startDate > $1.startDate }
             workouts = result
+            hasLoadedWorkoutSnapshot = true
+            let changedIDs = Set(delta.added.map(\.uuid))
             var imported = 0
             var failures = 0
             let previous = Dictionary(uniqueKeysWithValues: try UnifiedRideStore.records().map { ($0.id, $0) })
-            for workout in result {
+            let candidates = result.filter { workout in
+                let old = previous["health-" + workout.uuid.uuidString]
+                return HealthImportSyncPolicy.needsImport(changed: changedIDs.contains(workout.uuid),
+                    exists: old != nil, hasRoute: old?.hasRoute == true)
+            }
+            for workout in candidates {
                 if Task.isCancelled { break }
                 let id = "health-" + workout.uuid.uuidString
-                message = "Apple Health: \(imported + failures)/\(result.count) gespeichert …"
+                message = "Apple Health: \(imported + failures)/\(candidates.count) aktualisiert …"
                 let old = previous[id]
                 var record = makeRecord(workout)
                 do {
@@ -73,9 +191,13 @@ final class HealthRouteLibrary: ObservableObject {
                     imported += 1
                 } catch { failures += 1 }
             }
+            if HealthImportSyncPolicy.canAdvanceAnchor(failures: failures, cancelled: Task.isCancelled),
+               let next = delta.anchor {
+                try saveAnchor(next)
+            }
             NotificationCenter.default.post(name: .bikeXerciseHealthImported, object: nil)
             message = result.isEmpty ? "Keine sichtbaren Radtrainings. Gespeicherte Fahrten bleiben erhalten." :
-                "\(imported) Fahrten lokal gespeichert" + (failures > 0 ? " · \(failures) Speicherfehler" : "")
+                "\(result.count) sichtbare Fahrten · \(imported) lokal aktualisiert" + (failures > 0 ? " · \(failures) Speicherfehler, erneuter Versuch folgt" : "")
         } catch { message = error.localizedDescription }
     }
 
