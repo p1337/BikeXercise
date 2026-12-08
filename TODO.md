@@ -18,6 +18,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
 
+**Nutzerreklamation 08.12.2026 15:03 – P0 Startposition:** Virtuellen Fahrer bei freier Fahrt ohne befahrbaren Weg am Start automatisch auf den nächstgelegenen bestätigten, für Fahrräder zulässigen OSM-Straßenabschnitt setzen und von dort weiterfahren. Keine gerade Verbindung durch Gebäude oder Wiesen, kein künstlicher Distanzgewinn; Richtung des zulässigen Weges übernehmen, Start-/Kamera-/Indexzustand gemeinsam aktualisieren. Wenn lokale Abdeckung noch fehlt, auf bestätigten Graph warten und automatisch erneut versuchen; keine erfundene Straße. Bei laufender Fahrt echte Sackgassenlogik und bestehendes Ziel erhalten. Tests abseits Straße, Einbahnstraße, gesperrte Wege, Graphlücke, Neustart und Gas ohne Sensor.
+
 - [ ] Ursache mit Route-Revision, Segmentindex, Distanz, Kurs und Wendungsgrund nachvollziehen: echte rückwärts verlaufende Geometrie, doppelter Streckenabschnitt, Kamera oder veralteter Routing-Callback.
 - [ ] Regressionen A→B→A→C, doppelte Segmente, Kreuzungen, 180°-Winkel, veraltete asynchrone Antworten, Sackgasse testen. Aktive Route stabil halten, Fortschritt je Revision monoton; nur bestätigte Änderung ersetzt Geometrie.
 - [ ] Unbeabsichtigte Umkehr in neuen Verlängerungen erkennen und ablehnen, legitime Spitzkehren und ausdrücklich importierte Strecken bewahren. Keine Umkehr wegen fehlender Daten.
@@ -108,6 +110,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Tests: alter Datenbestand, Migration/Neustart/Offline, doppelter Health-Import, identische/ähnliche/umgekehrte Strecken, mehrere Videos, nachträglich verfügbare Daten, fehlende Werte, abgebrochenes Training, Demo, Zähler, keine neue Indoor-GPX-Datei, Wetter-Zeit-/Zeitzonen-/Fehlerfälle und Berechtigungen. Signierter Build und echte Geräteabnahme.
 
 ## P0 · BX-005 – Wattbasierte Fahrphysik [~]
+
+**Nutzerreklamation 08.12.2026 15:03 – P0 Sofortkorrektur:** Screenshot zeigt 0 km/h, „Watt – Sensor fehlt“, fehlenden Hasen und fehlende Schildkröte. Ohne frische Leistung beim Start automatisch klar gekennzeichnete manuelle Demo-Wattsteuerung anbieten/aktivieren; Hase/Schildkröte immer sichtbar in freier Fahrt, GPX und Video, jeder Druck ±25 W. Bei bewusstem Wechsel während einer echten Fahrt Demo nicht als echtes Training speichern; Rückkehr zur Sensormessung ausdrücklich anbieten. Keine Umdeutung fehlender Messung als gemessene Leistung. UI-Abnahme: Start ohne Sensor, Gas geben, sichtbare Watt und zunehmende virtuelle Distanz, Controller und Touch; echte Sensorfahrt unverfälscht.
 
 [Build 346](https://github.com/p1337/BikeXercise/actions/runs/48056786901) bestätigt den Test der wattbasierten Beschleunigung/des Ausrollens, signiertes Archiv, OTA-Verifikation und Pages-Job. Teilimplementierung auf 4a3912b; vollständige Modellanforderungen, echte Sensorwerte und D100-Abnahme bleiben zu prüfen.
 
