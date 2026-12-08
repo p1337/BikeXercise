@@ -57,6 +57,14 @@ struct IndoorPowerPhysicsSelfTest {
         let steep = ramp.map { Sample(meters: $0.meters, elevation: 400 + $0.meters * 0.25) }
         precondition(abs((IndoorGradeProfile.grade(at: 100, samples: steep) ?? -1) - 0.25) < 0.001)
         precondition(run(250, grade: 0.25).kmh < run(250, grade: 0.06).kmh)
+        // Equilibrium is not a hard 46 km/h cap: stronger watts must
+        // drive higher speeds with the same model assumptions.
+        let w500 = run(500), w750 = run(750), w1000 = run(1000)
+        precondition(w500.kmh > 40 && w500.kmh < 46)
+        precondition(w750.kmh > 46 && w750.kmh > w500.kmh)
+        precondition(w1000.kmh > 50 && w1000.kmh > w750.kmh)
+        precondition(run(0, grade: -0.15).kmh > 46)
+        print(String(format: "High-power equilibrium: 500 W %.2f, 750 W %.2f, 1000 W %.2f km/h", w500.kmh, w750.kmh, w1000.kmh))
         print("Spatial grade regression assertions passed")
         print(String(format: "Indoor physics: 100 W %.2f km/h; 250 W %.2f km/h", low.kmh, high.kmh))
     }

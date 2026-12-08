@@ -255,6 +255,9 @@ struct IndoorFlightMap: UIViewRepresentable {
                 installedStreetView = parent.streetView
                 map.preferredConfiguration = MKImageryMapConfiguration(
                     elevationStyle: parent.streetView ? .flat : .realistic)
+                // Reinstall on configuration changes: MapKit may rebuild its
+                // overlay renderer when switching between flat and 3D terrain.
+                nativeAlong = -.infinity
                 invalidateTracking()
             }
             synchronizeNativeRoute(on: map)
@@ -277,11 +280,13 @@ struct IndoorFlightMap: UIViewRepresentable {
                 for p in path { hasher.combine(p.latitude); hasher.combine(p.longitude) }
             }
             let signature = hasher.finalize()
-            guard nativeRouteID != route?.id || abs(along - nativeAlong) >= 5 ||
+            // A rolling overlay is already over 1 km long. Do not remove and
+            // recreate it several times per second at riding speed.
+            let redrawDistance = parent.freeRide ? 30.0 : 10.0
+            guard nativeRouteID != route?.id || abs(along - nativeAlong) >= redrawDistance ||
                   nativeBranchSignature != signature else { return }
-            if !nativeLines.isEmpty { map.removeOverlays(nativeLines) }
+            let previousLines = nativeLines
             nativeLines = []
-            nativeColors = [:]
             nativeRouteID = route?.id
             nativeAlong = along
             nativeBranchSignature = signature
@@ -311,14 +316,19 @@ struct IndoorFlightMap: UIViewRepresentable {
                 }
             }
             for branch in parent.signalPaths.prefix(3) { add(branch, color: .systemGreen) }
-            map.addOverlays(nativeLines, level: .aboveRoads)
+            // Install replacement before removing the old line. The native
+            // top overlay level avoids ordinary road/label layering, but
+            // public MapKit does not guarantee visibility through 3D terrain.
+            map.addOverlays(nativeLines, level: .aboveLabels)
+            if !previousLines.isEmpty { map.removeOverlays(previousLines) }
+            for line in previousLines { nativeColors.removeValue(forKey: ObjectIdentifier(line)) }
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)
             renderer.strokeColor = nativeColors[ObjectIdentifier(line)] ?? .systemBlue
-            renderer.lineWidth = 5
+            renderer.lineWidth = 7
             renderer.lineCap = .round
             renderer.lineJoin = .round
             return renderer
