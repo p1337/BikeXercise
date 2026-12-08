@@ -59,8 +59,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var trainerDeferredResponse: FTMSControlResponse?
     var trainerTransportReady: Bool {
         guard let id = trainerDeviceID else { return false }
-        return peripherals[id]?.state == .connected && records[id]?.canControlFTMS == true
-            && ftmsControlPoints[id] != nil && !trainerQuarantinedIDs.contains(id)
+        return readyFTMSControlPoint(id) != nil
     }
     var trainerOrdinaryControlsReady: Bool {
         trainerTransportReady && trainerHasControl && !trainerCommandInFlight && trainerStopGate.permitsOrdinaryCommands
@@ -336,6 +335,25 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var powerUpdatedAt: Date?
     private var temperatureUpdatedAt: Date?
     private var ftmsControlPoints: [UUID: CBCharacteristic] = [:]
+    private var ftmsIndicationGates: [UUID: FTMSIndicationGate] = [:]
+
+    private func readyFTMSControlPoint(_ id: UUID) -> CBCharacteristic? {
+        guard manager?.state == .poweredOn, connectionAllowed(id),
+              peripherals[id]?.state == .connected, !trainerQuarantinedIDs.contains(id),
+              records[id]?.canControlFTMS == true, let point = ftmsControlPoints[id],
+              ftmsIndicationGates[id]?.ready(ObjectIdentifier(point),
+                  writable: point.properties.contains(.write),
+                  indicatable: point.properties.contains(.indicate),
+                  notifying: point.isNotifying) == true else { return nil }
+        return point
+    }
+
+    private func isCurrentFTMSCallback(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic) -> Bool {
+        let id = peripheral.identifier
+        return manager?.state == .poweredOn && connectionAllowed(id) &&
+            peripherals[id] === peripheral && peripheral.state == .connected &&
+            ftmsControlPoints[id] === characteristic
+    }
     private var ftmsCapabilities: [UUID: FTMSTargetCapabilities] = [:]
     private var ftmsResistanceRanges: [UUID: FTMSValueRange] = [:]
     private var ftmsInclinationRanges: [UUID: FTMSValueRange] = [:]
@@ -614,9 +632,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func selectTrainer(_ id: UUID) {
-        guard connectionAllowed(id), let peripheral = peripherals[id], peripheral.state == .connected,
-              records[id]?.canControlFTMS == true,
-              ftmsControlPoints[id] != nil else {
+        guard let peripheral = peripherals[id], readyFTMSControlPoint(id) != nil else {
             trainerControlStatus = "FTMS-Steuerung dieses Geräts ist noch nicht bereit"
             return
         }
@@ -792,6 +808,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         trainerQuarantinedIDs.remove(peripheral.identifier)
         records[peripheral.identifier]?.canControlFTMS = false
         ftmsControlPoints.removeValue(forKey: peripheral.identifier)
+        ftmsIndicationGates.removeValue(forKey: peripheral.identifier)
         ftmsCapabilities.removeValue(forKey: peripheral.identifier)
         ftmsResistanceRanges.removeValue(forKey: peripheral.identifier)
         ftmsInclinationRanges.removeValue(forKey: peripheral.identifier)
@@ -888,12 +905,29 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             _ = session.advance(to: .subscribing)
             clickSessions[id] = session
         }
+        if service.uuid == CBUUID(string: "1826") {
+            guard peripherals[id] === peripheral, peripheral.state == .connected else { return }
+            let candidates = (service.characteristics ?? []).filter { $0.uuid == CBUUID(string: "2AD9") }
+            let point = candidates.count == 1 ? candidates.first : nil
+            let valid = point.flatMap { candidate in
+                candidate.properties.contains(.write) && candidate.properties.contains(.indicate) ? candidate : nil
+            }
+            if ftmsControlPoints[id] !== valid {
+                let replaced = ftmsControlPoints[id] != nil
+                ftmsControlPoints[id] = valid
+                var gate = ftmsIndicationGates[id] ?? FTMSIndicationGate()
+                gate.install(valid.map { ObjectIdentifier($0) })
+                ftmsIndicationGates[id] = gate
+                records[id]?.canControlFTMS = false
+                if replaced, trainerDeviceID == id {
+                    loseTrainerControl("FTMS-Control-Point wurde ersetzt – Steuerung erneut prüfen")
+                }
+                publishDevices()
+            }
+        }
         for characteristic in service.characteristics ?? [] {
             let uuid = characteristic.uuid.uuidString.uppercased()
-            if uuid == "2AD9",
-               characteristic.properties.contains(.write) {
-                ftmsControlPoints[id] = characteristic
-            }
+            if uuid == "2AD9", ftmsControlPoints[id] !== characteristic { continue }
             if records[id]?.isClick == true, uuid == ClickGATT.write.uppercased(),
                characteristic.properties.contains(.write) || characteristic.properties.contains(.writeWithoutResponse) {
                 clickWriteCharacteristics[id] = characteristic
@@ -906,10 +940,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             }
         }
         if isClickService { maybeInitializeClick(peripheral) }
-        if preferredTrainerID == id, trainerDeviceID == nil, ftmsControlPoints[id] != nil {
-            records[id]?.canControlFTMS = true
-            selectTrainer(id)
-        }
+        // Preferred trainer selection waits for the current indication subscription callback.
     }
 
     func peripheral(
@@ -933,19 +964,20 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             maybeInitializeClick(peripheral)
             return
         }
-        guard uuid == "2AD9" else { return }
-        if let error {
-            records[id]?.canControlFTMS = false
-            publishDevices()
-            if trainerDeviceID == id {
-                loseTrainerControl("FTMS-Bestätigungen nicht verfügbar: \(error.localizedDescription)")
-            }
-            return
+        guard uuid == "2AD9", isCurrentFTMSCallback(peripheral, characteristic),
+              var gate = ftmsIndicationGates[id] else { return }
+        let subscribed = error == nil && characteristic.isNotifying &&
+            characteristic.properties.contains(.write) && characteristic.properties.contains(.indicate)
+        guard gate.receive(ObjectIdentifier(characteristic), subscribed: subscribed) else { return }
+        ftmsIndicationGates[id] = gate
+        records[id]?.canControlFTMS = subscribed
+        if !subscribed, trainerDeviceID == id {
+            loseTrainerControl(error.map { "FTMS-Bestätigungen nicht verfügbar: \($0.localizedDescription)" }
+                ?? "FTMS-Bestätigungen wurden deaktiviert")
         }
-        records[id]?.canControlFTMS = characteristic.isNotifying
         publishDevices()
-        if trainerDeviceID == id, !characteristic.isNotifying {
-            loseTrainerControl("FTMS-Bestätigungen wurden deaktiviert")
+        if preferredTrainerID == id, trainerDeviceID == nil, readyFTMSControlPoint(id) != nil {
+            selectTrainer(id)
         }
     }
 
@@ -1033,8 +1065,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 ftmsPowerRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 1)
                 if trainerDeviceID == id { publishTrainerMetadata(for: id) }
             case "2AD9":
-                guard ftmsControlPoints[id] === characteristic, peripheral.state == .connected,
-                      !trainerQuarantinedIDs.contains(id) else { return }
+                guard isCurrentFTMSCallback(peripheral, characteristic),
+                      readyFTMSControlPoint(id) === characteristic else { return }
                 handleTrainerResponse(try FTMSControlCodec.response(data), deviceID: id)
             case "2ADA":
                 handleTrainerStatus(try FTMSControlCodec.machineStatus(data), deviceID: id)
@@ -1071,8 +1103,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         guard uuid == "2AD9",
               trainerDeviceID == peripheral.identifier,
-              ftmsControlPoints[peripheral.identifier] === characteristic,
-              !trainerQuarantinedIDs.contains(peripheral.identifier),
+              isCurrentFTMSCallback(peripheral, characteristic),
+              readyFTMSControlPoint(peripheral.identifier) === characteristic,
               trainerPendingCommand != nil else { return }
         if let error {
             failTrainerCommand("Trainerbefehl konnte nicht gesendet werden: \(error.localizedDescription)")
@@ -1366,9 +1398,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return
         }
         guard let id = trainerDeviceID,
-              let peripheral = peripherals[id], peripheral.state == .connected,
-              let controlPoint = ftmsControlPoints[id],
-              records[id]?.canControlFTMS == true, !trainerQuarantinedIDs.contains(id) else {
+              let peripheral = peripherals[id],
+              let controlPoint = readyFTMSControlPoint(id) else {
             if priorityStop { trainerStopGate.requireManualStop(); applyTrainerStopAction(.adviseManualStop); return }
             trainerControlStatus = "Kein steuerbarer FTMS-Trainer verbunden"
             return

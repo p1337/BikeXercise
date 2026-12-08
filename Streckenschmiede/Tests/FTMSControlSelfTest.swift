@@ -116,6 +116,33 @@ enum FTMSControlSelfTest {
         _ = stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false)
         _ = stopGate.procedureCompleted(wasStop: true, succeeded: true, connected: true, hasControl: true)
         ftmsExpect(stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false) == .sendStop, "explicit repeat stop after confirmation")
+        let a = NSObject(), b = NSObject()
+        let A = ObjectIdentifier(a), B = ObjectIdentifier(b)
+        var gate = FTMSIndicationGate()
+        func ready(_ token: ObjectIdentifier, _ w: Bool = true, _ i: Bool = true, _ n: Bool = true) -> Bool {
+            gate.ready(token, writable: w, indicatable: i, notifying: n)
+        }
+        ftmsExpect(!ready(A), "no discovery")
+        gate.install(A)
+        ftmsExpect(!ready(A), "discovery not subscription")
+        ftmsExpect(gate.receive(A, subscribed: true), "current callback")
+        ftmsExpect(ready(A), "confirmed subscription")
+        ftmsExpect(!ready(A, false), "no write")
+        ftmsExpect(!ready(A, true, false), "no indicate")
+        ftmsExpect(!ready(A, true, true, false), "not notifying")
+        gate.install(A)
+        ftmsExpect(ready(A), "repeat discovery same object")
+        gate.install(B)
+        ftmsExpect(!ready(B), "replacement invalidates")
+        ftmsExpect(!gate.receive(A, subscribed: true) && !ready(B), "old success ignored")
+        ftmsExpect(gate.receive(B, subscribed: true) && ready(B), "replacement confirmed")
+        ftmsExpect(!gate.receive(A, subscribed: false) && ready(B), "old failure ignored")
+        ftmsExpect(gate.receive(B, subscribed: false) && !ready(B), "current loss")
+        gate.install(nil)
+        ftmsExpect(!gate.receive(B, subscribed: true) && !ready(B), "disconnect")
+        gate.install(B)
+        ftmsExpect(!ready(B), "fresh discovery requires confirmation")
+
         print("FTMS control self-test passed")
     }
 }

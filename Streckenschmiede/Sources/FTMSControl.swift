@@ -287,3 +287,26 @@ struct TrainerStopGate: Equatable {
         return .adviseManualStop
     }
 }
+
+/// Bind subscription confirmation to a particular live GATT characteristic.
+struct FTMSIndicationGate {
+    private var current: ObjectIdentifier?
+    private var confirmed = false
+
+    mutating func install(_ token: ObjectIdentifier?) {
+        guard current != token else { return }
+        current = token
+        confirmed = false
+    }
+
+    @discardableResult
+    mutating func receive(_ token: ObjectIdentifier, subscribed: Bool) -> Bool {
+        guard current == token else { return false }
+        confirmed = subscribed
+        return true
+    }
+
+    func ready(_ token: ObjectIdentifier, writable: Bool, indicatable: Bool, notifying: Bool) -> Bool {
+        current == token && confirmed && writable && indicatable && notifying
+    }
+}
