@@ -35,9 +35,9 @@ struct IndoorFlightRoute {
     }
 }
 
-/// The 3D camera still follows the native terrain rider annotation.
-/// Draw the same route above the 3D map so terrain cannot hide it;
-/// retain native geographic overlays for the flat street view.
+/// The 3D route uses the actual laid-out MapKit terrain annotation
+/// positions. No independent flat coordinate projection is drawn over
+/// the map. Retain native geographic overlays for the flat street view.
 struct IndoorFlightMap: UIViewRepresentable {
     let pose: IndoorFlightPose?
     let rider: CLLocationCoordinate2D?
@@ -598,32 +598,24 @@ struct IndoorFlightMap: UIViewRepresentable {
             guard map.bounds.width > 0, map.bounds.height > 0 else { return }
             rotateMarker(on: map)
             guard !parent.streetView else { return }
-            // Sample the unchanged route on the terrain, then paint only
-            // its line in the foreground. 3D buildings can no longer hide it.
+            if CACurrentMediaTime() < projectionSettlesAt {
+                // A new native camera position must be laid out before
+                // displaying route points from its old terrain projection.
+                surface.ink.render(samples: [], rider: nil, along: parent.routeAlong,
+                                   freeRide: parent.freeRide, zoom: parent.pose?.distance ?? 112,
+                                   branches: [])
+                return
+            }
             synchronizeAnchors(on: map, force: false)
-            let extent = max(map.bounds.width, map.bounds.height)
-            func visibleProjection(_ coordinate: CLLocationCoordinate2D) -> CGPoint? {
-                guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
-                let point = map.convert(coordinate, toPointTo: map)
-                guard point.x.isFinite, point.y.isFinite, abs(point.x) < extent * 4,
-                      abs(point.y) < extent * 4 else { return nil }
-                return point
-            }
-            func project(_ anchor: TerrainAnchor) -> CGPoint? {
-                // A new route can be drawn before MapKit has placed all
-                // annotation views. Replace the fallback as views settle.
-                annotationPoint(anchor, on: map) ?? visibleProjection(anchor.coordinate)
-            }
+            let markerPoint = parent.route == nil ? nil : marker.flatMap { annotationPoint($0, on: map) }
             let samples = orderedAnchors.map {
-                ProjectedSample(meters: $0.meters, point: project($0))
+                ProjectedSample(meters: $0.meters, point: annotationPoint($0, on: map))
             }
-            let rider = parent.route == nil ? nil : parent.rider.flatMap { coordinate in
-                marker.flatMap { annotationPoint($0, on: map) } ?? visibleProjection(coordinate)
-            }
-            surface.ink.render(samples: samples, rider: rider, along: parent.routeAlong,
+            let branches = branchAnchors.map { path in path.map { annotationPoint($0, on: map) } }
+            surface.ink.render(samples: samples, rider: markerPoint, along: parent.routeAlong,
                                freeRide: parent.freeRide,
                                zoom: appliedFollowDistance ?? parent.pose?.distance ?? 112,
-                               branches: branchAnchors.map { $0.map(project) })
+                               branches: branches)
         }
 
         private func rotateMarker(on map: MKMapView) {
@@ -776,10 +768,9 @@ struct IndoorFlightMap: UIViewRepresentable {
                 last = to
             }
             for sample in projected {
-                guard let point = sample.point else {
-                    previous = nil; lastAhead = nil; lastPast = nil
-                    continue
-                }
+                // The distance guard below permits only short gaps between
+                // valid MapKit terrain anchors, as in the original renderer.
+                guard let point = sample.point else { continue }
                 if let old = previous {
                     let gap = sample.meters - old.meters
                     let near = min(abs(sample.meters - along), abs(old.meters - along)) < 420
