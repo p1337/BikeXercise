@@ -361,7 +361,9 @@ struct IndoorWorkoutSessionView: View {
     @State private var historyRecorder = LibraryTrainingRecorder()
     @State private var historyError: String?
     @State private var now = Date()
-    @State private var appliedStepIndex: Int?
+    @State private var workoutID = UUID()
+    @State private var workoutMayControl = false
+    @State private var workoutWasOwner = false
     @State private var showingStopConfirmation = false
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -454,11 +456,11 @@ struct IndoorWorkoutSessionView: View {
         }
         .onDisappear {
             if session.phase == .running || session.phase == .paused { stopWorkout() }
+            else { stopOwnedTrainer() }
         }
         .onReceive(timer) { date in
             now = date
-            let changed = session.advance(to: date)
-            if changed { appliedStepIndex = nil }
+            _ = session.advance(to: date)
             applyTargetIfPossible()
             do {
                 try historyRecorder.tick(active: session.phase == .running,
@@ -467,12 +469,9 @@ struct IndoorWorkoutSessionView: View {
                     cadence: sensors.cadenceRpm, power: sensors.powerWatts.map(Double.init), now: date)
                 if session.phase == .finished { try historyRecorder.finish(completed: true, now: date) }
             } catch { historyError = error.localizedDescription }
-            if session.phase == .finished { pauseTrainerAfterCompletion() }
+            if session.phase == .finished { stopOwnedTrainer() }
         }
-        .onChange(of: ftpWatts) { _, _ in
-            appliedStepIndex = nil
-            applyTargetIfPossible()
-        }
+        .onChange(of: ftpWatts) { _, _ in applyTargetIfPossible() }
         .confirmationDialog("Training wirklich beenden?", isPresented: $showingStopConfirmation) {
             Button("Training beenden", role: .destructive) { stopWorkout() }
             Button("Weiterfahren", role: .cancel) {}
@@ -487,7 +486,7 @@ struct IndoorWorkoutSessionView: View {
                 now = Date()
                 session.start(at: now)
                 historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
-                appliedStepIndex = nil
+                beginWorkoutControl()
                 applyTargetIfPossible()
             } label: {
                 Label("Training starten", systemImage: "play.fill")
@@ -497,11 +496,14 @@ struct IndoorWorkoutSessionView: View {
             .tint(.orange)
         case .running:
             HStack {
-                workoutButton("Pause", icon: "pause.fill") { session.pause(at: Date()) }
+                workoutButton("Pause", icon: "pause.fill") {
+                    session.pause(at: Date())
+                    stopOwnedTrainer()
+                }
                 workoutButton("Weiter", icon: "forward.end.fill") {
                     session.skip(at: Date())
-                    appliedStepIndex = nil
-                    applyTargetIfPossible()
+                    if session.phase == .finished { stopOwnedTrainer() }
+                    else { applyTargetIfPossible() }
                 }
                 workoutButton("Stopp", icon: "stop.fill", destructive: true) {
                     showingStopConfirmation = true
@@ -512,7 +514,7 @@ struct IndoorWorkoutSessionView: View {
                 workoutButton("Fortsetzen", icon: "play.fill") { session.resume(at: Date()) }
                 workoutButton("Weiter", icon: "forward.end.fill") {
                     session.skip(at: Date())
-                    appliedStepIndex = nil
+                    if session.phase == .finished { stopOwnedTrainer() }
                 }
                 workoutButton("Stopp", icon: "stop.fill", destructive: true) {
                     showingStopConfirmation = true
@@ -524,7 +526,7 @@ struct IndoorWorkoutSessionView: View {
                 now = Date()
                 session.start(at: now)
                 historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
-                appliedStepIndex = nil
+                beginWorkoutControl()
                 applyTargetIfPossible()
             } label: {
                 Label("Training erneut starten", systemImage: "arrow.counterclockwise")
@@ -582,37 +584,52 @@ struct IndoorWorkoutSessionView: View {
         guard sensors.trainerHasControl else {
             return "FTMS-Steuerung zuerst im Indoor-Bereich anfordern."
         }
-        return "ERG-Ziel wird beim Start und bei jedem Schrittwechsel sicher an den Trainer übertragen."
+        let ownership = sensors.workoutTrainerOwnership
+        if ownership.session == workoutID {
+            if ownership.terminalRequested { return "Stopp ausstehend – Trainerstatus beachten." }
+            if ownership.pending != nil { return "ERG-Ziel wartet auf Trainerbestätigung." }
+            if let confirmed = ownership.confirmed, confirmed.step == session.stepIndex {
+                return "Vom Trainer bestätigt: \(confirmed.watts) W"
+            }
+        }
+        return workoutMayControl
+            ? "ERG-Ziel noch nicht bestätigt."
+            : "Nur Zielanzeige. Kein automatischer Wiederanlauf nach Pause oder Stopp."
+    }
+
+    private func beginWorkoutControl() {
+        workoutID = UUID()
+        workoutWasOwner = false
+        workoutMayControl = sensors.trainerOrdinaryControlsReady && sensors.trainerIsRunning
     }
 
     private func applyTargetIfPossible() {
-        guard session.phase == .running,
-              appliedStepIndex != session.stepIndex,
+        guard session.phase == .running, workoutMayControl,
               let step = session.currentStep else { return }
-        guard let requested = step.targetPowerWatts(ftpWatts: ftpWatts) else {
-            appliedStepIndex = session.stepIndex
+        let ownership = sensors.workoutTrainerOwnership
+        if workoutWasOwner && (ownership.session != workoutID || ownership.terminalRequested) {
+            workoutMayControl = false
             return
         }
-        guard sensors.trainerHasControl,
-              sensors.trainerCapabilities.power,
-              !sensors.trainerCommandInFlight,
-              let range = sensors.trainerPowerRange else { return }
-        let safe = min(max(Double(requested), range.minimum), range.maximum)
-        sensors.setTrainerPower(Int(safe.rounded()))
-        appliedStepIndex = session.stepIndex
+        guard let requested = step.targetPowerWatts(ftpWatts: ftpWatts) else {
+            if workoutWasOwner { stopOwnedTrainer() }
+            return
+        }
+        if sensors.requestWorkoutPower(session: workoutID, step: session.stepIndex, requested: requested) {
+            workoutWasOwner = true
+        }
     }
 
-    private func pauseTrainerAfterCompletion() {
-        guard sensors.trainerHasControl, sensors.trainerIsRunning,
-              !sensors.trainerCommandInFlight else { return }
-        sensors.pauseTrainer()
+    private func stopOwnedTrainer() {
+        workoutMayControl = false
+        sensors.stopWorkoutTrainer(session: workoutID)
     }
 
     private func stopWorkout() {
+        stopOwnedTrainer()
         session.stop(at: Date())
         do { try historyRecorder.finish(completed: false) }
         catch { historyError = error.localizedDescription }
-        pauseTrainerAfterCompletion()
     }
 
     private func stepIcon(index: Int, current: Int, phase: IndoorWorkoutPhase) -> String {

@@ -332,3 +332,65 @@ struct TrainerRecoveryGate: Equatable {
         return true
     }
 }
+
+
+/// Workout ownership survives the view and binds a target to the accepted FTMS token.
+struct WorkoutTrainerOwnership: Equatable {
+    struct Target: Equatable {
+        let step: Int
+        let watts: Int
+    }
+    struct Pending: Equatable {
+        let token: UUID
+        let target: Target
+    }
+    private(set) var session: UUID?
+    private(set) var trainer: UUID?
+    private(set) var pending: Pending?
+    private(set) var confirmed: Target?
+    private(set) var terminalRequested = false
+
+    func permitsTarget(session: UUID, trainer: UUID, target: Target) -> Bool {
+        guard !terminalRequested, pending == nil else { return false }
+        if let owner = self.session {
+            guard owner == session, self.trainer == trainer else { return false }
+        }
+        return confirmed != target
+    }
+
+    mutating func accepted(session: UUID, trainer: UUID, target: Target, token: UUID) -> Bool {
+        guard permitsTarget(session: session, trainer: trainer, target: target) else { return false }
+        self.session = session
+        self.trainer = trainer
+        pending = Pending(token: token, target: target)
+        return true
+    }
+
+    @discardableResult
+    mutating func complete(trainer: UUID, token: UUID, succeeded: Bool) -> Bool {
+        guard self.trainer == trainer, let pending, pending.token == token else { return false }
+        self.pending = nil
+        if succeeded && !terminalRequested { confirmed = pending.target }
+        return true
+    }
+
+    mutating func requestTerminalStop(session: UUID) -> UUID? {
+        guard self.session == session, let trainer, !terminalRequested else { return nil }
+        terminalRequested = true
+        return trainer
+    }
+
+    @discardableResult
+    mutating func release(trainer: UUID, stopConfirmed: Bool) -> Bool {
+        guard self.trainer == trainer, terminalRequested, stopConfirmed, pending == nil else { return false }
+        self = Self()
+        return true
+    }
+
+    mutating func transportLost(trainer: UUID) {
+        guard self.trainer == trainer else { return }
+        pending = nil
+        confirmed = nil
+        terminalRequested = true
+    }
+}
