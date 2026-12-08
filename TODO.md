@@ -1,3 +1,94 @@
+# BikeXercise – aktuelles verbindliches Backlog
+
+Stand: 08.12.2026 · Branch `streckenschmiede-ios` · Store: https://p1337.github.io/BikeXercise/
+
+**Neue Anforderungen zuerst hier erfassen.** Diese Liste hat Vorrang vor den historischen Aufgaben weiter unten. Verbindlicher Ablauf: [AGENTS.md](AGENTS.md). `[ ]` offen, `[~]` in Arbeit, `[!]` blockiert, `[x]` nachgewiesen erledigt. Ein Commit, grüner Build und iPhone-Abnahme sind unterschiedliche Nachweise. Nicht committed Codefragmente zählen nicht.
+
+## P0 · BX-001 – Indoor-Tasten und Feedback [~]
+
+Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e11c58fdd7e036da73dfa77), [Build 335](https://github.com/p1337/BikeXercise/actions/runs/47986585560) bei Erfassung in Arbeit.
+
+- [x] Code: echte Layoutzeilen, 44-pt-Trefferflächen und mindestens 10 pt Abstand; Minus-/Plus-Lupe oben, Geradeaus oben im Steuerkreuz, links/rechts mittig, Kehrtwende unten, Schildkröte links/Hase rechts darunter im Demo-Modus.
+- [x] Code: gemeinsamer Touch-/Click-Eingabepfad, Blinkfeedback, Haptik bei performUTurn.
+- [ ] Alle tatsächlichen Aktionen einschließlich automatischer Abbiegungen, Notwenden, Geradeaus, Pause/Weiter, Zoom und Leistungsänderungen rückmelden. Eingabe und ausgeführte Aktion unterscheiden; keine Vibration pro Frame.
+- [ ] Controller: D-Pad links/rechts/oben/unten = abbiegen/geradeaus/wenden, Z/A links/rechts, Y/B Zoom, +/- künftig Demo-Watt. Wiederholte Abbiegungsauswahl bleibt erhalten.
+- [ ] Build, Installation, Hoch-/Querformat und kleines Display abnehmen. Keine überlappenden Tasten oder verdeckten Marker; alle Funktionen per Touch und Controller testen.
+
+## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
+
+- [ ] Ursache mit Route-Revision, Segmentindex, Distanz, Kurs und Wendungsgrund nachvollziehen: echte rückwärts verlaufende Geometrie, doppelter Streckenabschnitt, Kamera oder veralteter Routing-Callback.
+- [ ] Regressionen A→B→A→C, doppelte Segmente, Kreuzungen, 180°-Winkel, veraltete asynchrone Antworten, Sackgasse testen. Aktive Route stabil halten, Fortschritt je Revision monoton; nur bestätigte Änderung ersetzt Geometrie.
+- [ ] Unbeabsichtigte Umkehr in neuen Verlängerungen erkennen und ablehnen, legitime Spitzkehren und ausdrücklich importierte Strecken bewahren. Keine Umkehr wegen fehlender Daten.
+- [ ] Sackgassen aus Vorschlägen ausschließen; bei tatsächlicher Sackgasse genau eine kontrollierte Wende, geeignete Kreuzung anfahren und ursprüngliches Ziel beibehalten. Jede echte Wende kurz vibrieren und U-Turn blinken lassen.
+- [ ] Testfahrt bei hohem Demo-Tempo ohne Wendependel, unnötige Neuberechnung oder rückwärts springende Distanz. OSM-Abzweige grau zeigen und durchschalten; Gegenrichtung/Geradeaus beendet vorige Auswahl.
+
+## P0 · BX-003 – Gemeinsame Fahrtenbibliothek [ ]
+
+- [ ] "Aufgezeichnete Fahrten" öffnet unmittelbar eine chronologische Liste aller lokalen und freigegebenen Apple-Health-Radfahrten, keine Untermenüs statt Fahrten.
+- [ ] Jede Fahrt mit tatsächlicher Kartenlinie, Datum, Distanz, Zeit und Kennzahlen; bei Video tatsächliches Vorschaubild oberhalb der Karte; mehrere Clips gruppieren. Health-Fahrten ohne GPS klar kennzeichnen.
+- [ ] Direkt GPX oder Real Video nachfahren, ohne erneute Dateiauswahl. Externe Importe nur als Zusatzaktion. Vorhandene lokale Videoverknüpfungen und Zeitanker erhalten, fehlende Dateien nicht vortäuschen.
+- [ ] Eigene Health-Exporte anhand stabiler ID deduplizieren. Lazy-Vorschauen, begrenzte Thumbnail-Auflösung, keine AVPlayer je Zeile, bestätigte Löschung.
+- [ ] Gemischte Liste mit lokalen und Health-Fahrten, Video/ohne Video, mehreren Clips, fehlender Datei und doppeltem Export auf iPhone testen.
+
+## P0 · BX-004 – HealthKit Import und Export [!]
+
+Blocker: HealthKit-Entitlement im aktuell verwendeten Profil und in der tatsächlichen signierten IPA prüfen; gegebenenfalls Apple Developer HealthKit aktivieren, Ad-hoc-Profil mit vorhandenen WLAN-Berechtigungen erneuern. Bundle-ID bleibt de.p1337.LoRaLab. Marco separat nach UDID ergänzen.
+
+- [ ] HealthKit-Featureflag, Lese-/Schreib-Usage-Descriptions, signiertes Entitlement und Nutzerfreigabe. Ohne Freigabe keine behaupteten Exporte.
+- [ ] Eigene abgeschlossene Radfahrten mit Maximalgeschwindigkeit streng unter 70 km/h automatisch übertragen; 70,0 und darüber ausschließen. Interpretation als Fahrt-Maximum dokumentieren; bekannte Auto-/Testfahrten sowie Demo ausschließen.
+- [ ] Vergangene geeignete Fahrten nach Freigabe nachziehen; Abschluss, Tageswechsel, Wiederherstellung und erneute Versuche unterstützen. Stabile Sync-ID, persistenter Exportstatus, keine Duplikate; Workout-/Route-Teilfehler getrennt wiederholen.
+- [ ] GPS-Zeitstempel, tatsächliche Distanz, Fahrtzeit, Route und vorhandene unterstützte Sensorwerte übertragen; keine erfundenen Daten. In Apple Health/Fitness nachweisen und Karten in BX-003 integrieren.
+- [ ] Grenztests 69,9 / 70,0 / 70,1 km/h, fehlende Werte, verweigerte Freigabe, doppelte Exporte, GPS-Lücken und Gerätetest.
+
+## P0 · BX-005 – Wattbasierte Fahrphysik [ ]
+
+- [ ] ROUVY, Incyclist, Bluetooth SIG FTMS und D100-Herstellerangaben recherchieren und mit Quellen/Datum dokumentieren; eigene Modellannahmen von belegten Funktionen trennen.
+- [ ] Testbarer SI-Physikkern mit Antriebsleistung/Wirkungsgrad, Hangabtrieb, Roll- und Luftwiderstand, Fahrer-/Radmasse, optionalem Wind, kinetischer Energie und stabiler numerischer Integration aus dem Stand. Keine negativen Geschwindigkeiten, Divisionsfehler oder Zeitsprünge.
+- [ ] Tatsächlich gemessene Watt treiben virtuelle Geschwindigkeit an; Frische der Sensorwerte prüfen, fehlende Leistung nicht als gemessene 0 W oder Demo tarnen. Definierter gekennzeichneter Fallback.
+- [ ] Schildkröte/Hase ändern im Demo-Modus Watt statt km/h. 0 W möglich; bergab rollen/beschleunigen ohne Pedalieren, Ebene ausrollen, bergauf langsamer werden. Pause stoppt Simulation. Video und virtuelle Distanz nutzen dieselbe Geschwindigkeit.
+- [ ] Fahrer-/Radgewicht, Crr/CdA und Wirkungsgrad konfigurierbar; dokumentierte Defaults, keine unbestätigten persönlichen Werte. Rechner für erforderliche Leistung/Gleichgewichtstempo mit unabhängigen Referenzwerten.
+- [ ] Tests 0/100/250 W, 0/+5/-5 %, Anfahren, Ausrollen, Gefälle bei 0 W, Pause/Relaunch, fehlende Sensorwerte und Geschwindigkeitsgrenze; reale D100-Abnahme.
+
+## P0 · BX-006 – Höhenprofil und geglättete FTMS-Steuerung [ ]
+
+- [ ] GPX-, Health-, Video- und freie Routen mit geeigneten Höhenquellen an Streckendistanz koppeln; fehlende Höhen markieren, keine erfundenen Höhen aus 3D-Karte.
+- [ ] Robustes räumliches Höhen-Smoothing (Startwert 40–80 m), Ausreißer/Lücken behandeln, kontinuierlich interpolieren und bei Routewechsel neu ausrichten. Rohdaten bewahren.
+- [ ] Zeitliche Rampe (Startwert 0,5 Prozentpunkte/s), ca. 1 Hz bestätigte FTMS-Kommandos mit Hysterese; Streckensteigung und angewandte Trainersteigung getrennt anzeigen.
+- [ ] FTMS Capability/Control/Start/Resume, SIM-Opcode 0x11 mit korrekten Einheiten; keine parallelen unbestätigten Befehle, kein ERG für freie Strecken. Geprüfter Fallback bei fehlender SIM-Fähigkeit.
+- [ ] D100-Grenzen verifizieren (Herstellerangaben bis 6 % und 600 W unter definierten Bedingungen), Gerätelimits/Reality-Level auf Last anwenden; kein motorisierter Antrieb voraussetzen.
+- [ ] Sichere Beendigung bei Pause/Stop/Ziel/Verbindungsverlust/App-Wechsel, Not-Stopp priorisieren. Tests verrauschte Höhen, +8→-5 %, fehlende Höhen, abgelehnte/verspätete FTMS-Antworten, Pause/Stop; realer Lastwechseltest ohne fühlbare Sprünge.
+
+## P1 · BX-007 – Indoor-Datenfelder [ ]
+
+- [ ] Oben Tempo und Watt gemeinsam anzeigen, zusätzlich Steigung in % und Distanz. Demo-Watt kennzeichnen, gemessene Watt separat.
+- [ ] Dauerhaft konfigurierbare Datenfelder Leistung, Steigung, Trainer-Sollsteigung, Puls, Kadenz, Höhenprofil, Distanz, Trainerstatus; fehlende Werte als „–“. Im Trainerbetrieb ein-/ausblendbar, Demo übersichtlich.
+- [ ] Minimap maximal halbe Breite, transparent, echte OSM-Wege und mehrere Abzweige, keine verdeckte Positionsmarke. Displaytests mit/ohne Trainer, Demo und fehlenden Sensorwerten.
+
+## P1 · BX-008 – Store, Branding und Release [~]
+
+- [x] Repo umbenannt, Store https://p1337.github.io/BikeXercise/. Build 311 mit korrigiertem Manifest und unveränderter signierter IPA erneut veröffentlicht: [Deployment](https://github.com/p1337/BikeXercise/actions/runs/47689281291). Straßen-X und statischer Installationslink.
+- [ ] Jeden veröffentlichten Build über release.json, Manifest, HTTPS-IPA, Version, Signatur und Pages prüfen. Alte sichtbare Namen/Links aufräumen, interne Pfade/Bundle-ID und bestehende Nutzerdaten erhalten.
+- [ ] Regressionstest automatische DJI-WLAN-Verbindung, Wiederverbindung, 16:9, Bilddrehung, Drag-and-Drop und gekoppelte Videoaufnahme. Signaturberechtigungen unverändert, Node-24-Workflow beibehalten. Reale Geräteabnahme bleibt offen.
+
+## P1 · BX-009 – Fahrradprofil vollständig nachträglich bearbeiten [ ]
+
+**Anforderung:** Auch nach Erstellung eines Fahrrads ein Foto aufnehmen oder aus der Mediathek hinzufügen, ersetzen und entfernen. Sämtliche gespeicherten Informationen inklusive Name und Setup vom Fahrradprofil aus bearbeiten können. Jede erforderliche technische Angabe zuerst verständlich erklären: was ist gemeint, warum benötigt die App sie, wie misst der Nutzer sie richtig?
+
+- [ ] Profilkarte mit eindeutigem Bearbeiten-Zugang, keine Neuanlage erforderlich. Bei fehlendem Foto klarer Button „Foto hinzufügen“, bei vorhandenem Foto „Foto ändern“/Entfernen. Foto per Kamera und Mediathek, lokale Speicherung, Berechtigungsfehler und Abbruch behandeln.
+- [ ] Bestehenden Namen, Typ, Radgröße, Setup/Komponenten und Sensor-/Trainerzuordnung anzeigen und nachträglich bearbeiten. Setup-Freitext für individuelle Ausstattung, optionales Fahrradgewicht für Physik (BX-005). Bestehende Profile ohne neue optionale Felder kompatibel laden.
+- [ ] Sensor-Setup vom Bearbeitungsbildschirm erreichbar: zugeordnete Sensoren, Messquellen, Trainer und Controller. Keine versehentliche Aktivierung, kein Zurücksetzen anderer Profile; Änderungen während aktiver Trainersteuerung sicher behandeln.
+- [ ] Radgröße: Unterschied Zoll/ETRTO-Felgennennmaß, tatsächlicher Reifenumfang und effektiver Abrolldurchmesser erklären. Für Geschwindigkeit/Distanz aus Radumdrehungen zählt der Umfang. Ventil nach unten, Start am Boden markieren, mit normalem Reifendruck und möglichst Fahrerlast eine volle Radumdrehung geradeaus rollen, Endpunkt markieren, Abstand in mm messen; alternativ mehrere Umdrehungen mitteln. Umfang direkt eingeben, Durchmesser = Umfang/π berechnen. Beispiel 2100 mm → ca. 668 mm. Presets ausdrücklich als Näherungen markieren.
+- [ ] Eingabevalidierung, verständliche Einheiten, Hilfe auch nach Anlage erreichbar; keine Pflicht zu einem Foto oder ungemessenen Zusatzwerten. Speichern behält UUID, aktive Auswahl, bestehende Sensoren, Foto und übrige Daten; Abbrechen verwirft nicht gespeicherte Änderungen.
+- [ ] Tests: Altprofil-Migration, Name/Typ/Setup/Radumfang ändern, Foto später hinzufügen/ersetzen/entfernen, Sensorzuordnung erhalten, Wechsel/Neustart. iPhone-Test inklusive Kamera-/Mediathekfreigabe.
+
+## Arbeitsprotokoll und Reihenfolge
+
+08.12.2026: Jüngste Anforderungen BX-001–009 erfasst. BX-001-Code auf cd36710, Build 335 bei Erfassung noch nicht bestätigt. BX-002–007 sowie BX-009 bleiben bis zur jeweiligen Abnahme offen. Priorität: Navigation/Feedback, Bibliothek/Health (Blocker isolieren), Physik/Trainer/Datenfelder und Profilbearbeitung. BX-008 bei jedem Release. Neue Nutzerwünsche nicht verlieren; bei externen Blockern unabhängige Aufgaben weiterbearbeiten.
+
+---
+
+# Historisches Backlog (unverändert erhalten; aktuelle Prioritäten siehe oben)
+
 ## MQTT TODO
 
 This is poorly structured and currently mostly private to @geeksville
