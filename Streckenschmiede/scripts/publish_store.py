@@ -79,8 +79,10 @@ def publish_store(output: Path, template: Path, base_url: str, *, version: str,
                    '<img src="ui-outdoor.png" alt="BikeXercise Outdoor-Fahransicht">'
                    '<figcaption>Outdoor · iPhone-Simulator</figcaption></figure></div></section>')
     source = source.replace("@@PREVIEW_SECTION@@", preview)
-    if "@@" in source or "aria-disabled=\"true\"" in source or "<script>" in source:
+    if "@@" in source or "aria-disabled=\"true\"" in source:
         raise ValueError("Unresolved or disabled installation link")
+    if source.count("<script>") != 1 or source.count("</script>") != 1 or "Date.now() + 30000" not in source:
+        raise ValueError("Missing or unexpected OTA activity script")
     (output / "index.html").write_text(source, encoding="utf-8")
     if not (output / "app-icon.png").is_file():
         raise ValueError("Missing app icon")

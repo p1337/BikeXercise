@@ -123,6 +123,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 ## P0 · BX-005 – Wattbasierte Fahrphysik [~]
 
+Code-Teilstand: zentrale 64-pt Demo-Watt-Einblendung, 750 ms Haltezeit + 250 ms Fade, erneuerbarer Task, Touch-/Controller-/VoiceOver-Wattaktionen mit gemeinsamem Haptikpfad; Wischschritte mit Einblendung. SwiftUI-Build und Geräteabnahme noch offen.
+
 **P0 Nutzeranforderung 08.12.2026:** Vollständige Watt-Physik in freier Fahrt, GPX und Video, inklusive Anfahren und Steigung. Hase/Schildkröte ±25 W im Demo-Modus, Wischgeste ebenfalls. Bei jedem Tastendruck unmittelbares Haptikfeedback (keine doppelte Vibration); große zentrale Watt-Einblendung ohne Layoutverschiebung, 750 ms sichtbar, dann innerhalb 250 ms ausblenden; schnelle Folgeeingaben erneuern den Timer, keine Interaktionsblockade. Controller, Touch und VoiceOver konsistent. Gemessene Watt nicht künstlich ändern. Abnahme 0/100/250 W bei 0/+5/-5 %, mehrere schnelle Eingaben und Randwerte, iPhone/D100.
 
 **Nutzerreklamation 08.12.2026 15:03 – P0 Sofortkorrektur:** Screenshot zeigt 0 km/h, „Watt – Sensor fehlt“, fehlenden Hasen und fehlende Schildkröte. Ohne frische Leistung beim Start automatisch klar gekennzeichnete manuelle Demo-Wattsteuerung anbieten/aktivieren; Hase/Schildkröte immer sichtbar in freier Fahrt, GPX und Video, jeder Druck ±25 W. Bei bewusstem Wechsel während einer echten Fahrt Demo nicht als echtes Training speichern; Rückkehr zur Sensormessung ausdrücklich anbieten. Keine Umdeutung fehlender Messung als gemessene Leistung. UI-Abnahme: Start ohne Sensor, Gas geben, sichtbare Watt und zunehmende virtuelle Distanz, Controller und Touch; echte Sensorfahrt unverfälscht.
@@ -163,6 +165,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 
 ## P0 · BX-016 – Beta-Webstore im iOS-App-Store-Stil [~]
+
+Code-Teilstand: 30-s OTA-Aktivitätsanzeige, sessionStorage-/Safari-Rückkehr, Mehrfachtap-Sperre, unbekannter Status danach; echte itms-services-URL bleibt unverändert. Root-Fallback ohne gültige OTA-URL startet keine Anzeige. Publisher-Validierung angepasst. CI/Deployment und Safari-Abnahme offen.
 
 **P0 Nutzeranforderung 08.12.2026:** Nach gültiger OTA-Übergabe mindestens 30 Sekunden kreisförmige Aktivitätsanzeige mit „Wird installiert …“ und klarer Kennzeichnung „Installation an iOS übergeben“; kein erfundener Fortschritt, kein automatisch behaupteter Erfolg. Nach Ablauf zurück zu unbekanntem Installationsstatus/Installieren-Aktualisieren, sofern keine echte Bestätigung. Schnelle Mehrfachtaps verhindern, bei Safari-Rückkehr Mindestzeit anhand Startzeit wahren, Fehler vor Übergabe sofort anzeigen. Beide Store-HTML-Dateien und CI/Pages prüfen.
 

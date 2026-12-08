@@ -13,6 +13,8 @@
 :root{color-scheme:light dark;--bg:#fff;--fg:#1d1d1f;--secondary:#6e6e73;--line:#dedee2;--blue:#007aff;--panel:#f2f2f7;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;font-synthesis:none;-webkit-font-smoothing:antialiased}
 @media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#f5f5f7;--secondary:#98989f;--line:#38383a;--blue:#0a84ff;--panel:#1c1c1e}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}main{max-width:780px;margin:auto;padding:0 20px max(35px,env(safe-area-inset-bottom))}header{padding:max(15px,env(safe-area-inset-top)) 0 16px;display:flex;justify-content:space-between;align-items:center;color:var(--blue);font-size:16px;font-weight:600}header small{font-size:12px;color:var(--secondary);font-weight:500}.product{display:flex;align-items:stretch;gap:15px;padding:8px 0 24px}.icon{width:clamp(98px,30vw,154px);height:auto;aspect-ratio:1;align-self:start;border-radius:22%;border:1px solid var(--line);object-fit:contain;flex-shrink:0}.product-info{min-width:0;display:flex;flex-direction:column;justify-content:space-between;flex:1}h1{font-size:clamp(24px,6.6vw,36px);line-height:1.04;letter-spacing:-.7px;margin:0 0 5px;font-weight:750}.subtitle{font-size:14px;color:var(--secondary);line-height:1.25;margin:0 0 8px}.install{display:inline-flex;align-items:center;justify-content:center;min-height:36px;border-radius:22px;background:var(--blue);color:white;text-decoration:none;padding:9px 13px;font-size:13px;font-weight:750;line-height:1.15;align-self:flex-start;text-align:center;max-width:100%;-webkit-tap-highlight-color:transparent}.install:active{opacity:.65}.install:focus-visible{outline:2px solid var(--blue);outline-offset:3px}.availability{font-size:11px;color:var(--secondary);margin:7px 0 0;line-height:1.3}.meta{display:flex;overflow-x:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;scrollbar-width:none}.meta::-webkit-scrollbar{display:none}.stat{flex:1 0 90px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;text-align:center;min-height:58px;padding:0 10px}.stat+.stat{border-left:1px solid var(--line)}.stat small{font-size:10px;font-weight:600;color:var(--secondary);letter-spacing:.04em}.stat strong{font-size:20px;letter-spacing:-.45px;color:var(--secondary);line-height:1.1}.stat span{font-size:11px;color:var(--secondary)}section{padding:21px 0;border-bottom:1px solid var(--line)}h2{font-size:23px;font-weight:740;letter-spacing:-.5px;margin:0 0 12px}.section-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.version{color:var(--secondary);font-size:14px;margin:0 0 12px}p,li{font-size:15px;line-height:1.5}p{margin:0 0 9px}.secondary{color:var(--secondary)}.preview-scroll{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:0 0 4px}.preview-scroll figure{margin:0;flex:0 0 min(66%,240px);scroll-snap-align:start}.preview-scroll img{width:100%;border:1px solid var(--line);border-radius:16px;display:block}.preview-scroll figcaption{font-size:12px;color:var(--secondary);margin-top:5px}.features{padding-left:19px;margin:8px 0 0}.info-row{display:flex;justify-content:space-between;align-items:baseline;gap:18px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}.info-row:last-child{border:0}.info-row span:first-child{color:var(--secondary)}.info-row span:last-child{text-align:right}.direct-download{color:var(--blue);text-decoration:none;font-size:14px;font-weight:600}.foot{padding:18px 0;color:var(--secondary);font-size:12px;line-height:1.45}.note{font-size:12px;color:var(--secondary)}@media(max-width:350px){main{padding-left:14px;padding-right:14px}.product{gap:10px}.icon{width:92px}.install{font-size:12px;padding:8px 10px}}@media(min-width:650px){main{padding-left:28px;padding-right:28px}.product{gap:24px}.install{font-size:15px;min-height:40px;padding:10px 24px}.subtitle{font-size:17px}}
+
+.install[aria-busy="true"]{gap:7px;cursor:wait}.install-spinner{width:17px;height:17px;border:2px solid rgba(255,255,255,.35);border-top-color:white;border-radius:50%;animation:install-spin .85s linear infinite;flex-shrink:0}@keyframes install-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.install-spinner{animation-duration:1.8s}}
 </style>
 </head>
 <body>
@@ -23,7 +25,7 @@
 <div class="product-info">
 <div><h1>BikeXercise</h1><p class="subtitle">Fahrradcomputer &amp; Indoor-Training</p></div>
 <div><a id="install" class="install" href="https://p1337.github.io/BikeXercise/">Installieren / Aktualisieren</a>
-<p class="availability">Kostenlos · Freigegebene iPhones</p></div>
+<p class="availability">Kostenlos · Freigegebene iPhones</p><p id="install-status" class="availability" role="status" aria-live="polite"></p></div>
 </div>
 </div>
 <div class="meta" aria-label="App-Informationen">
@@ -39,5 +41,48 @@
 <section><h2>Installation</h2><p>Öffne diese Seite in Safari auf deinem freigegebenen iPhone und tippe oben auf „Installieren / Aktualisieren“. Bestätige den iOS-Dialog und prüfe anschließend die Installation auf deinem Homescreen.</p><p class="note">Diese Seite kann weder deine installierte Version noch den Installationsfortschritt zuverlässig erkennen.</p><p><a class="direct-download" href="https://p1337.github.io/BikeXercise/">Zum aktuellen signierten Release</a></p></section>
 <footer class="foot">Unabhängiger BikeXercise-Betastore. Kein offizieller Apple App Store. Installation nur für Geräte im gültigen Provisioning-Profil.</footer>
 </main>
+<script>
+(() => {
+  const button = document.getElementById("install");
+  if (!button || !button.getAttribute("href")?.startsWith("itms-services://")) return;
+  const original = button.textContent;
+  const status = document.getElementById("install-status");
+  let deadline = 0, timer;
+  const storageKey = "bikexercise-ota:" + button.getAttribute("href");
+  function reset() {
+    clearTimeout(timer);
+    deadline = 0;
+    try { sessionStorage.removeItem(storageKey); } catch {}
+    button.removeAttribute("aria-busy");
+    button.textContent = original;
+    status.textContent = "Installationsstatus unbekannt. Bitte auf dem Homescreen prüfen.";
+  }
+  function show() {
+    clearTimeout(timer);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) { reset(); return; }
+    button.setAttribute("aria-busy", "true");
+    const spinner = document.createElement("span");
+    spinner.className = "install-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    button.replaceChildren(spinner, document.createTextNode("Wird installiert …"));
+    status.textContent = "Installation an iOS übergeben. Bitte iOS-Dialog bestätigen.";
+    timer = setTimeout(reset, remaining);
+  }
+  button.addEventListener("click", event => {
+    if (deadline > Date.now()) { event.preventDefault(); return; }
+    deadline = Date.now() + 30000;
+    try { sessionStorage.setItem(storageKey, String(deadline)); } catch {}
+    show();
+    // Keep the original anchor navigation, directly within the user gesture.
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && deadline) show(); });
+  window.addEventListener("pageshow", () => { if (deadline) show(); });
+  try {
+    const saved = Number(sessionStorage.getItem(storageKey));
+    if (saved > Date.now() && saved <= Date.now() + 30000) { deadline = saved; show(); }
+  } catch {}
+})();
+</script>
 </body>
 </html>

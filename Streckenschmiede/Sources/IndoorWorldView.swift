@@ -154,6 +154,8 @@ struct IndoorWorldView: View {
     @State private var speedDragMoved = false
     @State private var speedDragOffset: CGFloat = 0
     @State private var speedDragHapticValue: Int?
+    @State private var powerHUDWatts: Int? = nil
+    @State private var powerHUDRevision = 0
     @State private var chaseDistance = 28.0
     @State private var cameraHeading: Double?
     @State private var cameraAngularVelocity = 0.0
@@ -391,6 +393,7 @@ struct IndoorWorldView: View {
         .navigationTitle(mode.rawValue)
         .fullScreenCover(isPresented: $fullscreen, onDismiss: {
             running = false
+            powerHUDWatts = nil
             player?.pause()
             finishLibraryTraining()
         }) { fullscreenRide }
@@ -1061,7 +1064,29 @@ struct IndoorWorldView: View {
                     }.padding(10)
                         .frame(maxWidth: geo.size.width, maxHeight: geo.size.height)
                 }
-            }.preferredColorScheme(.dark)
+            }
+                .overlay {
+                    if let watts = powerHUDWatts {
+                        VStack(spacing: 2) {
+                            Text("\(watts) W")
+                                .font(.system(size: 64, weight: .heavy, design: .rounded).monospacedDigit())
+                            Text("DEMO-LEISTUNG").font(.caption.bold())
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 28).padding(.vertical, 16)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 24))
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .task(id: powerHUDRevision) {
+                    guard powerHUDWatts != nil else { return }
+                    do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { powerHUDWatts = nil }
+                }
+                .preferredColorScheme(.dark)
                 .statusBarHidden(true)
                 .persistentSystemOverlays(.hidden)
                 .alert("OSM-Datenabruf", isPresented: $showOSMDiagnostics) {
@@ -2198,13 +2223,21 @@ struct IndoorWorldView: View {
         currentPowerWatts = demoWatts
     }
 
+    private func showPowerHUD() {
+        withAnimation(.easeOut(duration: 0.08)) {
+            powerHUDWatts = Int(demoWatts.rounded())
+        }
+        powerHUDRevision &+= 1
+    }
+
     private func powerButton(_ key: DemoKey) {
         let wasManual = demo
         let old = demoWatts
         changeRidePower(by: key == .plus ? 25 : -25)
+        showPowerHUD()
+        RideHaptics.speedStep(increasing: key == .plus)
         if !wasManual || old != demoWatts {
             flashControl(key, completed: true)
-            RideHaptics.speedStep(increasing: key == .plus)
         }
     }
 
@@ -2234,18 +2267,14 @@ struct IndoorWorldView: View {
         case .minus:
             if detourSide != nil { cancelDetourSelection() }
             else {
-                let old = demoWatts
-                changeRidePower(by: -25)
-                if old != demoWatts { flashControl(.minus, completed: true) }
+                powerButton(.minus)
             }
             return
         case .plus:
             if detourSide != nil {
                 if !detourLoading, detourChoices.indices.contains(detourSelection) { confirmDetourSelection() }
             } else {
-                let old = demoWatts
-                changeRidePower(by: 25)
-                if old != demoWatts { flashControl(.plus, completed: true) }
+                powerButton(.plus)
             }
             return
         case .zoomIn:
@@ -2259,9 +2288,9 @@ struct IndoorWorldView: View {
         }
         if let p = riderPosition ?? current { updateCamera(p) }
     }
-    private func demoKey(_ key: DemoKey, symbol: String, color: Color = .orange, label: String,
+    @ViewBuilder private func demoKey(_ key: DemoKey, symbol: String, color: Color = .orange, label: String,
                          powerOnly: Bool = false) -> some View {
-        Button {
+        let control = Button {
             if powerOnly { powerButton(key) } else { pressDemo(key) }
         } label: {
             TimelineView(.animation(minimumInterval: 0.1, paused: (controlFlashes[key] ?? .distantPast) <= Date())) { timeline in
@@ -2279,8 +2308,12 @@ struct IndoorWorldView: View {
                     }
             }
         }
-        .buttonStyle(RideHapticPlainButtonStyle())
         .accessibilityLabel(label)
+        if powerOnly {
+            control.buttonStyle(.plain)
+        } else {
+            control.buttonStyle(RideHapticPlainButtonStyle())
+        }
     }
 
     private func toggleRidePlayback() {
@@ -2323,6 +2356,7 @@ struct IndoorWorldView: View {
                     let next = Int(demoWatts.rounded())
                     if let previous = speedDragHapticValue, next != previous {
                         RideHaptics.speedStep(increasing: next > previous)
+                        showPowerHUD()
                     }
                     speedDragHapticValue = next
                 }
@@ -2342,8 +2376,8 @@ struct IndoorWorldView: View {
             .accessibilityAction { RideHaptics.tap(); toggleRidePlayback() }
             .accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: changeRidePower(by: 25); RideHaptics.speedStep(increasing: true)
-                case .decrement: changeRidePower(by: -25); RideHaptics.speedStep(increasing: false)
+                case .increment: powerButton(.plus)
+                case .decrement: powerButton(.minus)
                 @unknown default: break
                 }
             }
