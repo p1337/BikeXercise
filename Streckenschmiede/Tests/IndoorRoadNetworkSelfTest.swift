@@ -24,6 +24,17 @@ enum IndoorRoadNetworkSelfTest {
         let junction = CLLocationCoordinate2D(latitude: 48.001, longitude: 9)
         let east = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.002)
         let route = [origin, junction, east]
+        let offRoad = CLLocationCoordinate2D(latitude: 48.0005, longitude: 9.0004)
+        let snapped = graph.initialRoadPath(from: offRoad, heading: 0)
+        expect(snapped != nil, "off-road initial location finds a legal edge")
+        if let snapped, let start = snapped.first {
+            expect(abs(start.longitude - 9) < 0.000001, "initial placement is on the road")
+            expect(IndoorDeadEndRecovery.distance(offRoad, start) > 10, "off-road approach is not a traveled segment")
+            expect(snapped.count > 1, "initial placement includes a forward path")
+        }
+        expect(graph.initialRoadPath(from: offRoad, heading: 0, maximumSnapDistance: 1) == nil,
+               "initial placement obeys the distance limit")
+
         expect(!IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: true, completionDistance: nil, completionIndex: nil),
                "an armed turn is not confirmed or green")
         expect(!IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: false, completionDistance: 20, completionIndex: nil),

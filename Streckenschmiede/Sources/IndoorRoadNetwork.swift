@@ -869,6 +869,42 @@ struct IndoorRoadNetwork {
                       coordinates: path, direction: branch.direction, entryNodeID: edge.to)
     }
 
+    /// Initial virtual placement only: snap onto a directed, bicycle-legal
+    /// graph edge. The off-road approach is not a traveled segment.
+    func initialRoadPath(from start: CLLocationCoordinate2D, heading: Double,
+                         maximumSnapDistance: Double = 250, length: Double = 1150) -> [CLLocationCoordinate2D]? {
+        guard CLLocationCoordinate2DIsValid(start), heading.isFinite,
+              maximumSnapDistance.isFinite, maximumSnapDistance >= 0 else { return nil }
+        var best: (node: Int64, edge: Edge, snap: CLLocationCoordinate2D, error: Double, angle: Double)?
+        for (id, a) in nodes {
+            for edge in outgoing[id] ?? [] {
+                guard let b = nodes[edge.to] else { continue }
+                let v = local(b, relativeTo: a)
+                let q = local(start, relativeTo: a)
+                let sq = v.0 * v.0 + v.1 * v.1
+                guard sq > 0.1 else { continue }
+                let t = min(1, max(0, (q.0 * v.0 + q.1 * v.1) / sq))
+                let error = hypot(q.0 - t * v.0, q.1 - t * v.1)
+                guard error <= maximumSnapDistance, (1 - t) * sqrt(sq) > 0.5 else { continue }
+                let angle = abs(delta(heading, bearing(a, b)))
+                if let old = best {
+                    if error > old.error + 0.01 { continue }
+                    if abs(error - old.error) <= 0.01 {
+                        if angle > old.angle + 0.01 { continue }
+                        if abs(angle - old.angle) <= 0.01 &&
+                           (id > old.node || (id == old.node && edge.to >= old.edge.to)) { continue }
+                    }
+                }
+                let snap = CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t,
+                                                  longitude: a.longitude + (b.longitude - a.longitude) * t)
+                best = (id, edge, snap, error, angle)
+            }
+        }
+        guard let best else { return nil }
+        let path = [best.snap] + walk(from: best.node, first: best.edge, length: length).dropFirst()
+        return path.count > 1 ? path : nil
+    }
+
     /// Provisional rolling free-ride route. The decision at a T junction
     /// remains with the live controller; this only prepares road geometry.
     func forwardPath(from start: CLLocationCoordinate2D, heading: Double,

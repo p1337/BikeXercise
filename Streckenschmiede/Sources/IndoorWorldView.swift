@@ -240,6 +240,10 @@ struct IndoorWorldView: View {
 
     private func advancePowerPhysics(now: Date, dt: Double) {
         guard fullscreen, running, !routing else { return }
+        if mode == .free && !guided && points.count < 2 {
+            powerPhysics.reset()
+            return
+        }
         if now.timeIntervalSince(lastPowerSample) >= 0.20 || lastPowerSample > now {
             lastPowerSample = now
             currentPowerWatts = demo ? demoWatts : sensors.recordingSnapshot(at: now).powerWatts.map(Double.init)
@@ -350,7 +354,10 @@ struct IndoorWorldView: View {
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
                     powerPhysics.reset()
                     lastPowerSample = .distantPast
-                    currentPowerWatts = nil
+                    currentPowerWatts = sensors.recordingSnapshot(at: Date()).powerWatts.map(Double.init)
+                    if currentPowerWatts == nil {
+                        demo = true
+                    }
                     if !demo {
                         trainingDistanceOrigin = accumulated
                         trainingLastTick = ProcessInfo.processInfo.systemUptime
@@ -361,8 +368,9 @@ struct IndoorWorldView: View {
                     fullscreen = true
                     if let p = riderPosition ?? current {
                         refreshRoadNetwork(at: p)
-                        if mode == .free && !guided && points.isEmpty { extendRoad(from: p) }
-                        else { requestPanorama(p) }
+                        if mode == .free && !guided && points.isEmpty {
+                            if !placeOnInitialRoad(at: p) { extendRoad(from: p) }
+                        } else { requestPanorama(p) }
                     }
                 } label: {
                     Label("Fahrt starten", systemImage: "play.fill")
@@ -929,7 +937,17 @@ struct IndoorWorldView: View {
                                    let total = routeDistances.last, flightRouteAlong >= total - 1 {
                                     Text(message).font(.caption2.bold()).foregroundStyle(.orange)
                                 }
-                                if demo { Text("DEMO · \(Int(demoWatts.rounded())) W").font(.headline.monospacedDigit()).foregroundStyle(.orange) }
+                                if demo {
+                                    Text("MANUELL · \(Int(demoWatts.rounded())) W")
+                                        .font(.headline.monospacedDigit()).foregroundStyle(.orange)
+                                    if sensors.recordingSnapshot(at: Date()).powerWatts != nil {
+                                        Button("Sensordaten verwenden") {
+                                            demo = false
+                                            lastPowerSample = .distantPast
+                                            // A mixed simulated session is not recorded as genuine training.
+                                        }.font(.caption2).buttonStyle(.plain)
+                                    }
+                                }
                                 else if let watts = currentPowerWatts { Text("\(Int(watts.rounded())) W").font(.headline.monospacedDigit()).foregroundStyle(.orange) }
                                 else { Text("Watt – · Sensor fehlt").font(.caption.bold()).foregroundStyle(.orange) }
                                 if let grade = routeGrade {
@@ -1014,7 +1032,7 @@ struct IndoorWorldView: View {
                             Spacer(minLength: 0)
                             VStack(spacing: 4) {
                                 if mode != .video { demoControls }
-                                else if demo { speedControlButtons }
+                                else { speedControlButtons }
                             }.buttonStyle(RideGlassButtonStyle()).tint(.orange)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
@@ -1382,7 +1400,9 @@ struct IndoorWorldView: View {
         localRoadNetwork = network
         refreshMinimapRoads(at: live, force: true)
         lastJunctionCheck = .distantPast
-        if fullscreen { tryPendingRoadTurn(at: live) }
+        if fullscreen {
+            if !placeOnInitialRoad(at: live) { tryPendingRoadTurn(at: live) }
+        }
     }
 
     private var hasRideDestination: Bool { mode == .route || guided }
@@ -2137,10 +2157,31 @@ struct IndoorWorldView: View {
         }
     }
 
+    private func activateManualPower() {
+        guard !demo else { return }
+        // End the measured training before switching to virtual watts.
+        finishLibraryTraining()
+        if let watts = currentPowerWatts, watts.isFinite {
+            demoWatts = min(1000, max(0, (watts / 25).rounded() * 25))
+        }
+        demo = true
+        currentPowerWatts = demoWatts
+    }
+
     private func changeRidePower(by delta: Double) {
-        guard demo else { return }
+        activateManualPower()
         demoWatts = min(1000, max(0, demoWatts + delta))
         currentPowerWatts = demoWatts
+    }
+
+    private func powerButton(_ key: DemoKey) {
+        let wasManual = demo
+        let old = demoWatts
+        changeRidePower(by: key == .plus ? 25 : -25)
+        if !wasManual || old != demoWatts {
+            flashControl(key, completed: true)
+            RideHaptics.speedStep(increasing: key == .plus)
+        }
     }
 
     private func changeDetourScale(larger: Bool) {
@@ -2194,8 +2235,11 @@ struct IndoorWorldView: View {
         }
         if let p = riderPosition ?? current { updateCamera(p) }
     }
-    private func demoKey(_ key: DemoKey, symbol: String, color: Color = .orange, label: String) -> some View {
-        Button { pressDemo(key) } label: {
+    private func demoKey(_ key: DemoKey, symbol: String, color: Color = .orange, label: String,
+                         powerOnly: Bool = false) -> some View {
+        Button {
+            if powerOnly { powerButton(key) } else { pressDemo(key) }
+        } label: {
             TimelineView(.animation(minimumInterval: 0.1, paused: (controlFlashes[key] ?? .distantPast) <= Date())) { timeline in
                 let remaining = (controlFlashes[key] ?? .distantPast).timeIntervalSince(timeline.date)
                 let lit = remaining > 0 && Int(remaining * 10) % 2 == 0
@@ -2249,7 +2293,7 @@ struct IndoorWorldView: View {
                     }
                     guard speedDragMoved, let origin = speedDragOrigin else { return }
                     speedDragOffset = min(22, max(-22, event.translation.width * 0.22))
-                    guard demo else { return }
+                    activateManualPower()
                     demoWatts = min(1000, max(0, origin + (Double(event.translation.width) / 12).rounded() * 25))
                     currentPowerWatts = demoWatts
                     let next = Int(demoWatts.rounded())
@@ -2283,8 +2327,8 @@ struct IndoorWorldView: View {
 
     private var speedControlButtons: some View {
         HStack(spacing: 12) {
-            demoKey(.minus, symbol: "tortoise.fill", label: "25 Watt weniger")
-            demoKey(.plus, symbol: "hare.fill", label: "25 Watt mehr")
+            demoKey(.minus, symbol: "tortoise.fill", label: "25 Watt weniger", powerOnly: true)
+            demoKey(.plus, symbol: "hare.fill", label: "25 Watt mehr", powerOnly: true)
         }
     }
 
@@ -2302,7 +2346,7 @@ struct IndoorWorldView: View {
                 demoKey(.right, symbol: "arrow.right", label: "Rechts abbiegen")
             }
             demoKey(.uTurn, symbol: "arrow.uturn.down", label: "180 Grad wenden")
-            if demo { speedControlButtons }
+            speedControlButtons
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -2896,7 +2940,38 @@ struct IndoorWorldView: View {
         return route
     }
 
+    @discardableResult
+    private func placeOnInitialRoad(at p: CLLocationCoordinate2D) -> Bool {
+        guard fullscreen, mode == .free, !guided, points.count < 2,
+              accumulated < 1, let network = localRoadNetwork,
+              let path = network.initialRoadPath(from: p, heading: heading),
+              path.count > 1, let start = path.first else { return false }
+        cancelFreeRoute()
+        points = path
+        index = 0
+        carry = 0
+        routeBaseMeters = accumulated
+        freeCoordinate = start
+        riderPosition = start
+        heading = bearing(start, path[1])
+        traveledLine = []
+        lastLineIndex = -1
+        cameraHeading = nil
+        cameraAngularVelocity = 0
+        cameraLastUpdate = nil
+        smoothedCameraCenter = nil
+        flightCamera = nil
+        rebuildFlightRouteGeometry()
+        resetRoutePanoramas(base: accumulated)
+        updateCamera(start)
+        requestPanorama(start)
+        refreshMinimapRoads(at: start, force: true)
+        message = ""
+        return true
+    }
+
     private func extendRoad(from p: CLLocationCoordinate2D) {
+        if placeOnInitialRoad(at: p) { return }
         guard fullscreen, mode == .free, !guided, routeTask == nil,
               Date().timeIntervalSince(lastFreeRouteAttempt) >= 4 else { return }
         lastFreeRouteAttempt = Date()
@@ -2910,7 +2985,8 @@ struct IndoorWorldView: View {
             var selected: [CLLocationCoordinate2D]?
             // The local graph is the quickest way to extend the current road
             // without a network round-trip or an invented coordinate jump.
-            if let local = network?.forwardPath(from: p, heading: initialHeading, length: 1_150),
+            if !routeAtRequest.isEmpty,
+               let local = network?.forwardPath(from: p, heading: initialHeading, length: 1_150),
                zip(local, local.dropFirst()).reduce(0.0, { $0 + meterDistance($1.0, $1.1) }) >= 250,
                detourIsForward(local, initialHeading: initialHeading, forbidden: forbidden) {
                 selected = local
@@ -2924,7 +3000,12 @@ struct IndoorWorldView: View {
                                           bearing: initialHeading + offset)
                     guard let road = try? await osmCyclingPath(from: p, to: probe),
                           road.count > 1, let first = road.first,
-                          meterDistance(first, p) <= 15 else { continue }
+                          meterDistance(first, p) <= (routeAtRequest.isEmpty ? 40 : 15) else { continue }
+                    if routeAtRequest.isEmpty {
+                        // Provider-confirmed starting edge, not a fictional off-road connector.
+                        selected = road
+                        break
+                    }
                     let sampled = sampledRoad([p] + road, spacing: 12)
                     guard let ahead = sampled.first(where: { meterDistance($0, p) >= 12 }),
                           abs(signedHeadingChange(initialHeading, bearing(p, ahead))) < 145,
@@ -2939,14 +3020,17 @@ struct IndoorWorldView: View {
                 if points.isEmpty || index + 1 >= points.count { message = "Weiterfahrt wird gesucht …" }
                 return
             }
-            guard let joined = IndoorRouteCommitPolicy.appendContinuation(
-                current: points, requestedPrefix: routeAtRequest, start: p,
-                continuation: selected, maximumJoinGap: 15) else { return }
-            if points.isEmpty {
+            if points.isEmpty, routeAtRequest.isEmpty, accumulated < 1, let start = selected.first {
+                points = selected
                 index = 0; carry = 0; routeBaseMeters = accumulated
-                freeCoordinate = p; riderPosition = p
+                freeCoordinate = start; riderPosition = start
+                cameraHeading = nil; cameraLastUpdate = nil; flightCamera = nil
+            } else {
+                guard let joined = IndoorRouteCommitPolicy.appendContinuation(
+                    current: points, requestedPrefix: routeAtRequest, start: p,
+                    continuation: selected, maximumJoinGap: 15) else { return }
+                points = joined
             }
-            points = joined
             if index == 0, points.count > 1 { heading = bearing(points[0], points[1]) }
             // Keep the live index, partial segment and distance. No pause and
             // no teleport when the next kilometre arrives.
