@@ -65,6 +65,10 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraTransportCore.swift Streckenschmiede/Tests/CameraTransportSelfTest.swift -o "$RUNNER_TEMP/camera-transport-tests"
           "$RUNNER_TEMP/camera-transport-tests"
+      - name: Test watt-driven indoor acceleration and coasting
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/IndoorPowerPhysicsSelfTest.swift -o "$RUNNER_TEMP/indoor-power-tests"
+          "$RUNNER_TEMP/indoor-power-tests"
       - name: Test live indoor junction and open-world decisions
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorRoadNetwork.swift Streckenschmiede/Tests/IndoorRoadNetworkSelfTest.swift -o "$RUNNER_TEMP/indoor-road-tests"
@@ -501,8 +505,10 @@ jobs:
                   raise ValueError("Exported app is missing required capability: " + key)
           print("Verified Apple Distribution signature, embedded OTA profile, Wi-Fi and HealthKit entitlements.")
           PY
-          python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "${PAGES_BASE_URL%/}/"
+          mkdir -p "$RUNNER_TEMP/site"
           if [ -f "$RUNNER_TEMP/ui/outdoor.png" ]; then cp "$RUNNER_TEMP/ui/outdoor.png" "$RUNNER_TEMP/site/ui-outdoor.png"; fi
+          python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "${PAGES_BASE_URL%/}/"
+
       - name: Upload verified signed IPA and OTA files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:

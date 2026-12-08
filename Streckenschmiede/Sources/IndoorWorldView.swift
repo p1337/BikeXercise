@@ -137,8 +137,15 @@ struct IndoorWorldView: View {
     @State private var selectedRoad: [CLLocationCoordinate2D] = []
     @State private var running = false
     @State private var demo = false
-    @State private var demoSpeed = 20.0
-    @State private var trainerSpeedFactor = 1.0
+    @AppStorage("indoorDemoWatts") private var demoWatts = 150.0
+    @AppStorage("indoorPhysicsMassKg") private var physicsMassKg = 90.0
+    @AppStorage("indoorPhysicsCrr") private var physicsCrr = 0.006
+    @AppStorage("indoorPhysicsCdA") private var physicsCdA = 0.40
+    @State private var powerPhysics = IndoorPowerPhysics()
+    @State private var currentPowerWatts: Double? = nil
+    @State private var routeGrade: Double? = nil
+    @State private var physicsElevations: [String: Double] = [:]
+    @State private var lastPowerSample = Date.distantPast
     @State private var speedDragOrigin: Double?
     @State private var speedDragMoved = false
     @State private var speedDragOffset: CGFloat = 0
@@ -196,12 +203,55 @@ struct IndoorWorldView: View {
     @State private var heading = 0.0
     @State private var freeCoordinate: CLLocationCoordinate2D?
     private let tick = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
-    private var speed: Double {
-        if demo { return demoSpeed }
-        guard let id = sensors.trainerDeviceID,
-              let device = sensors.devices.first(where: { $0.id == id }) else { return 0 }
-        let measured = (device.speedKmh ?? 0) * trainerSpeedFactor
-        return measured.isFinite ? max(0, measured) : 0
+    private var speed: Double { powerPhysics.kmh }
+
+    private func elevationKey(latitude: Double, longitude: Double) -> String {
+        String(Int((latitude * 1_000_000).rounded())) + ":" + String(Int((longitude * 1_000_000).rounded()))
+    }
+
+    private func installPhysicsElevations(_ samples: [GPXPoint]) {
+        var values: [String: Double] = [:]
+        for point in samples {
+            if let elevation = point.elevationMeters, elevation.isFinite,
+               (-1000...10000).contains(elevation) {
+                values[elevationKey(latitude: point.latitude, longitude: point.longitude)] = elevation
+            }
+        }
+        physicsElevations = values
+        routeGrade = nil
+    }
+
+    private func measuredGrade() -> Double? {
+        guard !physicsElevations.isEmpty, points.indices.contains(index), routeDistances.count == points.count else { return nil }
+        // Use a spatial window to limit single-point GPS altitude noise.
+        let center = routeDistances[index]
+        var left = index
+        var right = index
+        while left > 0 && center - routeDistances[left] < 30 && index - left < 200 { left -= 1 }
+        while right + 1 < points.count && routeDistances[right] - center < 30 && right - index < 200 { right += 1 }
+        let distance = routeDistances[right] - routeDistances[left]
+        guard distance >= 20 else { return nil }
+        let a = points[left], b = points[right]
+        guard let low = physicsElevations[elevationKey(latitude: a.latitude, longitude: a.longitude)],
+              let high = physicsElevations[elevationKey(latitude: b.latitude, longitude: b.longitude)] else { return nil }
+        let grade = (high - low) / distance
+        return grade.isFinite && abs(grade) <= 0.30 ? grade : nil
+    }
+
+    private func advancePowerPhysics(now: Date, dt: Double) {
+        guard fullscreen, running, !routing else { return }
+        if now.timeIntervalSince(lastPowerSample) >= 0.20 || lastPowerSample > now {
+            lastPowerSample = now
+            currentPowerWatts = demo ? demoWatts : sensors.recordingSnapshot(at: now).powerWatts.map(Double.init)
+            routeGrade = measuredGrade()
+        }
+        powerPhysics.massKg = physicsMassKg
+        powerPhysics.rollingCoefficient = physicsCrr
+        powerPhysics.dragArea = physicsCdA
+        // An unavailable power sensor is shown as missing, not as measured 0 W.
+        // The bike safely coasts without applied power until a fresh sample arrives.
+        powerPhysics.step(watts: demo ? demoWatts : (currentPowerWatts ?? 0),
+                          grade: routeGrade ?? 0, seconds: dt)
     }
     private var canStartRide: Bool {
         current != nil && !routing && !positionPicker.isLocating &&
@@ -263,6 +313,28 @@ struct IndoorWorldView: View {
                     }.pickerStyle(.menu)
                 }
                 Toggle("Demomodus (ohne Trainer)", isOn: $demo)
+                if demo {
+                    HStack {
+                        Button { changeRidePower(by: -25) } label: { Image(systemName: "minus.circle").font(.title2) }
+                        Spacer()
+                        Text("\(Int(demoWatts.rounded())) W").font(.headline.monospacedDigit())
+                        Spacer()
+                        Button { changeRidePower(by: 25) } label: { Image(systemName: "plus.circle").font(.title2) }
+                    }.buttonStyle(.plain)
+                    Slider(value: $demoWatts, in: 0...1000, step: 25)
+                }
+                DisclosureGroup("Fahrphysik") {
+                    VStack(alignment: .leading) {
+                        Text("Gesamtgewicht Fahrer + Fahrrad: \(Int(physicsMassKg)) kg")
+                        Slider(value: $physicsMassKg, in: 35...250, step: 1)
+                        Text(String(format: "Rollwiderstand Crr: %.3f", physicsCrr))
+                        Slider(value: $physicsCrr, in: 0.002...0.020, step: 0.001)
+                        Text(String(format: "Luftwiderstandsfläche CdA: %.2f m²", physicsCdA))
+                        Slider(value: $physicsCdA, in: 0.20...0.80, step: 0.01)
+                        Text("Ohne Höhenprofil wird die Ebene simuliert. Standardwerte sind Modellannahmen.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if routing {
                     HStack { ProgressView(); Text(message.isEmpty ? "Route wird berechnet …" : message) }
                         .font(.subheadline)
@@ -276,6 +348,9 @@ struct IndoorWorldView: View {
                 Button {
                     addressFocus = nil
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
+                    powerPhysics.reset()
+                    lastPowerSample = .distantPast
+                    currentPowerWatts = nil
                     if !demo {
                         trainingDistanceOrigin = accumulated
                         trainingLastTick = ProcessInfo.processInfo.systemUptime
@@ -465,9 +540,12 @@ struct IndoorWorldView: View {
                 throw CameraVideoInspectorError.noVideoTrack
             }
             let start = selection.entry.startedAt
+            let document = try await Task.detached(priority: .utility) {
+                try GPXParser.loadDocument(gpx)
+            }.value
+            installPhysicsElevations(document.primaryRoutePoints)
             let timeline = try await Task.detached(priority: .utility) {
-                let document = try GPXParser.loadDocument(gpx)
-                return try RideVideoPlaybackTimeline.make(from: document, rideStartedAt: start)
+                try RideVideoPlaybackTimeline.make(from: document, rideStartedAt: start)
             }.value
             try Task.checkCancellation()
             let course = try RealVideoDistanceCourse(timeline: timeline, scale: selection.scale,
@@ -586,6 +664,7 @@ struct IndoorWorldView: View {
 
     private func loadIndoorRoute(_ url: URL) throws {
         let doc = try RideRouteFileLoader.loadDocument(url)
+        installPhysicsElevations(doc.primaryRoutePoints)
         stopLocalRoadTasks()
         points = doc.primaryRoutePoints.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
         originalGuidedPath = points; originalProgressIndex = 0; detourHistory = []
@@ -850,8 +929,14 @@ struct IndoorWorldView: View {
                                    let total = routeDistances.last, flightRouteAlong >= total - 1 {
                                     Text(message).font(.caption2.bold()).foregroundStyle(.orange)
                                 }
-                                if demo { Text("DEMO").font(.caption.bold()).foregroundStyle(.orange) }
-                                else if abs(trainerSpeedFactor - 1) > 0.001 { Text("Virtuelles Tempo").font(.caption.bold()).foregroundStyle(.orange) }
+                                if demo { Text("DEMO · \(Int(demoWatts.rounded())) W").font(.headline.monospacedDigit()).foregroundStyle(.orange) }
+                                else if let watts = currentPowerWatts { Text("\(Int(watts.rounded())) W").font(.headline.monospacedDigit()).foregroundStyle(.orange) }
+                                else { Text("Watt – · Sensor fehlt").font(.caption.bold()).foregroundStyle(.orange) }
+                                if let grade = routeGrade {
+                                    Text(String(format: "%+.1f %%", grade * 100)).font(.caption.monospacedDigit())
+                                } else {
+                                    Text("Ebene · Höhe fehlt").font(.caption2)
+                                }
                                 if mode != .video && (visualMode == .automatic || visualMode == .panorama) {
                                     Text("Puffer: \(panoramaCache.keys.filter { $0 > currentSlot }.count)/10").font(.caption2)
                                 }
@@ -2052,14 +2137,10 @@ struct IndoorWorldView: View {
         }
     }
 
-    private func changeRideSpeed(by delta: Double) {
-        if demo {
-            demoSpeed = max(0, demoSpeed + delta)
-        } else {
-            // FTMS speed is measured, not commanded. Only the virtual world
-            // playback multiplier is adjusted; no resistance command is sent.
-            trainerSpeedFactor = min(2, max(0.5, trainerSpeedFactor + delta / 50))
-        }
+    private func changeRidePower(by delta: Double) {
+        guard demo else { return }
+        demoWatts = min(1000, max(0, demoWatts + delta))
+        currentPowerWatts = demoWatts
     }
 
     private func changeDetourScale(larger: Bool) {
@@ -2088,18 +2169,18 @@ struct IndoorWorldView: View {
         case .minus:
             if detourSide != nil { cancelDetourSelection() }
             else {
-                let old = demo ? demoSpeed : trainerSpeedFactor
-                changeRideSpeed(by: -5)
-                if old != (demo ? demoSpeed : trainerSpeedFactor) { flashControl(.minus, completed: true) }
+                let old = demoWatts
+                changeRidePower(by: -25)
+                if old != demoWatts { flashControl(.minus, completed: true) }
             }
             return
         case .plus:
             if detourSide != nil {
                 if !detourLoading, detourChoices.indices.contains(detourSelection) { confirmDetourSelection() }
             } else {
-                let old = demo ? demoSpeed : trainerSpeedFactor
-                changeRideSpeed(by: 5)
-                if old != (demo ? demoSpeed : trainerSpeedFactor) { flashControl(.plus, completed: true) }
+                let old = demoWatts
+                changeRidePower(by: 25)
+                if old != demoWatts { flashControl(.plus, completed: true) }
             }
             return
         case .zoomIn:
@@ -2158,9 +2239,9 @@ struct IndoorWorldView: View {
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { event in
                     if speedDragOrigin == nil {
-                        speedDragOrigin = demo ? demoSpeed : trainerSpeedFactor
+                        speedDragOrigin = demoWatts
                         speedDragMoved = false
-                        speedDragHapticValue = Int(speed.rounded())
+                        speedDragHapticValue = Int(demoWatts.rounded())
                         RideHaptics.tap()
                     }
                     if abs(event.translation.width) > 5 || abs(event.translation.height) > 10 {
@@ -2168,12 +2249,10 @@ struct IndoorWorldView: View {
                     }
                     guard speedDragMoved, let origin = speedDragOrigin else { return }
                     speedDragOffset = min(22, max(-22, event.translation.width * 0.22))
-                    if demo {
-                        demoSpeed = max(0, origin + Double(event.translation.width) / 4)
-                    } else {
-                        trainerSpeedFactor = min(2, max(0.5, origin + Double(event.translation.width) / 200))
-                    }
-                    let next = Int(speed.rounded())
+                    guard demo else { return }
+                    demoWatts = min(1000, max(0, origin + (Double(event.translation.width) / 12).rounded() * 25))
+                    currentPowerWatts = demoWatts
+                    let next = Int(demoWatts.rounded())
                     if let previous = speedDragHapticValue, next != previous {
                         RideHaptics.speedStep(increasing: next > previous)
                     }
@@ -2189,14 +2268,14 @@ struct IndoorWorldView: View {
                     }
                 })
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Geschwindigkeit, Pause und Weiter")
+            .accessibilityLabel(demo ? "Geschwindigkeit, Demo-Watt, Pause und Weiter" : "Geschwindigkeit, Pause und Weiter")
             .accessibilityValue(String(format: "%.0f km/h, %@", speed, running ? "Fahrt läuft" : "Pausiert"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { RideHaptics.tap(); toggleRidePlayback() }
             .accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: changeRideSpeed(by: 5); RideHaptics.speedStep(increasing: true)
-                case .decrement: changeRideSpeed(by: -5); RideHaptics.speedStep(increasing: false)
+                case .increment: changeRidePower(by: 25); RideHaptics.speedStep(increasing: true)
+                case .decrement: changeRidePower(by: -25); RideHaptics.speedStep(increasing: false)
                 @unknown default: break
                 }
             }
@@ -2204,8 +2283,8 @@ struct IndoorWorldView: View {
 
     private var speedControlButtons: some View {
         HStack(spacing: 12) {
-            demoKey(.minus, symbol: "tortoise.fill", label: "Langsamer")
-            demoKey(.plus, symbol: "hare.fill", label: "Schneller")
+            demoKey(.minus, symbol: "tortoise.fill", label: "25 Watt weniger")
+            demoKey(.plus, symbol: "hare.fill", label: "25 Watt mehr")
         }
     }
 
@@ -2921,6 +3000,7 @@ struct IndoorWorldView: View {
         let uptime = ProcessInfo.processInfo.systemUptime
         let dt = IndoorResumePolicy.simulationStep(elapsed: uptime - (lastTickUptime ?? uptime))
         lastTickUptime = uptime
+        advancePowerPhysics(now: now, dt: dt)
         if mode == .video, let course = realVideoCourse {
             advanceRealVideo(course: course, now: now, dt: dt)
             return

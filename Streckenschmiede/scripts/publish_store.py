@@ -64,14 +64,21 @@ def publish_store(output: Path, template: Path, base_url: str, *, version: str,
     source = template.read_text(encoding="utf-8")
     substitutions = {
         "@@INSTALL_ATTRIBUTES@@": 'href="' + html.escape(install_url, quote=True) + '"',
-        "@@INSTALL_LABEL@@": "Jetzt installieren",
-        "@@VERSION_LABEL@@": "iPhone · Version " + html.escape(version),
+        "@@INSTALL_LABEL@@": "Installieren / Aktualisieren",
+        "@@VERSION_LABEL@@": "Version " + html.escape(version) + " · Build " + html.escape(build),
         "@@DIRECT_DOWNLOAD@@": '<a class="direct-download" download href="' + html.escape(ipa_name, quote=True) + '">IPA herunterladen</a>',
     }
     for key, value in substitutions.items():
         if source.count(key) != 1:
             raise ValueError("Invalid store template: " + key)
         source = source.replace(key, value)
+    source = source.replace("@@BUILD_VERSION@@", html.escape(version))
+    preview = ""
+    if (output / "ui-outdoor.png").is_file():
+        preview = ('<section><h2>Vorschau</h2><div class="preview-scroll"><figure>'
+                   '<img src="ui-outdoor.png" alt="BikeXercise Outdoor-Fahransicht">'
+                   '<figcaption>Outdoor · iPhone-Simulator</figcaption></figure></div></section>')
+    source = source.replace("@@PREVIEW_SECTION@@", preview)
     if "@@" in source or "aria-disabled=\"true\"" in source or "<script>" in source:
         raise ValueError("Unresolved or disabled installation link")
     (output / "index.html").write_text(source, encoding="utf-8")
