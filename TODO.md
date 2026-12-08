@@ -22,6 +22,12 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
 
+**P0 · BX-002/T07 – Sichtbare Streckenlinie in der 3D-Ansicht (Robert, 08.12.2026) [ ]**
+
+- Ist: MapKits native Linie kann trotz höchster Overlay-Ebene unter 3D-Gelände oder Gebäuden verschwinden. Diese Vorgabe ersetzt für 3D die frühere Sperre der Vordergrundlinie.
+- Ziel/Schritte: Strecke und gewählte Abzweige in der 3D-Fahrt als transparente Vordergrundzeichnung über der Kartenfläche halten. Vorhandene Streckenkoordinaten, Fahrt, 3D-Kamera und Pfeilposition unverändert lassen. Flache Ansicht behält die native Linie; keine doppelte Linie. Optische Perspektivartefakte an Viadukten/Fassaden sind gegenüber einer unsichtbaren Route nachrangig; keine falsche Höhen- oder Routingkorrektur daraus ableiten.
+- Test/Abnahme: freie Fahrt und geführte Route bei Gelände, Gebäude und Viadukt, Zoom, Umschalten 3D/flach, Rückkehr aus dem Hintergrund, neue Route. Linie sichtbar, Pfeil erkennbar, keine alte oder doppelte Linie. Nach verifiziertem Download Build und konkrete Schritte in ABNAHME_OFFEN.md führen. Erst nach Nutzerabnahme schließen.
+
 08.12.2026 17:35: [Build 357](https://github.com/p1337/BikeXercise/actions/runs/48096694977) bestätigt Swift-Syntax, Indoor-Kreuzungsregression, Physik, Signatur-/OTA-Prüfung und erfolgreichen Pages-Job. Tatsächlicher öffentlicher Direktabruf nicht separat bestätigt; Wiederholungsfahrt T01/T06 offen. Mehrere Vollvalidierungstests (u.a. FTMS-Codec, GPS-Grade, Simulator) wurden übersprungen.
 
 Videoanalyse 08.12.2026 (55 s, 30 km/h, 200 W): bei ca. 37 s kurz entgegengesetzter Pfeil, danach starker Kameraschwenk und neue Abzweiggeometrie, bei 43–49 s weitere Rotation. Distanz steigt; exakte Ursache nicht allein aus Video beweisbar. Codebefund: auf Null geklemmte Projektion kann bereits passierte OSM-Kreuzung als unmittelbar voraus einstufen; Commit akzeptierte kurzen Rückwärtsanschluss. Korrektur: gerichtete Vorwärtsprüfung bei Graph und Commit, Abweisung kurzer Rücklaufspitzen im Anschluss, Kamerachord nicht mehr entgegen aktuellem Kurs, keine Kursneuberechnung aus degeneriertem Segment. Regressionen für passierte/exakte/vorausliegende Kreuzung ergänzt. Manuelle Kehrtwenden und importierte Geometrie unverändert; iOS-CI und Wiederholungsfahrt offen. Video nicht ins Repository kopiert.
