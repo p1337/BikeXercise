@@ -110,6 +110,17 @@ enum IndoorRoadNetworkSelfTest {
         expect(choices.first?.branches[.straight] == nil, "no invented straight road")
         let atJunction = graph.junctions(on: [junction, east], approachHeading: 0)
         expect(atJunction.first?.branches[.left] != nil, "a late input at the junction uses incoming heading")
+        // A junction just passed must not be offered again as zero
+        // meters ahead due to clamped segment projection.
+        let pastJunction = CLLocationCoordinate2D(latitude: 48.001, longitude: 9.00008)
+        expect(IndoorRouteCommitPolicy.junctionBehindRider(junction, rider: pastJunction,
+                   approachHeading: 90, distanceAhead: 0), "reject junction behind eastbound rider")
+        expect(!IndoorRouteCommitPolicy.junctionBehindRider(junction, rider: junction,
+                   approachHeading: 0, distanceAhead: 0), "exact junction input remains valid")
+        expect(!IndoorRouteCommitPolicy.junctionBehindRider(junction, rider: pastJunction,
+                   approachHeading: 270, distanceAhead: 0), "junction genuinely ahead remains valid")
+        expect(!graph.junctions(on: [pastJunction, east], approachHeading: 90).contains(where: { $0.id == 2 }),
+               "passed T junction is not projected into future route")
         let t: Set<IndoorTurnDirection> = [.left, .right]
         expect(IndoorTurnDirection.automatic(available: t, hasDestination: true, planned: .right, randomRight: false) == .right,
                "destination route overrides random choice")

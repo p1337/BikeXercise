@@ -40,6 +40,19 @@ enum IndoorRouteCommitPolicy {
         explicitInput && requested == candidate
     }
 
+    /// A junction behind the rider must not be clamped to zero meters ahead.
+    /// A small tolerance preserves exact-at-junction inputs and map offsets.
+    static func junctionBehindRider(_ junction: CLLocationCoordinate2D,
+                                    rider: CLLocationCoordinate2D,
+                                    approachHeading: Double,
+                                    distanceAhead: Double) -> Bool {
+        guard approachHeading.isFinite, distanceAhead.isFinite, distanceAhead <= 5 else { return false }
+        let meters = IndoorDeadEndRecovery.distance(rider, junction)
+        guard meters > 1.5 else { return false }
+        let angle = (bearing(rider, junction) - approachHeading) * .pi / 180
+        return meters * cos(angle) < -1.5
+    }
+
     /// A preview or armed command is not a confirmed maneuver. Only a
     /// completion marker established on the committed route enables green.
     static func isTurnConfirmed(hasRequest: Bool, completionDistance: Double?,
@@ -775,6 +788,8 @@ struct IndoorRoadNetwork {
         for (id, position) in positions.sorted(by: { $0.value.ahead < $1.value.ahead }) {
             guard let junction = nodes[id] else { continue }
             let ahead = position.ahead
+            guard !IndoorRouteCommitPolicy.junctionBehindRider(junction, rider: rider,
+                approachHeading: approachHeading, distanceAhead: ahead) else { continue }
             let before = point(at: ahead - 15)
             let matched = point(at: ahead)
             let after = point(at: ahead + 15)

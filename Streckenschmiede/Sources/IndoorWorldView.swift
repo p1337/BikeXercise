@@ -1996,6 +1996,8 @@ struct IndoorWorldView: View {
         } else {
             chosenGeometry = branch.coordinates
         }
+        guard !IndoorRouteCommitPolicy.junctionBehindRider(branch.junction, rider: rider,
+            approachHeading: heading, distanceAhead: branch.distanceAhead) else { return false }
         let junctionAlong = flightRouteAlong + max(0, branch.distanceAhead)
         guard let projectedJunction = coordinateAtDistance(junctionAlong),
               meterDistance(projectedJunction, branch.junction) <= 20,
@@ -2022,6 +2024,12 @@ struct IndoorWorldView: View {
             if let last = path.last, meterDistance(last, q) > 0.2 { path.append(q) }
         }
         guard path.count > firstBranchIndex else { return false }
+        // Do not install an out-and-back spike at the junction merely
+        // because a candidate is topologically connected. Intentional
+        // manual U-turns use a separate path and do not enter this guard.
+        if IndoorRouteCommitPolicy.containsShortRetrace(Array(path.prefix(firstBranchIndex + 3))) {
+            return false
+        }
 
         let destination = activeRideDestination
         let alreadyRoutedToGoal: Bool
@@ -2574,7 +2582,11 @@ struct IndoorWorldView: View {
             (b - a + 540).truncatingRemainder(dividingBy: 360) - 180
         }
         // A longer chord lets the camera glide across small bends.
-        let desired = meterDistance(rear, ahead) > 8 ? bearing(rear, ahead) : localDirection
+        let chord = meterDistance(rear, ahead) > 8 ? bearing(rear, ahead) : localDirection
+        // A look-ahead chord may point across a tight bend or back along
+        // a newly replaced buffer. Do not rotate the camera backwards
+        // before the rider actually takes that turn.
+        let desired = abs(angleDelta(heading, chord)) > 90 ? heading : chord
         let previous = cameraHeading ?? desired
         let turn = IndoorCameraMotionPolicy.stepHeading(current: previous, target: desired,
             angularVelocity: cameraAngularVelocity, dt: dt)
@@ -3262,7 +3274,9 @@ struct IndoorWorldView: View {
                 traveledLine = Array(points.prefix(index + 1).suffix(250))
                 lastLineIndex = index
             }
-            if index + 1 < points.count { heading = bearing(points[index], points[index + 1]) }
+            if index + 1 < points.count, meterDistance(points[index], points[index + 1]) > 0.3 {
+                heading = bearing(points[index], points[index + 1])
+            }
             if let p = current {
                 var position = p
                 if index + 1 < points.count {
