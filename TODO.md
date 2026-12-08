@@ -83,6 +83,12 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 - [ ] Eingabevalidierung, verständliche Einheiten, Hilfe auch nach Anlage erreichbar; keine Pflicht zu einem Foto oder ungemessenen Zusatzwerten. Speichern behält UUID, aktive Auswahl, bestehende Sensoren, Foto und übrige Daten; Abbrechen verwirft nicht gespeicherte Änderungen.
 - [ ] Tests: Altprofil-Migration, Name/Typ/Setup/Radumfang ändern, Foto später hinzufügen/ersetzen/entfernen, Sensorzuordnung erhalten, Wechsel/Neustart. iPhone-Test inklusive Kamera-/Mediathekfreigabe.
 
+## P1 · BX-010 – Webstore und native App am Homescreen unterscheiden [ ]
+
+- [ ] Webstore: Browser-Titel „BXRCS AppStore“, vorgeschlagener iOS-Homescreen-Name „BXRCS Store“ (kürzer, ohne Verwechslung mit der nativen App). Sichtbares BikeXercise-Logo und zentraler Installationsbutton bleiben unverändert.
+- [ ] HTML-Templates und veröffentlichtes Paket konsistent halten. Native CFBundleDisplayName, Bundle-ID, OTA-Manifest-Titel, Store-URL und Installationslogik nicht ändern.
+- [ ] Release/Pages prüfen; auf dem iPhone neues Safari-Homescreen-Lesezeichen anlegen und Namen bestätigen. Bereits angelegte Symbole werden nicht automatisch zuverlässig umbenannt.
+
 ## Arbeitsprotokoll und Reihenfolge
 
 08.12.2026: Jüngste Anforderungen BX-001–009 erfasst. BX-001-Code auf cd36710, Build 335 bei Erfassung noch nicht bestätigt. BX-002–007 sowie BX-009 bleiben bis zur jeweiligen Abnahme offen. Priorität: Navigation/Feedback, Bibliothek/Health (Blocker isolieren), Physik/Trainer/Datenfelder und Profilbearbeitung. BX-008 bei jedem Release. Neue Nutzerwünsche nicht verlieren; bei externen Blockern unabhängige Aufgaben weiterbearbeiten.
