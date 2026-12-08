@@ -92,7 +92,7 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 
 ## P2 · BX-011 – Schutzrechte und vertrauliche Zukunftsforschung [!]
 
-**Keine Implementierung und keine Veröffentlichung neuer Erfindungsdetails.** Externe Freigabe durch den Projektinhaber nach vertraulicher Schutzrechtsprüfung erforderlich. Dieses öffentliche Ticket enthält bewusst keine vertraulichen technischen Lösungsansätze.
+**Langzeitwunsch – bewusst zurückgestellt, keine aktive Bearbeitung, keine Ausgaben, keine Implementierung und keine Veröffentlichung neuer Erfindungsdetails.** Wiederaufnahme ausschließlich nach ausdrücklicher Entscheidung des Projektinhabers, wenn BikeXercise Einnahmen erzielt, ausreichende freie finanzielle Mittel vorhanden sind und eine Schutzrechtsprüfung ein wirtschaftlich sinnvolles Kosten-Nutzen-Verhältnis ergibt. Bis dahin weder Anmeldung noch kostenpflichtige Beratung beauftragen. Die stündliche Aufgabenprüfung überspringt dieses Ticket vollständig. Achtung: Aufschub kann durch öffentliche Offenlegung oder Fristablauf spätere Schutzmöglichkeiten einschränken; neue potenziell schutzfähige Konzepte vertraulich halten. Externe Freigabe durch den Projektinhaber nach vertraulicher Schutzrechtsprüfung erforderlich. Dieses öffentliche Ticket enthält bewusst keine vertraulichen technischen Lösungsansätze.
 
 - [ ] Markenrecherche EU/USA, Wort-/Bildmarke, Klassen, Kosten und mögliche Kollisionen prüfen.
 - [ ] Bestehende öffentliche Offenlegungen, Drittanbieterrechte, Lizenzen und Erfinder-/Anmelderzuordnung prüfen; vertrauliche Patentfähigkeitsrecherche mit Patentanwalt.
