@@ -6,6 +6,96 @@ Stand: 08.12.2026 · Branch `streckenschmiede-ios` · Store: https://p1337.githu
 
 **Neue Anforderungen zuerst hier erfassen.** Diese Liste hat Vorrang vor den historischen Aufgaben weiter unten. Verbindlicher Ablauf: [AGENTS.md](AGENTS.md). `[ ]` offen, `[~]` in Arbeit, `[!]` blockiert, `[x]` nachgewiesen erledigt. Ein Commit, grüner Build und iPhone-Abnahme sind unterschiedliche Nachweise. Nicht committed Codefragmente zählen nicht.
 
+## Aufgabenregister und eindeutige IDs
+
+**ID-Bereinigung 08.12.2026 nach Roberts Reklamation:** Die 22 vorhandenen Hauptaufträge BX-001 bis BX-022 und ihre offenen Teilaufgaben bleiben erhalten. BX-002 war bereits „Ungewollte Rückwärtsfahrt / Sackgassen“; die dort angehängten neuen Kamera- und Kreisverkehrsmeldungen erhalten jetzt eigene IDs. Der zusätzlich vorhandene Schutzauftrag war in Automation/Abnahme irrtümlich ebenfalls BX-018 genannt: Er wird als BX-023 eindeutig nachgetragen. Das ist eine Zuordnungskorrektur, keine neue Schutzfreigabe und keine Erledigung.
+
+| Eindeutige ID | Auftrag |
+|---|---|
+| BX-001 | Indoor-Tasten und Feedback |
+| BX-002 | Ungewollte Rückwärtsfahrt / Sackgassen |
+| BX-003 | Gemeinsame Fahrtenbibliothek |
+| BX-004 | HealthKit Import und Export |
+| BX-005 | Wattbasierte Fahrphysik |
+| BX-006 | Höhenprofil und geglättete FTMS-Steuerung |
+| BX-007 | Indoor-Datenfelder |
+| BX-008 | Store, Branding und Release |
+| BX-009 | Fahrradprofil vollständig nachträglich bearbeiten |
+| BX-010 | Webstore und native App am Homescreen unterscheiden |
+| BX-011 | Schutzrechte und vertrauliche Zukunftsforschung |
+| BX-012 | Monetarisierung / Free, Pro und optionales Abo |
+| BX-013 | Kostenfreie Schutzmaßnahmen und Lizenzinventar |
+| BX-014 | App-Store-Mindestanforderungen und Freigabe |
+| BX-015 | Kostenlose Beta-Premium-Aktivierung / Abo-Simulation |
+| BX-016 | Beta-Webstore im iOS-App-Store-Stil |
+| BX-017 | Beta-Einladungen ohne manuelle UDID-/Signaturarbeit |
+| BX-018 | Automatische oder manuelle Outdoor-Aufzeichnung |
+| BX-019 | AutoPause, GPS-Stillstand und Display-Wachhalten |
+| BX-020 | Ghostrider pro Strecke, Outdoor und Indoor |
+| BX-021 | Streckenstammdaten, wiederholte Fahrten, Trainingshistorie und nachträgliche Anreicherung |
+| BX-022 | Persönliches Fahrerprofil und Systemgewicht |
+| BX-023 | Quellcode-Schutz und getrennte Repositories |
+| BX-024 | Fahrermarker zentrieren und Kamera stabilisieren |
+| BX-025 | Reale Streckenhöhen und dynamische Fahrphysik ohne feste Geschwindigkeiten |
+| BX-026 | Kreisverkehrsausfahrt vor der Einfahrt wählen |
+
+**Historische Zuordnung:** „BX-018 Aufzeichnung/T01“ → **BX-018/T01**; „BX-018 Schutz/T01“ → **BX-023/T01**. Neue Kamerameldung unter BX-002 → **BX-024**; neue Kreisverkehrsmeldung unter BX-002 → **BX-026**; neue Kappelberg-/Höhenmeldung unter BX-005/BX-006 → **BX-025**. Die älteren Hauptaufträge BX-002, BX-005 und BX-006 samt ihren bisherigen Tests bleiben bestehen. Die frühere doppelte Fahrerprofil-Überschrift BX-022 wurde bereits zusammengeführt; Fahrerprofil bleibt BX-022. Historische Meldungen mit alter Zuordnung sind Belege, keine gültige neue Nummernvergabe.
+
+**Vergaberegel:** Eine Haupt-ID bezeichnet genau einen Auftrag, bleibt dauerhaft an diesen gebunden und wird niemals wiederverwendet. Vor Vergabe aktuellen Branch, Register, Abnahmeliste, Automationsauftrag und bei Unklarheit Historie abgleichen. Neue Haupt-ID größer als die höchste bereits vergebene ID wählen, auch bei geschlossenen oder archivierten Aufgaben. Aktuell höchste vergebene ID: **BX-026**; nächste neue ID erst nach erneutem Abgleich vergeben. Vorhandene historische HIST/Txx-Prüfpunkte behalten ihre IDs.
+
+**Aktuell höchste Umsetzungspriorität, ausschließlich im bestehenden stündlichen Entwicklungslauf:**
+
+| Reihenfolge bei gleicher Ausführbarkeit | ID | Nächster Schritt |
+|---|---|---|
+| 1 | BX-024 | Kamerafehler anhand der gemeldeten Kurven/Steigungen reproduzieren und Sättigungsursache prüfen. |
+| 2 | BX-025 | Reale Höhen an die aktuelle freie Strecke binden und dynamisches Physikmodell anhand unabhängiger Referenzen prüfen. |
+| 3 | BX-026 | Einfahrtrichtung und vorgewählte Ausfahrt über das gesamte Kreisverkehrsmanöver erhalten. |
+
+Alle drei haben Vorrang vor anderen freigegebenen Entwicklungsaufgaben. Bei einem konkreten Blocker die nächste ausführbare dieser drei Aufgaben bearbeiten; alte Aufgaben bleiben offen. Reine Erfassung, Korrektur der Aufgabenführung und ausdrücklich angeforderte Recherche im Gespräch sind erlaubt. „P0“ allein startet keine außerplanmäßige Implementierung. Zu jeder neuen Anforderung sofort ID, Titel, Priorität und Status melden; im Laufbericht tatsächliche Bearbeitung, Tests, Veröffentlichung, offene Abnahmen und nächsten Schritt unterscheiden.
+
+## P0 · BX-024 – Fahrermarker zentrieren und Kamera stabilisieren [ ]
+
+**Herkunft:** Robert, Screenshots und Reklamation 08.12.2026 22:48; zuvor ohne eigene ID unter BX-002 angehängt. Eigenständige Regression, kein Ersatz für die älteren Routen-/Sackgassenaufgaben.
+
+- **Anforderung:** Fahrer in Kurven und an Steigungen horizontal mittig und vertikal knapp oberhalb der Bedienung halten. Kein Wackeln, Pendeln oder Verharren am seitlichen Rand bei ausgeschöpfter Kamerakorrektur.
+- **Betroffene Bereiche/Schritte:** Live-Kameranachführung und Projektion der nativen Fahrerannotation prüfen; bei Sättigung Zoom/Pitch kontinuierlich anpassen; Korrekturzustand über normale Bewegungen stabil halten. Tatsächliche Fahrerkoordinate, Route und Distanz niemals zum optischen Zentrieren verschieben.
+- **Abhängigkeiten/Risiken:** Bestehende 3D-Streckenlinie und BX-002/T03–T07 erhalten. Zoom, Terrain, unterschiedliche Displaygrößen, Layoutwechsel und veraltete Kamerazustände getrennt prüfen.
+- **Tests/Abnahme BX-024/T01:** Bekannte Kurven und Kappelberg bergauf/bergab, schnelle Richtungswechsel, minimale/maximale Zoomstufe, 3D/flach, Hoch-/Querformat und Hintergrund/Rückkehr. Sichtbare horizontale Zentrierung ohne Oszillation oder Sprung, Bedienelemente verdecken den Fahrer nicht; Routendistanz und reale Streckenkoordinaten bleiben unverändert. Bildschirmabweichung nachvollziehbar messen. Erst nach veröffentlichtem Fix und ausdrücklicher Nutzerabnahme schließen.
+- **Status:** Neu eindeutig erfasst; Umsetzung für stündlichen Lauf vorgemerkt. Diese Dokumentationskorrektur implementiert keinen Fix.
+
+## P0 · BX-025 – Reale Streckenhöhen und dynamische Fahrphysik ohne feste Geschwindigkeiten [ ]
+
+**Herkunft:** Robert, Kappelberg-Reklamation und Präzisierung 08.12.2026: Internetbeispiele/Physik prüfen, Körpergewicht, Fahrradgewicht, Watt, Steigung und Gefälle berücksichtigen; keine festen km/h eintragen. Verknüpft bestehende BX-005, BX-006 und BX-022, ersetzt keinen dieser älteren Aufträge.
+
+- **Anforderung:** Geschwindigkeit als fortlaufenden Zustand aus Leistung, Gesamtmasse (Fahrer + aktives Fahrrad + Ausrüstung), tatsächlicher Streckenneigung, Schwerkraft, Roll-/Luftwiderstand und Trägheit berechnen. Beschleunigung/Verzögerung zeitlich integrieren; keine Geschwindigkeitsvorgaben je Watt oder Steigung, keine Sprünge auf Gleichgewichtswerte und keine erfundenen Sensorwerte.
+- **Höhen/Schritte:** Freie OSM-Strecke und jede Verlängerung mit geeigneten tatsächlichen Höhendaten versehen; GPX-Höhen priorisieren, distanzbezogen robust glätten, Lücken als unbekannt kennzeichnen, asynchrone Antworten an Streckenrevision/Koordinaten binden. Fehlende Höhe ist keine gemessene Ebene. Höhenmodell und Messung unterscheiden; die veröffentlichte Kappelberg-Referenzprobe ist kein tatsächlicher Track von Robert.
+- **Physik/Schritte:** Modell und Einheiten durch Primärquellen begründen; Leistungsmessstelle und Antriebsverluste eindeutig definieren. Gesamtmasse nicht doppelt zählen; Steigungsvorzeichen und horizontale/entlang der Straße gemessene Distanz korrekt unterscheiden. Endliche Anfahrkräfte, stabiler Stillstand, 0-W-Rollen, kontinuierlicher Übergang bei Steigungswechseln und numerische Zeitschritte prüfen. Vorhandene pauschale virtuelle Geschwindigkeitsbegrenzung auf fachliche Notwendigkeit prüfen: numerischer Fehlerschutz darf keine reguläre Fahrphysik durch einen festen Tempodeckel ersetzen.
+- **Gefälle:** Bereits bei 0 W kann Hangabtrieb beschleunigen. Mit zunehmender Geschwindigkeit wächst der Luftwiderstand. Ein Gleichgewicht entsteht aus den Kräften; es ist weder programmierter Sollwert noch garantierte dauernde Beschleunigung. Wer schneller als das jeweilige Gleichgewicht einfährt, kann auch im Gefälle verzögern.
+- **Abhängigkeiten/Risiken:** Quellenabdeckung, Höhenrauschen, Route/Gelände an Brücken/Tunneln, unbekannte Profile, Sensoralter, Wind und nicht gemessene Modellparameter sichtbar behandeln. Virtuelle Fahrphysik und reale FTMS-Trainerlast bleiben getrennt; bestehende Gerätegrenzen/Freigaben werden durch diese Aufgabe nicht geändert.
+- **Tests/Abnahme BX-025/T01:** Bei identischen Watt und gleicher Masse von Ebene auf reale Steigung wechseln: Geschwindigkeit fällt kontinuierlich; bei Gefälle/0 W plausibles Rollen/Beschleunigen; bei verändertem Körper- oder Radgewicht geänderte Dynamik. Mit Zeitverläufen, Energie-/Kräftebilanz und unabhängigem Referenzrechner prüfen, nicht mit fest hinterlegten Zielgeschwindigkeiten. Zusätzlich Start, Pause, Ausrollen, Höhe fehlt, alte Höhenantwort nach Abzweig, Profilwechsel und unterschiedliche Integrationsschritte. Freie Fahrt, GPX und Video verwenden denselben Geschwindigkeitszustand. Simulation zunächst ohne reale Trainerlast; Nutzerabnahme bleibt offen.
+- **Bewertung/Quellen:** Martin et al. (1998), [Originalarbeit zur Leistungsmodellierung](https://collections.lib.utah.edu/dl_files/b4/8e/b48ef26086091662c561e673d7bd990d77868437.pdf); NASA, [Luftwiderstand](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/); OpenStax, [Leistung und Arbeit](https://openstax.org/books/university-physics-volume-1/pages/7-4-power). Wissenschaftliche Grundlage und eigene Modellannahmen getrennt dokumentieren. Frühere km/h-Angaben sind illustrative Rechenergebnisse; vor weiterer Nutzung Parameter und Berechnung nachvollziehbar abgleichen, niemals als App-Sollwerte übernehmen.
+- **Status:** Physikalische Recherche/Bewertung angefordert; Implementierung im stündlichen Lauf. Kein Fix durch diese Dokumentationskorrektur.
+
+## P0 · BX-026 – Kreisverkehrsausfahrt vor der Einfahrt wählen [ ]
+
+**Herkunft:** Robert, 08.12.2026 22:48; bisher zusammen mit Kamera unter BX-002 geführt. Eigener Auftrag mit eigener Abnahme.
+
+- **Anforderung:** Schon vor der Einfahrt rechts wählen = erste passende rechte Ausfahrt, geradeaus = Ausfahrt geradeaus relativ zur ursprünglichen Einfahrtrichtung, links = passende linke Ausfahrt nach Durchfahren des Kreisels. Erneutes Drücken erst im Kreisel darf nicht erforderlich sein.
+- **Betroffene Bereiche/Schritte:** Zusammenhängendes OSM-Kreisverkehrsmanöver erkennen; Einfahrtrichtung und gewählte Zielausfahrt festhalten. Interne Kreiselsegmente nicht als unabhängige normale Abzweige behandeln. Auswahl bis Abschluss erhalten; spätere ausdrückliche Umwahl kontrolliert behandeln. Bestehende gerichtete Fahrgeometrie nutzen; die konkrete Umlaufrichtung war für Robert nachrangig, die gewählte Ausfahrt ist entscheidend.
+- **Abhängigkeiten/Risiken:** Vollständigkeit des OSM-Graphen, atypische/mehrarmige Kreisel und fehlende Ausfahrt. Keine Straßen erfinden, kein verlorener Auswahlzustand und keine ungewollte Vollrunde. Fehlende passende Ausfahrt nachvollziehbar anzeigen; Touch/Controller identisch.
+- **Tests/Abnahme BX-026/T01:** Vierarmiger und atypischer Kreisel, rechte/gerade/linke Wahl jeweils vor Einfahrt, Wiederholung, Umwahl, unterschiedliche Anfahrtrichtungen und fehlende Zielausfahrt. Tatsächliche Ausfahrt entspricht der Auswahl relativ zur Einfahrt; einmalige Abschlussrückmeldung/Haptik; alte BX-002-Routen-/Wendetests bleiben offen und dürfen nicht regressieren.
+- **Status:** Neu eindeutig erfasst; Umsetzung für stündlichen Lauf vorgemerkt. Keine Implementierung in diesem Dokumentationscommit.
+
+## P0 · BX-023 – Quellcode-Schutz und getrennte Repositories [!]
+
+**Bestehender Auftrag mit korrigierter ID:** In Automation und ABNAHME_OFFEN.md irrtümlich „BX-018 Schutz“ genannt. BX-018 bleibt Outdoor-Aufzeichnung. Die Schutzaufgabe und ihre bisherigen Einschränkungen gehen vollständig auf BX-023 über; keine Löschung, keine neue Einrichtungsfreigabe.
+
+- **Anforderung:** Bestehendes Zwei-Repositories-Konzept gemeinsam konkretisieren: private Entwicklung und getrennter öffentlicher Store, vorhandene Downloadadresse und Cloud-Builds möglichst erhalten. Bestehende Lizenzen, Drittanbieterrechte und bereits erteilte Rechte berücksichtigen; keine vollständige Verhinderung öffentlicher Kopien behaupten.
+- **Schritte/Abhängigkeiten:** Tatsächlichen Zugriff, Veröffentlichungspfad und Kosten prüfen; vorhandenen Schutzauftrag aus der Automation erhalten. Umschaltung, Lizenz-/Verteilungsänderungen oder zusätzliche Kosten nur im bereits vereinbarten gemeinsamen Freigabeschritt. Reguläre zuvor freigegebene Entwicklung bleibt gemäß bestehender Freigabe möglich.
+- **Risiken:** Bestehende Repository-/Store-Erreichbarkeit, Installation/Updates, Signatur, Lizenzpflichten und Datenoffenlegung. Keine vertraulichen Erfindungsdetails, Secrets oder personenbezogenen Daten zur Dokumentation veröffentlichen.
+- **Abnahme BX-023/T01:** Unveränderter bisheriger Prüfumfang aus „BX-018 Schutz/T01“ in ABNAHME_OFFEN.md. Offen; es wurde weder eine Freigabe noch eine Umsetzung oder Abnahme fingiert.
+- **Status:** Wartet auf den bereits vereinbarten gemeinsamen Freigabeschritt; unabhängige freigegebene Aufgaben werden dadurch nicht gesperrt.
+
 ## P0 · BX-001 – Indoor-Tasten und Feedback [~]
 
 Code-Folgekorrektur: gemeinsame Eingabehaptik für Steuerbuttons und Click, auch Zoom-Grenzwerte, Leistung über bestehenden separaten Pfad; bestätigte Kehrtwende mit eigenem Manöverfeedback nach vorhandener Rückweggeometrie. Andere App-Bedienelemente und reale Geräteabnahme offen. Doppelkehrtwendenursache nach Video prüfen.
@@ -21,6 +111,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 - [ ] Build, Installation, Hoch-/Querformat und kleines Display abnehmen. Keine überlappenden Tasten oder verdeckten Marker; alle Funktionen per Touch und Controller testen.
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
+
+**ID-Korrektur 08.12.2026:** Die nachstehende Meldung von 22:48 bleibt als Herkunft erhalten; ihre Kamera-Anforderung wird jetzt eindeutig als BX-024 und ihr Kreisverkehr als BX-026 geführt. BX-002 und alle älteren offenen Teilaufgaben/Tests behalten ihre ursprüngliche Bedeutung.
 
 **P0 Robert 08.12.2026 22:48 – Kamera und Kreisverkehr:** Screenshots 2,60/2,62 km bei 350 W zeigen Pfeil weit rechts/links statt horizontal mittig, Wackeln am Korrekturlimit. Kamera muss Fahrer horizontal mittig, vertikal oberhalb Steuerung halten; bei Sättigung sanft effektiven Zoom/Pitch anpassen statt Pendeln/Reanchor-Sprung. Echte Fahrerposition niemals verschieben. Kreisverkehr als zusammenhängendes gerichtetes OSM-Manöver über `junction=roundabout` erkennen: vor Einfahrt rechts = erste zulässige Ausfahrt rechts, geradeaus = Ausfahrt relativ zur ursprünglichen Einfahrtrichtung geradeaus, links = passende linke Ausfahrt über Kreisel. Auswahl vor Einfahrt persistieren, nicht Kreiselsegmente als gewöhnliche Abzweige klassifizieren, keine ungeplante Vollrunde, keine erfundenen Wege; falls keine passende legale Ausfahrt, klar anzeigen. Tests: vierarmiger Kreisel, einseitige/Sonderfälle, Einbahnrichtung, Tastendruck vor Einfahrt, Wiederholung, keine Ausfahrt im Kreis vergessen, keine Kameraoszillation.
 
@@ -164,6 +256,8 @@ Code-Teilstand: unabhängiges lokal atomar gespeichertes Fahrerprofil, Editor in
 
 ## P0 · BX-005 – Wattbasierte Fahrphysik [~]
 
+**Ergänzung/Abgrenzung 08.12.2026:** Aktuelle Kappelberg-Regression und ausdrückliche Forderung nach dynamischer Physik ohne feste km/h werden unter BX-025 geführt. BX-005 samt bestehenden Anforderungen und Tests bleibt offen. Historische Geschwindigkeitszahlen sind nur zu prüfende Referenzergebnisse, keine einzutragenden Sollwerte.
+
 Analyse: kein 46-km/h-Limit im Physikkern (100 km/h Sicherheitsgrenze). Unabhängige numerische Lösung für Default 90 kg, Crr .006, CdA .40, Wirkungsgrad .96, Ebene: 500 W → 42,98 km/h, 750 W → 49,76 km/h, 1000 W → 55,11 km/h. Hochlast- und Gefälle-Regression im Swift-Selftest ergänzt; CI/realer Sensorvergleich offen. Keine künstliche Beschleunigung.
 
 **P0 Reklamation Robert:** Geschwindigkeit steigt nicht über 46 km/h. Kein künstliches 46-km/h-Limit; physikalisches Gleichgewicht anhand Watt, Steigung, Masse, Crr und CdA nachweisen. 500/750/1000 W und Gefälle testen; Modellparameter und maximale Geschwindigkeit unterscheiden, keine erfundenen Sensorwatt oder künstlichen Geschwindigkeitsmultiplikator. Bei unveränderter Leistung ist Gleichgewicht normal, bei höherer Leistung muss neues Gleichgewicht erreicht werden.
@@ -186,6 +280,8 @@ Code-Teilstand: zentrale 64-pt Demo-Watt-Einblendung, 750 ms Haltezeit + 250 ms 
 - [ ] Tests 0/100/250 W, 0/+5/-5 %, Anfahren, Ausrollen, Gefälle bei 0 W, Pause/Relaunch, fehlende Sensorwerte und Geschwindigkeitsgrenze; reale D100-Abnahme.
 
 ## P0 · BX-006 – Höhenprofil und geglättete FTMS-Steuerung [~]
+
+**ID-Korrektur 08.12.2026:** Die neue Höhen-/Kappelberg-Anforderung wird als BX-025 geführt; die älteren Höhen-/FTMS-Aufgaben und ihre Abnahmen bleiben BX-006. Historische Verweise der folgenden Referenzprobe auf Kamera/Kreisverkehr unter BX-002 sind durch BX-024/BX-026 präzisiert.
 
 08.12.2026 22:58 – [Build 366](https://github.com/p1337/BikeXercise/actions/runs/48167806635): Signatur/Pages erfolgreich; öffentliche 2.50.366 Release-Metadaten, OTA-Manifest, IPA und Bundle geprüft; SHA-256 `3b317b302017800da3462db6538b58ef06773e2d7c69790ede8f81ce57567f88`. Radio-Ausfallkorrektur, keine Geräteabnahme, Modellgrenzen und Kappelberg-Fix nicht in 366.
 

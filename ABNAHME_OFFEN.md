@@ -2,6 +2,9 @@
 
 Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächlicher Buildnummer als bestanden markieren. Keine Nutzerabnahmen aus CI oder Download ableiten. Rückmeldung: Test-ID, OK/Fehler, Build, Gerät und Fehlerbeschreibung. Auf sichere Testumgebung achten. Bei Hardwaretests zunächst niedrige Lasten.
 
+
+**ID-Korrektur 08.12.2026:** „BX-018 Aufzeichnung/T01“ heißt eindeutig BX-018/T01; „BX-018 Schutz/T01“ heißt BX-023/T01. Beide bisherigen Prüfaufträge bleiben offen und behalten ihren Inhalt. Die neue Kamera-, Höhen-/Physik- und Kreisverkehrsreklamation wird getrennt als BX-024/T01, BX-025/T01 und BX-026/T01 ergänzt. Keine der 57 zuvor offenen Abnahmen wurde geschlossen oder entfernt; danach sind es 60. Aktuelle Zuordnung und Vergaberegeln: [TODO.md](TODO.md).
+
 ## Build 343 – CI-signiert und Pages-Job erfolgreich
 [CI](https://github.com/p1337/BikeXercise/actions/runs/48042561418) · [Store](https://p1337.github.io/BikeXercise/). Direktabruf nicht unabhängig bestätigt; vor Test installierten Build prüfen. Bestandsabnahmen auf tatsächlich installiertem Build 343 oder bei unverändertem Funktionsumfang Build 342.
 
@@ -34,7 +37,7 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 - [ ] BX-004/T07: Build 344 installieren, echte Fahrt stoppen/speichern, App sofort neu öffnen, dann nächste Fahrt beginnen. Abschlusszeit und GPX müssen erhalten bleiben, keine Wiederaufnahme des alten abgeschlossenen Tracks, kein neuer Track bei fehlgeschlagener Archivierung. Speicherfehler nur in kontrollierter Testumgebung automatisiert prüfen; keine echten Fahrten absichtlich gefährden.
 
 ## Neu ab Build 345 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
-- [ ] BX-018 Aufzeichnung/T01: Manuell/automatisch, GPS ohne Start, ausdrücklicher Start, Pause/Weiter/Stop, Relaunch/Tageswechsel. Keine ungewollte Aufnahme oder Datenverluste, Live-Karte bleibt.
+- [ ] BX-018/T01: Manuell/automatisch, GPS ohne Start, ausdrücklicher Start, Pause/Weiter/Stop, Relaunch/Tageswechsel. Keine ungewollte Aufnahme oder Datenverluste, Live-Karte bleibt.
 
 ## Neu ab Build 346 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
 - [ ] BX-016/T01: Erstinstallation, Abbruch/Fehler, erneuter Besuch, neuer Build, Update, unbekannte/ausdrücklich bestätigte Version, Dark Mode, iOS/Safari/desktop. Keine erfundene Installationserkennung; bestehende URL und Daten erhalten. Nicht unterstützte Zustände bleiben offen.
@@ -91,7 +94,13 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 - [ ] BX-014/T01: Datenschutzlink in App und Web, Ablehnung/Widerruf der Berechtigungen, Offline-Review-Demo. Korrekte Information, kein unberechtigter Zugriff.
 - [ ] BX-015/T01: Zwei registrierte Geräte, Erststart Demo, grüner Berechtigungshinweis und 0,00 €, ein Tap, Relaunch/Offline/Update, zurück in Demo. Daten bleiben; Produktionskonfiguration ohne Beta-Flag negativ testen; keine Käufe oder Umsatzereignisse.
 - [ ] BX-017/T01: Nach gemeinsamer Distributionsfreigabe Einladung annehmen, Wiederverwendung/Weiterleitung/Widerruf, Installation/Update und kostenlose Beta. Keine manuelle UDID-Erfassung; keine unberechtigte Freischaltung.
-- [ ] BX-018 Schutz/T01: Nach Freigabe Privatheit und Zugriff prüfen, öffentlicher Store nur freigegebene Dateien; Lizenzpflichten, URL, Signatur, Installation/Update und Kostenlimit. Keine Secrets oder personenbezogene Daten.
+- [ ] BX-023/T01: Nach Freigabe Privatheit und Zugriff prüfen, öffentlicher Store nur freigegebene Dateien; Lizenzpflichten, URL, Signatur, Installation/Update und Kostenlimit. Keine Secrets oder personenbezogene Daten.
 - [ ] BX-020/T01: Gespeicherte Zeitreferenz, gleiche Route schneller/langsamer, Pause, Kreuzung/Schleife, Gegenrichtung, GPS-Lücke und Ende, Indoor/D100/Video. Korrekte Vorzeichen, Ghost nur bei Vergleichbarkeit, keine Auswirkung auf Navigation oder Trainer.
 - [ ] BX-021/T01: Alte Fahrten, gleiche/entgegengesetzte Strecke, wiederholter Health-Import, Indoor-Training mit/ohne Route, mehrere Videos, Offline/Relaunch, manuell zusammenführen/trennen und nachträgliche Werte. Originale, IDs und Zähler korrekt; keine künstliche Indoor-GPS-Geometrie.
 - [ ] BX-021/T02: Erst nach Provider-/Kosten-/Datenschutzfreigabe historisches Wetter, Ort/Zeit/Zeitzone, Fehlversuche, Offline und nachträgliche Ergänzung. Belegte Datenquelle, keine unzulässige Übermittlung.
+
+## Neu erfasst – höchste Priorität, noch nicht implementiert oder testbereit
+
+- [ ] BX-024/T01: Nach veröffentlichtem Kamera-Fix bekannte Kurven/Steigungen, minimale/maximale Zoomstufe, 3D/flach, Hoch-/Querformat und Hintergrund/Rückkehr prüfen. Fahrer horizontal mittig und oberhalb der Bedienung, kein Wackeln am Korrekturlimit, keine verfälschten Koordinaten oder Distanz. Build und tatsächliches Gerät bei Rückmeldung angeben; keine Abnahme aus dem Dokumentationscommit.
+- [ ] BX-025/T01: Nach veröffentlichtem Höhen-/Physik-Fix Simulation ohne reale Trainerlast: identische Watt/Masse bei Ebene, Steigung und Gefälle, danach 0 W im Gefälle und andere Fahrer-/Radmasse. Kontinuierliche Zeitverläufe aus Kräften und Trägheit, keine festen Geschwindigkeiten oder Sprünge. Fehlende Höhe bleibt unbekannt, alte Höhenantwort nach Abzweig ohne Wirkung; freie Fahrt/GPX/Video konsistent. Erst nach unabhängiger numerischer Prüfung und verifiziertem Build testbereit.
+- [ ] BX-026/T01: Nach veröffentlichtem Kreisel-Fix rechts/geradeaus/links jeweils schon vor Einfahrt wählen, vierarmigen/atypischen Kreisel und andere Anfahrtrichtung prüfen. Passende Ausfahrt relativ zur ursprünglichen Einfahrt, kein erneuter Pflicht-Tastendruck im Kreis, keine verlorene Auswahl oder ungeplante Vollrunde; einmaliges Abschlussfeedback. Umwahl und fehlende Ausfahrt gesondert prüfen; Build bei Rückmeldung angeben.
