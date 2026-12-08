@@ -335,19 +335,19 @@ jobs:
           team = profile["TeamIdentifier"][0]
           prefix = profile["ApplicationIdentifierPrefix"][0]
           entitlements = profile["Entitlements"]
-          # Both capabilities are required for the automatic camera Wi-Fi
-          # release. Fail before publishing if an old environment secret is
-          # still active, rather than silently ship a limited build.
-          wifi_keys = (
+          # Require all release capabilities; do not silently publish an
+          # app with the Apple Health implementation disabled.
+          required_keys = (
               "com.apple.developer.networking.HotspotConfiguration",
               "com.apple.developer.networking.wifi-info",
+              "com.apple.developer.healthkit",
           )
-          missing_wifi = [key for key in wifi_keys if entitlements.get(key) is not True]
-          if missing_wifi:
-              raise ValueError("Update IOS_ADHOC_PROFILE_BASE64 in apple-signing: missing " + ", ".join(missing_wifi))
-          camera_entitlements = Path("Streckenschmiede/CameraWiFi.entitlements")
-          camera_entitlements.write_bytes(plistlib.dumps({key: True for key in wifi_keys}))
-          print("Both camera Wi-Fi capabilities authorized by provisioning profile.")
+          missing = [key for key in required_keys if entitlements.get(key) is not True]
+          if missing:
+              raise ValueError("Update IOS_ADHOC_PROFILE_BASE64 in apple-signing: missing " + ", ".join(missing))
+          app_entitlements = Path("Streckenschmiede/CameraWiFi.entitlements")
+          app_entitlements.write_bytes(plistlib.dumps({key: True for key in required_keys}))
+          print("Camera Wi-Fi and HealthKit capabilities authorized by provisioning profile.")
           app_id = entitlements.get("application-identifier", "")
           if not re.fullmatch(r"[A-Z0-9]{10}", team):
               raise ValueError("Invalid Team ID in existing profile")
@@ -433,7 +433,7 @@ jobs:
         working-directory: Streckenschmiede
         run: |
           set -euo pipefail
-          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" MARKETING_VERSION="2.50.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" DEVELOPMENT_TEAM="${{ steps.provision.outputs.team_id }}" PRODUCT_BUNDLE_IDENTIFIER="${{ steps.provision.outputs.bundle_id }}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${{ steps.provision.outputs.identity }}" PROVISIONING_PROFILE_SPECIFIER="${{ steps.provision.outputs.profile_uuid }}" archive
+          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" MARKETING_VERSION="2.50.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" DEVELOPMENT_TEAM="${{ steps.provision.outputs.team_id }}" PRODUCT_BUNDLE_IDENTIFIER="${{ steps.provision.outputs.bundle_id }}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${{ steps.provision.outputs.identity }}" PROVISIONING_PROFILE_SPECIFIER="${{ steps.provision.outputs.profile_uuid }}" SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) HEALTHKIT_ENABLED' archive
       - name: Export Apple-signed IPA
         env:
           TEAM_ID: ${{ steps.provision.outputs.team_id }}
@@ -489,10 +489,11 @@ jobs:
           if signed.get("application-identifier") != profile["Entitlements"]["application-identifier"]:
               raise ValueError("Signed application identifier does not match embedded profile")
           for key in ("com.apple.developer.networking.HotspotConfiguration",
-                      "com.apple.developer.networking.wifi-info"):
+                      "com.apple.developer.networking.wifi-info",
+                      "com.apple.developer.healthkit"):
               if profile["Entitlements"].get(key) is not True or signed.get(key) is not True:
-                  raise ValueError("Exported app is missing required Wi-Fi capability: " + key)
-          print("Verified Apple Distribution signature, embedded OTA profile and both signed Wi-Fi entitlements.")
+                  raise ValueError("Exported app is missing required capability: " + key)
+          print("Verified Apple Distribution signature, embedded OTA profile, Wi-Fi and HealthKit entitlements.")
           PY
           python3 Streckenschmiede/scripts/package_release.py --ipa "$IPA" --store-html Streckenschmiede/webstore/index.html --out "$RUNNER_TEMP/site" --base-url "${PAGES_BASE_URL%/}/"
           if [ -f "$RUNNER_TEMP/ui/outdoor.png" ]; then cp "$RUNNER_TEMP/ui/outdoor.png" "$RUNNER_TEMP/site/ui-outdoor.png"; fi
