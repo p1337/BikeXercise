@@ -262,6 +262,8 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 
 ## Arbeitsprotokoll und Reihenfolge
 
+08.12.2026 – [Commit 1bcb816](https://github.com/p1337/BikeXercise/commit/1bcb8163d23a99e2f4ada79da5bde28ed7b1960a), [Build 352](https://github.com/p1337/BikeXercise/actions/runs/48084406851): Swift-Syntax, Health-Import-Regeltest und Beta-Zustandstest laut CI bestanden; Signatur/Deployment bei dieser Prüfung noch nicht vollständig bestätigt. Währenddessen weitere isolierte Entwürfe mit 30/30 Aktivitäts-/Geschwindigkeits-Assertions und 49/49 Swift-Kanal-Assertions sowie 12/12 neuen synthetischen Profilmarker-Tests lokal bestanden. Diese Entwürfe sind nicht integriert. Keine Beta-Berechtigung aus einer auslesbaren UDID abgeleitet. Weiterer paralleler Commit 020a608 hat Änderungen an Watt-Einblendung und Webstore; [Build 353](https://github.com/p1337/BikeXercise/actions/runs/48085194161) in der Pipeline, kein weiterer Release durch diese Dokumentationsaktualisierung. Abnahmen T04 (Watt-HUD) und T02 (Store) ergänzt; keine Nutzerabnahme angenommen.
+
 08.12.2026: Jüngste Anforderungen BX-001–009 erfasst. BX-001-Code auf cd36710, Build 335 bei Erfassung noch nicht bestätigt. BX-002–007 sowie BX-009 bleiben bis zur jeweiligen Abnahme offen. Priorität: Navigation/Feedback, Bibliothek/Health (Blocker isolieren), Physik/Trainer/Datenfelder und Profilbearbeitung. BX-008 bei jedem Release. Neue Nutzerwünsche nicht verlieren; bei externen Blockern unabhängige Aufgaben weiterbearbeiten.
 
 ---
