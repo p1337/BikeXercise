@@ -3681,6 +3681,13 @@ struct SettingsView: View {
 
     private var bikeAndRecordingSettings: some View {
         Form {
+            Section("Fahrer") {
+                NavigationLink {
+                    RiderProfileView()
+                } label: {
+                    Label("Fahrerprofil", systemImage: "person.crop.circle")
+                }
+            }
             Section("Fahrräder") {
                 NavigationLink {
                     BikeProfilesView(manager: bikeProfiles, sensors: sensors)

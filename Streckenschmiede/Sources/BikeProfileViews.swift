@@ -787,3 +787,90 @@ private struct BikeCameraCapture: UIViewControllerRepresentable {
         }
     }
 }
+
+
+struct RiderProfileView: View {
+    @State private var draft = RiderProfile()
+    @State private var loaded = false
+    @State private var message = ""
+    @State private var loadFailed = false
+    @State private var weight = ""
+    @State private var height = ""
+    @State private var year = ""
+    @State private var ftp = ""
+    @State private var rest = ""
+    @State private var maximum = ""
+    @State private var equipment = ""
+
+    var body: some View {
+        Form {
+            Section("Fahrer") {
+                TextField("Name", text: $draft.name)
+                TextField("Gewicht (kg)", text: $weight).keyboardType(.decimalPad)
+                TextField("Größe (cm)", text: $height).keyboardType(.decimalPad)
+                TextField("Geburtsjahr (optional)", text: $year).keyboardType(.numberPad)
+            }
+            Section("Training – optional") {
+                TextField("FTP (Watt)", text: $ftp).keyboardType(.numberPad)
+                TextField("Ruhepuls (bpm)", text: $rest).keyboardType(.numberPad)
+                TextField("Maximalpuls (bpm)", text: $maximum).keyboardType(.numberPad)
+                TextField("Ausrüstung / Gepäck (kg)", text: $equipment).keyboardType(.decimalPad)
+                Text("Fahrergewicht und aktives Fahrradgewicht bestimmen zusammen mit der Ausrüstung die virtuelle Fahrphysik. Fehlende Gewichte werden nicht als persönliche Messwerte erfunden.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Button("Fahrerprofil speichern") { save() }.disabled(!loaded || loadFailed)
+                if !message.isEmpty { Text(message).font(.caption) }
+            }
+        }
+        .navigationTitle("Fahrerprofil")
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            do {
+                draft = try RiderProfileStore.load()
+                weight = draft.weightKg.map { String($0) } ?? ""
+                height = draft.heightCm.map { String($0) } ?? ""
+                year = draft.birthYear.map { String($0) } ?? ""
+                ftp = draft.ftpWatts.map { String($0) } ?? ""
+                rest = draft.restingHeartRate.map { String($0) } ?? ""
+                maximum = draft.maximumHeartRate.map { String($0) } ?? ""
+                equipment = draft.equipmentKg.map { String($0) } ?? ""
+            } catch {
+                loadFailed = true
+                message = "Fahrerprofil konnte nicht geladen werden: " + error.localizedDescription
+            }
+        }
+    }
+
+    private func save() {
+        func decimal(_ raw: String) throws -> Double? {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            guard let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite else {
+                throw BikeProfileStore.profileError("Bitte gültige Zahlen eingeben.")
+            }
+            return value
+        }
+        func integer(_ raw: String) throws -> Int? {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            guard let value = Int(text) else { throw BikeProfileStore.profileError("Bitte ganze Zahlen eingeben.") }
+            return value
+        }
+        do {
+            var profile = draft
+            profile.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            profile.weightKg = try decimal(weight)
+            profile.heightCm = try decimal(height)
+            profile.birthYear = try integer(year)
+            profile.ftpWatts = try integer(ftp)
+            profile.restingHeartRate = try integer(rest)
+            profile.maximumHeartRate = try integer(maximum)
+            profile.equipmentKg = try decimal(equipment)
+            try RiderProfileStore.save(profile)
+            draft = profile
+            message = "Fahrerprofil gespeichert."
+        } catch { message = error.localizedDescription }
+    }
+}

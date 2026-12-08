@@ -359,3 +359,56 @@ enum BikeProfileStore {
         )
     }
 }
+
+
+/// Personal data is independent of the selected bicycle.
+struct RiderProfile: Codable, Equatable {
+    var name = ""
+    var weightKg: Double?
+    var heightCm: Double?
+    var birthYear: Int?
+    var ftpWatts: Int?
+    var restingHeartRate: Int?
+    var maximumHeartRate: Int?
+    var equipmentKg: Double?
+
+    var isValid: Bool {
+        name.count <= 80 &&
+        (weightKg.map { $0.isFinite && (20...250).contains($0) } ?? true) &&
+        (heightCm.map { $0.isFinite && (80...250).contains($0) } ?? true) &&
+        (birthYear.map { (1900...Calendar.current.component(.year, from: Date())).contains($0) } ?? true) &&
+        (ftpWatts.map { (1...1500).contains($0) } ?? true) &&
+        (restingHeartRate.map { (20...220).contains($0) } ?? true) &&
+        (maximumHeartRate.map { (40...250).contains($0) } ?? true) &&
+        (restingHeartRate.flatMap { resting in maximumHeartRate.map { resting < $0 } } ?? true) &&
+        (equipmentKg.map { $0.isFinite && (0...60).contains($0) } ?? true)
+    }
+
+    func totalMass(bikeWeight: Double?) -> Double? {
+        guard isValid, let weightKg, let bikeWeight, bikeWeight.isFinite,
+              (2...100).contains(bikeWeight) else { return nil }
+        let total = weightKg + bikeWeight + (equipmentKg ?? 0)
+        return (35...250).contains(total) ? total : nil
+    }
+}
+
+enum RiderProfileStore {
+    static func load(from url: URL = defaultURL()) throws -> RiderProfile {
+        guard FileManager.default.fileExists(atPath: url.path) else { return RiderProfile() }
+        let data = try Data(contentsOf: url)
+        guard data.count <= 16384 else { throw BikeProfileStore.profileError("Fahrerprofil zu groß") }
+        let profile = try JSONDecoder().decode(RiderProfile.self, from: data)
+        guard profile.isValid else { throw BikeProfileStore.profileError("Ungültiges Fahrerprofil") }
+        return profile
+    }
+
+    static func save(_ profile: RiderProfile, to url: URL = defaultURL()) throws {
+        guard profile.isValid else { throw BikeProfileStore.profileError("Ungültiges Fahrerprofil") }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(profile).write(to: url, options: .atomic)
+    }
+
+    static func defaultURL() -> URL {
+        BikeProfileStore.defaultURL().deletingLastPathComponent().appendingPathComponent("rider-profile-v1.json")
+    }
+}

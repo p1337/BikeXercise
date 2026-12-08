@@ -173,6 +173,21 @@ enum BikeProfileSelfTest {
         revised.bikeWeightKilograms = nil
         revised.setupNotes = String(repeating: "x", count: 2001)
         bikeExpect(!revised.isValid, "oversized setup rejected")
+        let riderURL = storeURL.deletingLastPathComponent().appendingPathComponent("rider-test.json")
+        var rider = RiderProfile()
+        bikeExpect(rider.totalMass(bikeWeight: 10) == nil, "missing rider mass is not invented")
+        rider.name = "Test"
+        rider.weightKg = 80
+        rider.heightCm = 180
+        rider.equipmentKg = 2
+        rider.ftpWatts = 250
+        try RiderProfileStore.save(rider, to: riderURL)
+        let loadedRider = try RiderProfileStore.load(from: riderURL)
+        bikeExpect(loadedRider == rider, "independent rider profile roundtrip")
+        bikeExpect(rider.totalMass(bikeWeight: 10) == 92, "rider plus bike and equipment")
+        bikeExpect(rider.totalMass(bikeWeight: nil) == nil, "missing bike mass")
+        rider.weightKg = -1
+        bikeExpect(!rider.isValid, "invalid rider weight")
         print("Bike profile and complete edit self-test passed")
     }
 }

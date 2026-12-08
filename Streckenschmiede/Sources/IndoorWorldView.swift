@@ -143,6 +143,7 @@ struct IndoorWorldView: View {
     @State private var demo = false
     @AppStorage("indoorDemoWatts") private var demoWatts = 150.0
     @AppStorage("indoorPhysicsMassKg") private var physicsMassKg = 90.0
+    @State private var rideProfileMassKg: Double?
     @AppStorage("indoorPhysicsCrr") private var physicsCrr = 0.006
     @AppStorage("indoorPhysicsCdA") private var physicsCdA = 0.40
     @State private var powerPhysics = IndoorPowerPhysics()
@@ -256,7 +257,7 @@ struct IndoorWorldView: View {
             currentPowerWatts = demo ? demoWatts : sensors.recordingSnapshot(at: now).powerWatts.map(Double.init)
             routeGrade = measuredGrade()
         }
-        powerPhysics.massKg = physicsMassKg
+        powerPhysics.massKg = rideProfileMassKg ?? physicsMassKg
         powerPhysics.rollingCoefficient = physicsCrr
         powerPhysics.dragArea = physicsCdA
         // An unavailable power sensor is shown as missing, not as measured 0 W.
@@ -336,7 +337,8 @@ struct IndoorWorldView: View {
                 }
                 DisclosureGroup("Fahrphysik") {
                     VStack(alignment: .leading) {
-                        Text("Gesamtgewicht Fahrer + Fahrrad: \(Int(physicsMassKg)) kg")
+                        Text("Gesamtgewicht ohne vollständige Profile: \(Int(physicsMassKg)) kg")
+                        Text("Ein vollständiges Fahrer- und Fahrradgewicht hat beim Start Vorrang.").font(.caption)
                         Slider(value: $physicsMassKg, in: 35...250, step: 1)
                         Text(String(format: "Rollwiderstand Crr: %.3f", physicsCrr))
                         Slider(value: $physicsCrr, in: 0.002...0.020, step: 0.001)
@@ -359,6 +361,9 @@ struct IndoorWorldView: View {
                 Button {
                     addressFocus = nil
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
+                    let rider = try? RiderProfileStore.load()
+                    let bike = try? BikeProfileStore.load()
+                    rideProfileMassKg = rider?.totalMass(bikeWeight: bike?.activeProfile?.bikeWeightKilograms)
                     powerPhysics.reset()
                     lastPowerSample = .distantPast
                     currentPowerWatts = sensors.recordingSnapshot(at: Date()).powerWatts.map(Double.init)
@@ -1684,7 +1689,6 @@ struct IndoorWorldView: View {
     /// distance, elapsed time or the actual geographic rider position.
     private func performUTurn(confirmedReturn: [CLLocationCoordinate2D]?) {
         guard fullscreen, mode != .video, let rider = riderPosition ?? current else { return }
-        completeTurnControl(.uTurn)
         let destination = activeRideDestination
         let reversedHeading = (heading + 180).truncatingRemainder(dividingBy: 360)
         let buffer = IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed)
@@ -1704,6 +1708,7 @@ struct IndoorWorldView: View {
             }
         }
         if reverse.isEmpty { reverse = [rider] }
+        if roadLength(reverse) >= 3 { completeTurnControl(.uTurn) }
         // Even if no local return leg exists yet, the original goal stays
         // intact and Valhalla can calculate from the current point.
         cancelDetourSelection()
@@ -2260,6 +2265,9 @@ struct IndoorWorldView: View {
     }
 
     private func pressDemo(_ key: DemoKey) {
+        // A single immediate input haptic for every non-power action,
+        // including boundaries and rejected turns. Power has its own haptic.
+        if key != .minus && key != .plus || detourSide != nil { RideHaptics.tap() }
         switch key {
         case .left: signalTurn(-90)
         case .right: signalTurn(90)
@@ -2310,11 +2318,7 @@ struct IndoorWorldView: View {
             }
         }
         .accessibilityLabel(label)
-        if powerOnly {
-            control.buttonStyle(.plain)
-        } else {
-            control.buttonStyle(RideHapticPlainButtonStyle())
-        }
+        control.buttonStyle(.plain)
     }
 
     private func toggleRidePlayback() {
