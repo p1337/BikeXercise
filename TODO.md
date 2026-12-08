@@ -101,7 +101,9 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Nachträgliche Anreicherung alter und neuer Fahrten: Health-Messreihen, echte Höheninformationen, Kamera-/Videodateien, Wetter und andere autorisierte Datenquellen. Herkunft, Zeitbezug und Qualität dokumentieren; Originaldaten unverändert, manuelle Korrektur nachvollziehbar. Auswertungen pro Strecke/Fahrrad/Zeitraum: Trainingshäufigkeit, Bestzeit, Trend, Ø/Max Tempo, Watt, Puls, Kadenz, Höhenmeter, Wettervergleich, Fortschritt; Indoor/Outdoor nicht unkritisch vermischen.
 - [ ] Tests: alter Datenbestand, Migration/Neustart/Offline, doppelter Health-Import, identische/ähnliche/umgekehrte Strecken, mehrere Videos, nachträglich verfügbare Daten, fehlende Werte, abgebrochenes Training, Demo, Zähler, keine neue Indoor-GPX-Datei, Wetter-Zeit-/Zeitzonen-/Fehlerfälle und Berechtigungen. Signierter Build und echte Geräteabnahme.
 
-## P0 · BX-005 – Wattbasierte Fahrphysik [ ]
+## P0 · BX-005 – Wattbasierte Fahrphysik [~]
+
+**Erneute Nutzerreklamation 08.12.2026, 13:03:** Beschleunigung über Watt funktioniert weder in Freie Fahrt noch in GPX-Streckenfahrt. Codeprüfung Build 345: `demoSpeed` und `trainerSpeedFactor` steuern weiterhin direkt km/h, kein Leistungsgeschwindigkeitsmodell. Sofortige Implementierungspriorität: gemeinsame SI-Physik für alle Indoor-Modi einschließlich Real Video, Demo-Watt +/- und Wischgeste (0 W zulässig), tatsächliche frische Trainer-/Leistungsmessung ohne künstlichen Tempo-Multiplikator, kontinuierliche Beschleunigung/Abbremsung und sichtbares Wattfeld. Steigung aus tatsächlich vorhandenen Höhenwerten, sonst gekennzeichneter Ebenen-Fallback; keine erfundene Höhenmessung. Vergleichstest für 100/250 W in freier und geführter Fahrt, Pause/Ausrollen, Controller und Gerätetest. Keine Fertigmeldung nur aufgrund eines grünen Builds.
 
 - [ ] ROUVY, Incyclist, Bluetooth SIG FTMS und D100-Herstellerangaben recherchieren und mit Quellen/Datum dokumentieren; eigene Modellannahmen von belegten Funktionen trennen.
 - [ ] Testbarer SI-Physikkern mit Antriebsleistung/Wirkungsgrad, Hangabtrieb, Roll- und Luftwiderstand, Fahrer-/Radmasse, optionalem Wind, kinetischer Energie und stabiler numerischer Integration aus dem Stand. Keine negativen Geschwindigkeiten, Divisionsfehler oder Zeitsprünge.
@@ -132,7 +134,9 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Regressionstest automatische DJI-WLAN-Verbindung, Wiederverbindung, 16:9, Bilddrehung, Drag-and-Drop und gekoppelte Videoaufnahme. Signaturberechtigungen unverändert, Node-24-Workflow beibehalten. Reale Geräteabnahme bleibt offen.
 
 
-## P1 · BX-016 – Beta-Webstore im iOS-App-Store-Stil [ ]
+## P0 · BX-016 – Beta-Webstore im iOS-App-Store-Stil [~]
+
+**Erneute Nutzerreklamation 08.12.2026, 13:03:** Die Seite soll wie die Produktdetailseite einer App im iOS App Store aussehen, nicht wie eine mittig platzierte Landingpage. Installieren/Aktualisieren oben direkt beim Icon/Titel, blau und sofort erreichbar. App-Icon, Titel, Beta/Entwicklerinfo, Versions-/Builddaten, echte vorhandene Screenshots, Beschreibung und Versionsinformationen darunter. Keine erfundenen Bewertungen/Installationszustände, kein Apple-Logo oder Behauptung eines offiziellen App Stores. Beide vorhandenen HTML-Dateien und der tatsächliche Pages-Release konsistent aktualisieren; bisherige geprüfte OTA-Pipeline erhalten. Veröffentlichung und tatsächlich abrufbare Seite prüfen.
 
 **Anforderung (08.12.2026):** Bestehende Beta-Downloadseite unter https://p1337.github.io/BikeXercise/ als native iOS-App-Store-ähnliche Produktkarte gestalten, mit eigenem BikeXercise-Branding und eindeutiger Kennzeichnung als unabhängiger Beta-Store (kein offizieller Apple App Store). App-Icon, Titel, Beta-Hinweis, Version/Build, Beschreibung und vorhandene echte Screenshots; helle/dunkle Darstellung, iPhone-Layout. Kostenlos, keine Kaufabfrage.
 
