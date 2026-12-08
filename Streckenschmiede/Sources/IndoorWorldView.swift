@@ -144,6 +144,7 @@ struct IndoorWorldView: View {
     @AppStorage("indoorDemoWatts") private var demoWatts = 150.0
     @AppStorage("indoorPhysicsMassKg") private var physicsMassKg = 90.0
     @State private var rideProfileMassKg: Double?
+    @State private var rideProfileMassNote = ""
     @AppStorage("indoorPhysicsCrr") private var physicsCrr = 0.006
     @AppStorage("indoorPhysicsCdA") private var physicsCdA = 0.40
     @State private var powerPhysics = IndoorPowerPhysics()
@@ -338,7 +339,7 @@ struct IndoorWorldView: View {
                 DisclosureGroup("Fahrphysik") {
                     VStack(alignment: .leading) {
                         Text("Gesamtgewicht ohne vollständige Profile: \(Int(physicsMassKg)) kg")
-                        Text("Ein vollständiges Fahrer- und Fahrradgewicht hat beim Start Vorrang.").font(.caption)
+                        Text("Fahrer + aktives Fahrrad + Gepäck haben beim Start Vorrang. Fehlt nur das Radgewicht, werden 10 kg als Annahme verwendet. Bei ungültigem Profil oder fehlender Fahrermasse gilt das Modellgewicht.").font(.caption)
                         Slider(value: $physicsMassKg, in: 35...250, step: 1)
                         Text(String(format: "Rollwiderstand Crr: %.3f", physicsCrr))
                         Slider(value: $physicsCrr, in: 0.002...0.020, step: 0.001)
@@ -363,7 +364,16 @@ struct IndoorWorldView: View {
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
                     let rider = try? RiderProfileStore.load()
                     let bike = try? BikeProfileStore.load()
-                    rideProfileMassKg = rider?.totalMass(bikeWeight: bike?.activeProfile?.bikeWeightKilograms)
+                    let resolution = bike.flatMap { store in
+                        rider?.resolvedMass(bikeWeight: store.activeProfile?.bikeWeightKilograms)
+                    }
+                    rideProfileMassKg = resolution?.kilograms
+                    if let resolution {
+                        rideProfileMassNote = String(format: "%.1f kg · %@", resolution.kilograms,
+                            resolution.usesAssumedBikeWeight ? "Rad: 10 kg angenommen" : "Fahrer + Rad + Gepäck")
+                    } else {
+                        rideProfileMassNote = String(format: "%.1f kg · Modellannahme", physicsMassKg)
+                    }
                     powerPhysics.reset()
                     lastPowerSample = .distantPast
                     currentPowerWatts = sensors.recordingSnapshot(at: Date()).powerWatts.map(Double.init)
@@ -963,6 +973,9 @@ struct IndoorWorldView: View {
                                 }
                                 else if let watts = currentPowerWatts { Text("\(Int(watts.rounded())) W").font(.headline.monospacedDigit()).foregroundStyle(.orange) }
                                 else { Text("Watt – · Sensor fehlt").font(.caption.bold()).foregroundStyle(.orange) }
+                                if !rideProfileMassNote.isEmpty {
+                                    Text(rideProfileMassNote).font(.caption2)
+                                }
                                 if let grade = routeGrade {
                                     Text(String(format: "%+.1f %%", grade * 100)).font(.caption.monospacedDigit())
                                 } else {

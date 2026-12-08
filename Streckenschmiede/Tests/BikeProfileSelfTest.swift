@@ -186,8 +186,13 @@ enum BikeProfileSelfTest {
         bikeExpect(loadedRider == rider, "independent rider profile roundtrip")
         bikeExpect(rider.totalMass(bikeWeight: 10) == 92, "rider plus bike and equipment")
         bikeExpect(rider.totalMass(bikeWeight: nil) == nil, "missing bike mass")
+        bikeExpect(rider.resolvedMass(bikeWeight: nil) == RiderMassResolution(kilograms: 92, usesAssumedBikeWeight: true), "unknown bicycle uses labeled 10 kg assumption")
+        bikeExpect(rider.resolvedMass(bikeWeight: 18) == RiderMassResolution(kilograms: 100, usesAssumedBikeWeight: false), "known bicycle overrides assumption")
+        bikeExpect(rider.resolvedMass(bikeWeight: .nan) == nil, "invalid known bike mass is not invented")
+        bikeExpect(loadedRider == rider, "mass resolution does not mutate saved profile")
         rider.weightKg = -1
         bikeExpect(!rider.isValid, "invalid rider weight")
+        bikeExpect(rider.resolvedMass(bikeWeight: nil) == nil, "invalid rider mass does not resolve")
         print("Bike profile and complete edit self-test passed")
     }
 }

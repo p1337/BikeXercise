@@ -62,9 +62,11 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 - [ ] BX-001/T03: iPhone/Click V2, freier und geführter Indoor-Modus. Steuerbutton jeweils einmal antippen, auch Zoom-/Watt-Grenze; einmaliges Eingabefeedback, ausgeführte Kehrtwende zusätzlich deutliches Manöverfeedback, keine periodischen Vibrationen. Alle nicht bestätigten Teile von T01/T02 bleiben offen.
 - [ ] BX-002/T05: Build 356 oder später; 3D-Karte in Nähe von Gebäuden/Steigung, Route wechseln und zoomen. Native Linie bleibt soweit MapKit möglich sichtbar, bei 3D-Verdeckung flache Ansicht prüfen; keine Fassadenlinie. T04 bleibt offen.
 
+## Neu ab Build 357 – CI-signiert und Pages-Job erfolgreich; tatsächliche Installation vorausgesetzt
+- [ ] BX-002/T06: Build 357 oder später; gleiche Strecke wie gemeldetes Video bei etwa 200 W, bereits passierte OSM-Kreuzungen, Richtungswechsel, Kameraschwenk und manuelle Kehrtwende. Keine rückwärtige Kreuzung oder Rücklaufspitze; echte Wenden weiter möglich. T01/T02 bleiben offen.
+
 ## Noch nicht als neue Funktion testbereit
 - [ ] BX-022/T02: Künftiger Build mit korrigierter Massenauflösung: Fahrergewicht vorhanden, Radgewicht fehlt → 10 kg ausdrücklich als Rad-Annahme plus Fahrer/Gepäck. Tatsächliches Radgewicht bei Profilwechsel nutzen; bei ungültiger/fehlender Fahrermasse gekennzeichnetes Modellgewicht. Kein Überschreiben des Profils; Geräteabnahme erst nach veröffentlichtem Build.
-- [ ] BX-002/T06: Build 357 oder später nach bestätigtem Deployment; gleiche Strecke wie gemeldetes Video bei etwa 200 W, bereits passierte OSM-Kreuzungen, Richtungswechsel, Kameraschwenk und manuelle Kehrtwende. Keine rückwärtige Kreuzung oder Rücklaufspitze; echte Wenden weiter möglich. T01/T02 bleiben offen.
 - [ ] BX-002/T02: Graphbestätigte Sackgasse auf geführter Zielroute, fehlende/verspätete Antwort, erneute Annäherung, importierte GPX-Spitzkehre. Genau eine kontrollierte Notwende, Ziel bleibt, kein Netzfehler-bedingter U-Turn.
 - [ ] BX-003/T01: Gemischte lokale/Health-Fahrtenliste mit Karte, Video, mehreren Clips/fehlender Datei, GPX/Real Video. Direkte Auswahl, stabile deduplizierte IDs, keine erfundenen Karten.
 - [ ] BX-004/T01: Freigegebene echte Fahrt automatisch exportieren; 69,9/70,0/70,1 km/h, Demo/Auto/Test, nicht abgeschlossene Fahrt, verweigerte Rechte, GPS-Lücke und Retry. Nur zulässige echte abgeschlossene Fahrt einmal übertragen.

@@ -392,6 +392,20 @@ struct RiderProfile: Codable, Equatable {
     }
 }
 
+/// A model assumption is never persisted as a measured bicycle weight.
+struct RiderMassResolution: Equatable {
+    let kilograms: Double
+    let usesAssumedBikeWeight: Bool
+}
+
+extension RiderProfile {
+    func resolvedMass(bikeWeight: Double?) -> RiderMassResolution? {
+        let assumed = bikeWeight == nil
+        guard let mass = totalMass(bikeWeight: bikeWeight ?? 10) else { return nil }
+        return RiderMassResolution(kilograms: mass, usesAssumedBikeWeight: assumed)
+    }
+}
+
 enum RiderProfileStore {
     static func load(from url: URL = defaultURL()) throws -> RiderProfile {
         guard FileManager.default.fileExists(atPath: url.path) else { return RiderProfile() }

@@ -22,6 +22,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
 
+08.12.2026 17:35: [Build 357](https://github.com/p1337/BikeXercise/actions/runs/48096694977) bestätigt Swift-Syntax, Indoor-Kreuzungsregression, Physik, Signatur-/OTA-Prüfung und erfolgreichen Pages-Job. Tatsächlicher öffentlicher Direktabruf nicht separat bestätigt; Wiederholungsfahrt T01/T06 offen. Mehrere Vollvalidierungstests (u.a. FTMS-Codec, GPS-Grade, Simulator) wurden übersprungen.
+
 Videoanalyse 08.12.2026 (55 s, 30 km/h, 200 W): bei ca. 37 s kurz entgegengesetzter Pfeil, danach starker Kameraschwenk und neue Abzweiggeometrie, bei 43–49 s weitere Rotation. Distanz steigt; exakte Ursache nicht allein aus Video beweisbar. Codebefund: auf Null geklemmte Projektion kann bereits passierte OSM-Kreuzung als unmittelbar voraus einstufen; Commit akzeptierte kurzen Rückwärtsanschluss. Korrektur: gerichtete Vorwärtsprüfung bei Graph und Commit, Abweisung kurzer Rücklaufspitzen im Anschluss, Kamerachord nicht mehr entgegen aktuellem Kurs, keine Kursneuberechnung aus degeneriertem Segment. Regressionen für passierte/exakte/vorausliegende Kreuzung ergänzt. Manuelle Kehrtwenden und importierte Geometrie unverändert; iOS-CI und Wiederholungsfahrt offen. Video nicht ins Repository kopiert.
 
 **P0 Robert 08.12.2026 16:24:** Wiederholte Doppelkehrtwende während laufender Fahrt, Video angekündigt. Nach Videoeingang tatsächlichen Ablauf prüfen; zwischen Kamerarotation, fehlerhafter Routengeometrie und automatischer Notwende unterscheiden. Ungewollte A→B→A-Rücksprünge verhindern, echte Sackgassen genau einmal verlassen, keine pauschale Sperre legitimer manueller Wenden/Spitzkehren. Reproduzierbaren Regressionstest und Gerätetest ergänzen.
@@ -134,6 +136,9 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Tests: alter Datenbestand, Migration/Neustart/Offline, doppelter Health-Import, identische/ähnliche/umgekehrte Strecken, mehrere Videos, nachträglich verfügbare Daten, fehlende Werte, abgebrochenes Training, Demo, Zähler, keine neue Indoor-GPX-Datei, Wetter-Zeit-/Zeitzonen-/Fehlerfälle und Berechtigungen. Signierter Build und echte Geräteabnahme.
 
 ## P0 · BX-022 – Persönliches Fahrerprofil und Systemgewicht [~]
+
+08.12.2026 17:35: Massenauflösung im bestehenden Fahrerprofil und gemeinsamen Indoor-Startpfad ergänzt: fehlendes Radgewicht bei gültiger Fahrermasse mit ausdrücklich gekennzeichneter 10-kg-Modellannahme, echtes Radgewicht hat Vorrang, ungültige Profile fallen auf Modellgewicht zurück. Keine Änderung gespeicherter Profile. Isolierter Swift-Test mit unverändertem RiderProfile-Auszug 14/14; fünf Regressionen im bestehenden BikeProfileSelfTest ergänzt. CI, Signatur, Deployment und Gerätetest T02 noch offen.
+
 
 08.12.2026: Commit [6084013](https://github.com/p1337/BikeXercise/commit/60840130b015d302fc3d50d9151cacea2c2ec102), [Build 356](https://github.com/p1337/BikeXercise/actions/runs/48093691463) einschließlich Profil-Selftest, signiertem Archiv, OTA-Verifikation und Pages-Job erfolgreich. Zwei Backlog-Einträge konsolidiert, Anforderungen erhalten. Abweichung: bei bekanntem Fahrergewicht und fehlendem Fahrradgewicht nutzt der ausgelieferte Code bisher das gesamte Modellgewicht, nicht die ausdrücklich gewünschte markierte 10-kg-Annahme für das Rad. Lokaler Korrekturkern (12/12 Swift-Assertions mit extrahiertem Profilvertrag) vorbereitet; Integration, vollständiger Profiltest und Geräteabnahme offen.
 
