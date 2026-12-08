@@ -35,10 +35,9 @@ struct IndoorFlightRoute {
     }
 }
 
-/// MapKit supplies the terrain-aware *annotation* placement. We read the
-/// actual laid-out UIKit annotation views and connect their screen positions
-/// in a single, constant-width layer above the map. No flat convert(lat/lon)
-/// path, no second MKPolyline, no native gradient mesh and no scene depth test.
+/// MapKit draws geographic route overlays. Camera follow uses the actual
+/// native rider annotation; a flat street mode is available where 3D
+/// imagery obscures the road.
 struct IndoorFlightMap: UIViewRepresentable {
     let pose: IndoorFlightPose?
     let rider: CLLocationCoordinate2D?
@@ -50,6 +49,7 @@ struct IndoorFlightMap: UIViewRepresentable {
     let signalPaths: [[CLLocationCoordinate2D]]
     let controlsTopFraction: Double?
     var resumeRevision: Int = 0
+    var streetView = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -188,6 +188,12 @@ struct IndoorFlightMap: UIViewRepresentable {
         var parent: IndoorFlightMap
         private weak var surface: Surface?
         private var installedRouteID: UUID?
+        private var nativeRouteID: UUID?
+        private var nativeAlong = -Double.infinity
+        private var nativeBranchSignature: Int?
+        private var nativeLines: [MKPolyline] = []
+        private var nativeColors: [ObjectIdentifier: UIColor] = [:]
+        private var installedStreetView: Bool?
         private var anchors: [Int64: TerrainAnchor] = [:]
         private var orderedAnchors: [TerrainAnchor] = []
         private var branchAnchors: [[TerrainAnchor]] = []
@@ -245,14 +251,77 @@ struct IndoorFlightMap: UIViewRepresentable {
             }
             guard UIApplication.shared.applicationState == .active,
                   surface.window != nil, map.bounds.width > 0, map.bounds.height > 0 else { return }
-            synchronizeAnchors(on: map, force: force || needsReanchor)
-            synchronizeBranchAnchors(on: map)
+            if installedStreetView != parent.streetView {
+                installedStreetView = parent.streetView
+                map.preferredConfiguration = MKImageryMapConfiguration(
+                    elevationStyle: parent.streetView ? .flat : .realistic)
+                invalidateTracking()
+            }
+            synchronizeNativeRoute(on: map)
             synchronizeMarker(on: map)
             if needsReanchor || lastPose == nil || force {
                 updateCamera(on: map, actual: marker.flatMap { annotationPoint($0, on: map) }, force: true)
             }
             rotateMarker(on: map)
             render()
+        }
+
+        // Use MapKit's own geographic overlay renderer instead of joining
+        // projected annotation centers across 3D buildings. Keep the line
+        // and the rider in the same geographic coordinate system.
+        private func synchronizeNativeRoute(on map: MKMapView) {
+            let route = parent.route
+            let along = parent.routeAlong
+            var hasher = Hasher()
+            for path in parent.signalPaths {
+                for p in path { hasher.combine(p.latitude); hasher.combine(p.longitude) }
+            }
+            let signature = hasher.finalize()
+            guard nativeRouteID != route?.id || abs(along - nativeAlong) >= 5 ||
+                  nativeBranchSignature != signature else { return }
+            if !nativeLines.isEmpty { map.removeOverlays(nativeLines) }
+            nativeLines = []
+            nativeColors = [:]
+            nativeRouteID = route?.id
+            nativeAlong = along
+            nativeBranchSignature = signature
+            func add(_ coordinates: [CLLocationCoordinate2D], color: UIColor) {
+                guard coordinates.count > 1, coordinates.allSatisfy({ CLLocationCoordinate2DIsValid($0) }) else { return }
+                let line = MKPolyline(coordinates: coordinates, count: coordinates.count)
+                nativeLines.append(line)
+                nativeColors[ObjectIdentifier(line)] = color
+            }
+            if let route, route.coordinates.count == route.distances.count,
+               let total = route.distances.last, total.isFinite {
+                let position = min(total, max(0, along))
+                let lower = max(0, position - 250)
+                let upper = min(total, position + max(1200, (parent.pose?.distance ?? 112) * 4))
+                func part(from start: Double, to end: Double) -> [CLLocationCoordinate2D] {
+                    guard end > start, let first = route.coordinate(at: start), let last = route.coordinate(at: end) else { return [] }
+                    let interior = route.coordinates.indices.filter {
+                        route.distances[$0] > start && route.distances[$0] < end
+                    }.map { route.coordinates[$0] }
+                    return [first] + interior + [last]
+                }
+                if parent.freeRide {
+                    add(part(from: lower, to: upper), color: .systemCyan)
+                } else {
+                    add(part(from: lower, to: position), color: .systemGray)
+                    add(part(from: position, to: upper), color: .systemBlue)
+                }
+            }
+            for branch in parent.signalPaths.prefix(3) { add(branch, color: .systemGreen) }
+            map.addOverlays(nativeLines, level: .aboveRoads)
+        }
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKPolylineRenderer(polyline: line)
+            renderer.strokeColor = nativeColors[ObjectIdentifier(line)] ?? .systemBlue
+            renderer.lineWidth = 5
+            renderer.lineCap = .round
+            renderer.lineJoin = .round
+            return renderer
         }
 
         private func synchronizeAnchors(on map: MKMapView, force: Bool) {
@@ -474,7 +543,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             defer { applyingCamera = false }
             let camera = MKMapCamera(lookingAtCenter: center,
                                      fromDistance: distance,
-                                     pitch: 85, heading: pose.heading)
+                                     pitch: parent.streetView ? 0 : 55, heading: pose.heading)
             // No travel animation from the old native camera.
             UIView.performWithoutAnimation {
                 CATransaction.begin()
@@ -500,20 +569,8 @@ struct IndoorFlightMap: UIViewRepresentable {
                   let surface, surface.window != nil else { return }
             let map = surface.map
             guard map.bounds.width > 0, map.bounds.height > 0 else { return }
-            if CACurrentMediaTime() < projectionSettlesAt {
-                // Old projected route ink must not sweep across the map.
-                surface.ink.render(samples: [], rider: nil, along: parent.routeAlong,
-                    freeRide: parent.freeRide, zoom: parent.pose?.distance ?? 112, branches: [])
-                return
-            }
-            let markerPoint = marker.flatMap { annotationPoint($0, on: map) }
-            let samples = orderedAnchors.map {
-                ProjectedSample(meters: $0.meters, point: annotationPoint($0, on: map))
-            }
-            let branches = branchAnchors.map { path in path.map { annotationPoint($0, on: map) } }
-            surface.ink.render(samples: samples, rider: markerPoint, along: parent.routeAlong,
-                               freeRide: parent.freeRide, zoom: appliedFollowDistance ?? parent.pose?.distance ?? 112,
-                               branches: branches)
+            // No screen-space route ink over buildings. Native overlays
+            // are drawn by MapKit; the visible rider remains an annotation.
             rotateMarker(on: map)
         }
 

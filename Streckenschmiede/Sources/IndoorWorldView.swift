@@ -27,6 +27,10 @@ struct IndoorWorldView: View {
     @State private var points: [CLLocationCoordinate2D] = []
     @State private var flightRoute: IndoorFlightRoute?
     @State private var flightCamera: IndoorFlightPose?
+    @AppStorage("indoorFlatStreetView") private var flatStreetView = false
+    @State private var roadRecoveryPending = false
+    @State private var lastRoadPlacementCheck = Date.distantPast
+    @State private var offRoadSince: Date?
     @State private var smoothedCameraCenter: CLLocationCoordinate2D?
     @State private var scene: MKLookAroundScene?
     @State private var index = 0
@@ -239,7 +243,7 @@ struct IndoorWorldView: View {
     }
 
     private func advancePowerPhysics(now: Date, dt: Double) {
-        guard fullscreen, running, !routing else { return }
+        guard fullscreen, running, !routing, !roadRecoveryPending else { return }
         if mode == .free && !guided && points.count < 2 {
             powerPhysics.reset()
             return
@@ -964,7 +968,22 @@ struct IndoorWorldView: View {
                             if mode != .video {
                                 Menu {
                                     ForEach(VisualMode.allCases, id: \.self) { style in
-                                        Button(style.rawValue) { visualMode = style }
+                                        Button(style.rawValue) { visualMode = style; flatStreetView = false }
+                                    }
+                                    Divider()
+                                    Button {
+                                        flatStreetView.toggle()
+                                        if flatStreetView { visualMode = .aerial3D }
+                                        cameraResumeRevision &+= 1
+                                    } label: {
+                                        Label(flatStreetView ? "3D-Perspektive" : "Flache Straßenansicht", systemImage: "map")
+                                    }
+                                    if mode == .free && !guided {
+                                        Button {
+                                            recoverRoadPlacement()
+                                        } label: {
+                                            Label("Auf Straße setzen", systemImage: "location.fill")
+                                        }
                                     }
                                 } label: {
                                     Image(systemName: "map").font(.system(size: 19, weight: .semibold)).foregroundStyle(.orange).frame(width: 46, height: 46).modifier(RideGlassControl())
@@ -1128,7 +1147,8 @@ struct IndoorWorldView: View {
                         freeRide: mode == .free && !guided,
                         signalPaths: signalPaths,
                         controlsTopFraction: flightControlsTopFraction,
-                        resumeRevision: cameraResumeRevision)
+                        resumeRevision: cameraResumeRevision,
+                        streetView: flatStreetView)
             .allowsHitTesting(false)
     }
 
@@ -1309,6 +1329,8 @@ struct IndoorWorldView: View {
         }.clipped()
     }
     private func stopLocalRoadTasks() {
+        roadRecoveryPending = false
+        offRoadSince = nil
         roadNetworkGeneration = UUID()
         roadNetworkTask?.cancel(); roadNetworkTask = nil
         localRoadNetwork = nil; lastRoadNetworkRequest = .distantPast
@@ -1401,7 +1423,9 @@ struct IndoorWorldView: View {
         refreshMinimapRoads(at: live, force: true)
         lastJunctionCheck = .distantPast
         if fullscreen {
-            if !placeOnInitialRoad(at: live) { tryPendingRoadTurn(at: live) }
+            if roadRecoveryPending {
+                if placeOnInitialRoad(at: live, allowRecovery: true) { roadRecoveryPending = false }
+            } else if !placeOnInitialRoad(at: live) { tryPendingRoadTurn(at: live) }
         }
     }
 
@@ -2559,7 +2583,7 @@ struct IndoorWorldView: View {
             center = projected(p, meters: maxOffset, bearing: bearing(p, center))
         }
         smoothedCameraCenter = center
-        // Pitch is fixed inside IndoorFlightMap; no input changes it.
+        // The native renderer uses a moderate 3D perspective or flat street view.
         flightCamera = IndoorFlightPose(center: center, distance: smoothedZoom, heading: smooth)
     }
     private func projected(_ p: CLLocationCoordinate2D, meters: Double, bearing: Double) -> CLLocationCoordinate2D {
@@ -2941,12 +2965,30 @@ struct IndoorWorldView: View {
     }
 
     @discardableResult
-    private func placeOnInitialRoad(at p: CLLocationCoordinate2D) -> Bool {
-        guard fullscreen, mode == .free, !guided, points.count < 2,
-              accumulated < 1, let network = localRoadNetwork,
+    private func placeOnInitialRoad(at p: CLLocationCoordinate2D, allowRecovery: Bool = false) -> Bool {
+        guard fullscreen, mode == .free, !guided,
+              (allowRecovery || (points.count < 2 && accumulated < 1)),
+              let network = localRoadNetwork,
+              meterDistance(network.center, p) < network.coverageRadius - 20,
               let path = network.initialRoadPath(from: p, heading: heading),
               path.count > 1, let start = path.first else { return false }
+        cancelTurnFallback()
+        cancelJunctionPreload()
         cancelFreeRoute()
+        clearTurnSignal()
+        branchRecovery = nil
+        recoveryUntil = nil
+        recoveryJunctionID = nil
+        nearbyTurns = []
+        selectedTurnID = nil
+        lastPassedJunction = nil
+        lastJunctionCheck = .distantPast
+        reversalReturnPath = []
+        traveledRoadHistory = []
+        riddenHUD = []
+        offRoadSince = nil
+        roadRecoveryPending = false
+        cameraResumeRevision &+= 1
         points = path
         index = 0
         carry = 0
@@ -2968,6 +3010,34 @@ struct IndoorWorldView: View {
         refreshMinimapRoads(at: start, force: true)
         message = ""
         return true
+    }
+
+    private func recoverRoadPlacement() {
+        guard mode == .free, !guided, let p = riderPosition ?? current else { return }
+        if !placeOnInitialRoad(at: p, allowRecovery: true) {
+            roadRecoveryPending = true
+            powerPhysics.reset()
+            message = "Bestätigte Straße wird gesucht …"
+            refreshRoadNetwork(at: p, retry: true)
+        }
+    }
+
+    /// Avoid spontaneous jumps at crossings or on a temporarily incomplete
+    /// network. Recover only a sustained, substantial off-road discrepancy
+    /// during free riding, not an imported or destination route.
+    private func checkRoadPlacement(at p: CLLocationCoordinate2D, now: Date) -> Bool {
+        guard mode == .free, !guided, running, pendingTurn == nil, !continuationPending,
+              now.timeIntervalSince(lastRoadPlacementCheck) >= 1.5 else { return false }
+        lastRoadPlacementCheck = now
+        guard let network = localRoadNetwork,
+              meterDistance(network.center, p) < network.coverageRadius - 100,
+              let path = network.initialRoadPath(from: p, heading: heading, maximumSnapDistance: 120),
+              let start = path.first else { offRoadSince = nil; return false }
+        if meterDistance(p, start) <= 25 { offRoadSince = nil; return false }
+        if let since = offRoadSince, now.timeIntervalSince(since) >= 3 {
+            return placeOnInitialRoad(at: p, allowRecovery: true)
+        } else if offRoadSince == nil { offRoadSince = now }
+        return false
     }
 
     private func extendRoad(from p: CLLocationCoordinate2D) {
@@ -3091,6 +3161,14 @@ struct IndoorWorldView: View {
         }
         if fullscreen, mode != .video, let rider = riderPosition ?? current {
             refreshRoadNetwork(at: rider)
+            if roadRecoveryPending {
+                if !placeOnInitialRoad(at: rider, allowRecovery: true) {
+                    refreshRoadNetwork(at: rider, retry: true)
+                    return
+                }
+                return
+            }
+            if checkRoadPlacement(at: rider, now: now) { return }
             refreshMinimapRoads(at: rider)
             if let until = recoveryUntil, flightRouteAlong >= until - 0.5 {
                 recoveryUntil = nil
