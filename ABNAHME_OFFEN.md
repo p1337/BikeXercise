@@ -1,0 +1,52 @@
+# BikeXercise – offene Geräte- und Freigabeabnahmen
+
+Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächlicher Buildnummer als bestanden markieren. Keine Nutzerabnahmen aus CI oder Download ableiten. Rückmeldung: Test-ID, OK/Fehler, Build, Gerät und Fehlerbeschreibung. Auf sichere Testumgebung achten. Bei Hardwaretests zunächst niedrige Lasten.
+
+## Build 342 – CI-signiert und Pages-Job erfolgreich
+[CI](https://github.com/p1337/BikeXercise/actions/runs/48033566350) · [Store](https://p1337.github.io/BikeXercise/). Direktabruf nicht unabhängig bestätigt; vor Test installierten Build prüfen. Build 343 läuft zum Dokumentationszeitpunkt und ist nicht testbereit.
+
+- [ ] BX-001/T01: Indoor-Demo, Hoch-/Querformat und kleines Display: Zoom, Tempo, links/rechts/geradeaus/wenden schnell nacheinander. Keine Überlagerung, eigener Marker sichtbar, orange Eingabe/grüne Ausführung und einmaliges Haptikfeedback. Vollständiges Pause-/Wattfeedback noch offen.
+- [ ] BX-001/T02: Click V2 und D100 verbinden, D-Pad, Z/A/Y/B, trennen und erneut verbinden. Korrekte Tastenbelegung, keine Doppelauslösung; neue Watt-Tasten noch offen.
+- [ ] BX-002/T01: Feste Zielroute bei hohem Demotempo, Kreuzungen, Umfahrung und Wende. Keine spontanen Doppelwenden, kein Rückwärtssprung oder ungewollte Neuberechnung. Neue Sackgassenkorrektur noch nicht integriert.
+- [ ] BX-003/T02: Lokale Fahrten derselben und verschiedener Strecken, Gruppierung, Einzelansicht, Neustart. Keine verlorenen Fahrten oder fälschliche Zusammenfassung von Hin- und Rückrichtung.
+- [ ] BX-003/T03: Realer Trainer, Start/Pause/Weiter/Stop; anschließend Demo separat, Bibliothek und Neustart. Reales Training gespeichert, keine künstlichen GPS-Strecken, Demo nicht als echtes Training.
+- [ ] BX-004/T02: Apple Health mit bekannten Radfahrten (mit/ohne GPS) einmal verbinden. Import, App-Neustart und wiederholtes Öffnen prüfen. Persistente UUID-Deduplizierung, fehlende Route kenntlich machen, Daten bei abgelehnter Freigabe nicht löschen.
+- [ ] BX-004/T03: Nach einmaliger Health-Freigabe in einer anderen App eine neue Radfahrt erzeugen. BikeXercise wieder öffnen, ohne Sync-Knopf. Neue Fahrt erscheint genau einmal, frühere Fahrten bleiben; nach erneutem Start weiter vorhanden. Kein Exporttest.
+- [ ] BX-008/T01: Auf freigegebenem Installationsweg auf Build 342 aktualisieren; vorhandene Profile, Videos und Fahrten erhalten; native App-Name BikeXercise.
+- [ ] BX-008/T02: DJI Action 5 Pro verbinden, 16:9, Rotation, Vollbild, Mini-Karte, Aufnahme, WLAN-Verlust/Wiederverbindung und Hintergrund. Bild/Marker sichtbar, Video korrekt zugeordnet, keine Hänger.
+- [ ] BX-009/T01: Bestehendes Profil, Foto hinzufügen/ersetzen/entfernen, Name/Typ/Setup/Radumfang ändern, Abbruch, Neustart. UUID und Sensoren erhalten; richtige Messhilfe.
+- [ ] BX-009/T02: Sensor-/Trainerzuordnung ändern, Profil wechseln, CSC-Strecke und Umfang prüfen. Keine ungewollte Aktivierung oder Verlust anderer Profile.
+- [ ] BX-010/T01: Safari-Store als neue Homescreen-Verknüpfung hinzufügen; Store und native App unterscheidbar, Download weiterhin nutzbar.
+- [ ] HIST/T01: Reale 30-/120-minütige Fahrt, Sperrbildschirm, GPS-Lücke, Neustart, Tageswechsel, Stop-and-go und manuelle Pause. Rechte verweigern/erteilen. Keine Datenverluste, korrekte Zeiten.
+- [ ] HIST/T02: Outdoor/Indoor, Hoch-/Querformat, große Schrift/VoiceOver, 1/2/4/6/8 Datenfelder, Zoom, Kompass, 3D und Zentrierung. Layout gespeichert, keine Überlagerung.
+- [ ] HIST/T03: Apple/OSM/CyclOSM, Zielsuche, alternative Strecke, Zwischenziele, Start bestätigen/abbrechen, Abweichung, GPS-Lücke und Sprachansagen. Kein unbestätigter Austausch; Attribution sichtbar.
+- [ ] HIST/T04: Brustgurt, CSC, Leistung, Temperatur, mehrere Sensoren desselben Typs, bevorzugte Quelle trennen/wiederverbinden. Frische reale Werte, korrekter Fallback, keine erfundenen Nullen.
+- [ ] HIST/T05: D100/FTMS und Click V2 verbinden; sichere niedrige Lasten, ERG/Steigung, Verbindungsverlust/Not-Stopp, virtuelle Gänge. Keine unzulässigen Kommandos; bestätigte Gangwechsel.
+- [ ] HIST/T06: Lokale Workout-Vorlage mit/ohne D100, Start/Pause/Weiter/Überspringen/Stop. Korrekte Intervalle und bestätigte unterstützte FTMS-Ziele.
+- [ ] HIST/T07: Historie mehrerer Fahrten, GPX/TCX/CSV/FIT, Karte, Zeit-/Distanzdiagramme, Perioden, Rekorde. Echte Werte, keine erfundenen Segmente, stabile Exporte.
+- [ ] HIST/T08: Lokale/iCloud-Audiodateien, Rechteentzug, Bluetooth, Hintergrund und Navigationsansage. Nur autorisierte Dateien; Musik/Unterbrechung nachvollziehbar.
+- [ ] HIST/T09: Kamera/GPS-Bluetooth-Remote falls vorhanden, Aufnahme/Stop, GNSS, Abbrüche, Videozuordnung. Echte Daten, Wiederverbindung; noch nicht fertige Remote-Integration nicht als bestanden markieren.
+
+## Neu ab Build 343, erst nach bestätigtem CI/Deployment testbereit
+- [ ] BX-004/T04: Einmal verbinden, App geöffnet lassen, neue Health-Radfahrt und verspätet verfügbare GPS-Route synchronisieren. Neue Fahrt und Route erscheinen ohne Sync-Knopf; mehrfach öffnen, keine Duplikate. Relaunch mit gespeichertem Anchor und abgebrochenem/fehlgeschlagenem Import testen. Lokal archivierte Daten bei Löschung in Health erhalten. Hintergrundzustellung bei suspendierter App ist hier NICHT implementiert.
+
+## Noch nicht als neue Funktion testbereit
+- [ ] BX-002/T02: Graphbestätigte Sackgasse auf geführter Zielroute, fehlende/verspätete Antwort, erneute Annäherung, importierte GPX-Spitzkehre. Genau eine kontrollierte Notwende, Ziel bleibt, kein Netzfehler-bedingter U-Turn.
+- [ ] BX-003/T01: Gemischte lokale/Health-Fahrtenliste mit Karte, Video, mehreren Clips/fehlender Datei, GPX/Real Video. Direkte Auswahl, stabile deduplizierte IDs, keine erfundenen Karten.
+- [ ] BX-004/T01: Freigegebene echte Fahrt automatisch exportieren; 69,9/70,0/70,1 km/h, Demo/Auto/Test, nicht abgeschlossene Fahrt, verweigerte Rechte, GPS-Lücke und Retry. Nur zulässige echte abgeschlossene Fahrt einmal übertragen.
+- [ ] BX-004/T05: Hintergrundzustellung nach geeigneter Signatur, neue externe Radfahrt bei suspendierter App, späteres Öffnen, Offline/geschützte Daten, wiederholte Observer-Zustellung. Keine Duplikate; keine garantierte Echtzeit behaupten.
+- [ ] BX-004/T06: Echte Fahrt nach Abschluss/Tageswechsel/Wiederherstellung ohne Knopf exportieren; App schließen und neu öffnen; Workout-/Route-Teilfehler einzeln wiederholen, fehlende Schreibrechte. Kein Rückimport-Duplikat; unbekannte Altdaten nicht automatisch als Cycling deklarieren.
+- [ ] BX-005/T01: D100, 0/100/250 W, 0/+5/-5 %, Ausrollen, Pause und fehlende Messwerte. Echte Watt treiben plausible Geschwindigkeit, keine erfundenen Werte.
+- [ ] BX-006/T01: D100, verrauschte Höhen, +8→-5 %, fehlende Höhe, Pause/Stop/Verlust. Geglättete Last in Gerätelimits, bestätigte Befehle, sichere Beendigung.
+- [ ] BX-007/T01: Datenfelder Demo/Trainer, fehlende Messwerte, Minimap, schmale Displays. Echte/Demo-Watt getrennt, Marker sichtbar, Einheiten korrekt.
+- [ ] BX-014/T01: Datenschutzlink in App und Web, Ablehnung/Widerruf der Berechtigungen, Offline-Review-Demo. Korrekte Information, kein unberechtigter Zugriff.
+- [ ] BX-015/T01: Zwei registrierte Geräte, Erststart Demo, grüner Berechtigungshinweis und 0,00 €, ein Tap, Relaunch/Offline/Update, zurück in Demo. Daten bleiben; Produktionskonfiguration ohne Beta-Flag negativ testen; keine Käufe oder Umsatzereignisse.
+- [ ] BX-016/T01: Erstinstallation, Abbruch/Fehler, erneuter Besuch, neuer Build, Update, unbekannte/ausdrücklich bestätigte Version, Dark Mode, iOS/Safari/desktop. Keine erfundene Installationserkennung; bestehende URL und Daten erhalten.
+- [ ] BX-017/T01: Nach gemeinsamer Distributionsfreigabe Einladung annehmen, Wiederverwendung/Weiterleitung/Widerruf, Installation/Update und kostenlose Beta. Keine manuelle UDID-Erfassung; keine unberechtigte Freischaltung.
+- [ ] BX-018 Schutz/T01: Nach Freigabe Privatheit und Zugriff prüfen, öffentlicher Store nur freigegebene Dateien; Lizenzpflichten, URL, Signatur, Installation/Update und Kostenlimit. Keine Secrets oder personenbezogene Daten.
+- [ ] BX-018 Aufzeichnung/T01: Manuell/automatisch, GPS ohne Start, ausdrücklicher Start, Pause/Weiter/Stop, Relaunch/Tageswechsel. Keine ungewollte Aufnahme oder Datenverluste, Live-Karte bleibt.
+- [ ] BX-019/T01: Stillstand 9,9/10/10,1 s, Drift/Tunnel/schlechte Genauigkeit, Wiederanfahren, manuelle Pause, temporäre/dauerhafte Deaktivierung und Reaktivierung. Autopause nach belastbaren 10 s; keine künstliche Strecke.
+- [ ] BX-019/T02: Display-Wachhalten im aktiven Cockpit, Hintergrund, Hoch-/Querformat, Fahrtende, deaktivierte Einstellung. Keine systemweite dauerhafte Wachhaltung.
+- [ ] BX-020/T01: Gespeicherte Zeitreferenz, gleiche Route schneller/langsamer, Pause, Kreuzung/Schleife, Gegenrichtung, GPS-Lücke und Ende, Indoor/D100/Video. Korrekte Vorzeichen, Ghost nur bei Vergleichbarkeit, keine Auswirkung auf Navigation oder Trainer.
+- [ ] BX-021/T01: Alte Fahrten, gleiche/entgegengesetzte Strecke, wiederholter Health-Import, Indoor-Training mit/ohne Route, mehrere Videos, Offline/Relaunch, manuell zusammenführen/trennen und nachträgliche Werte. Originale, IDs und Zähler korrekt; keine künstliche Indoor-GPS-Geometrie.
+- [ ] BX-021/T02: Erst nach Provider-/Kosten-/Datenschutzfreigabe historisches Wetter, Ort/Zeit/Zeitzone, Fehlversuche, Offline und nachträgliche Ergänzung. Belegte Datenquelle, keine unzulässige Übermittlung.

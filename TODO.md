@@ -2,6 +2,8 @@
 
 Stand: 08.12.2026 · Branch `streckenschmiede-ios` · Store: https://p1337.github.io/BikeXercise/
 
+**Offene Geräteabnahmen:** [ABNAHME_OFFEN.md](ABNAHME_OFFEN.md). Keine Abnahme ohne ausdrückliche Bestätigung der jeweiligen Test-ID und des tatsächlich installierten Builds.
+
 **Neue Anforderungen zuerst hier erfassen.** Diese Liste hat Vorrang vor den historischen Aufgaben weiter unten. Verbindlicher Ablauf: [AGENTS.md](AGENTS.md). `[ ]` offen, `[~]` in Arbeit, `[!]` blockiert, `[x]` nachgewiesen erledigt. Ein Commit, grüner Build und iPhone-Abnahme sind unterschiedliche Nachweise. Nicht committed Codefragmente zählen nicht.
 
 ## P0 · BX-001 – Indoor-Tasten und Feedback [~]
@@ -42,7 +44,9 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 - [ ] Geräteabnahme: einmal verbinden, externe Fahrt ohne Knopf importieren, eigene Fahrt ohne Knopf exportieren, Neustart/Offline/fehlende Freigabe und doppelte Synchronisierung prüfen.
 
 
-Blocker: HealthKit-Entitlement im aktuell verwendeten Profil und in der tatsächlichen signierten IPA prüfen; gegebenenfalls Apple Developer HealthKit aktivieren, Ad-hoc-Profil mit vorhandenen WLAN-Berechtigungen erneuern. Bundle-ID bleibt de.p1337.LoRaLab. Marco separat nach UDID ergänzen.
+Signaturnachweis: Build 342 prüfte die Basis-HealthKit-Berechtigung im bestehenden Profil und in der exportierten IPA erfolgreich. Separates Background-Delivery-Entitlement ist im aktuellen Signing-Workflow nicht enthalten; Hintergrundzustellung über suspendierte App und etwaige Profiländerung bleiben gesondert zu klären. Schreibberechtigung, Exportintegration und echte Geräteabnahme bleiben offen. Bundle-ID und bestehende Profile unverändert.
+
+Export-Sicherheitsbefund 08.12.2026: `writeDailyGPX` erzeugt auch Archivzeilen für laufende Fahrten (Bibliothek und manueller GPX-Export). `RideArchiveEntry` enthält keine eindeutige Abschluss- oder Aktivitätsherkunft. Nicht alle vorhandenen Archivzeilen blind als echte abgeschlossene Radfahrten zu Apple Health schreiben. Persistente Abschluss- und Herkunftsnachweise ergänzen; unklare Altdaten nicht automatisch als Radfahrt einstufen. Lokaler separater Kandidaten-Regelkern: 24/24 neue Assertions, bestehender Export-Regelkern erneut 37/37. Noch nicht integriert oder in CI getestet.
 
 - [ ] HealthKit-Featureflag, Lese-/Schreib-Usage-Descriptions, signiertes Entitlement und Nutzerfreigabe. Ohne Freigabe keine behaupteten Exporte.
 - [ ] Eigene abgeschlossene Radfahrten mit Maximalgeschwindigkeit streng unter 70 km/h automatisch übertragen; 70,0 und darüber ausschließen. Interpretation als Fahrt-Maximum dokumentieren; bekannte Auto-/Testfahrten sowie Demo ausschließen.
