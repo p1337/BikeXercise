@@ -90,6 +90,16 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 - [ ] Veröffentlichtes Paket auf beide Namen und funktionierenden OTA-Link prüfen.
 - [ ] Release/Pages prüfen; auf dem iPhone neues Safari-Homescreen-Lesezeichen anlegen und Namen bestätigen. Bereits angelegte Symbole werden nicht automatisch zuverlässig umbenannt.
 
+## P2 · BX-011 – Schutzrechte und vertrauliche Zukunftsforschung [!]
+
+**Keine Implementierung und keine Veröffentlichung neuer Erfindungsdetails.** Externe Freigabe durch den Projektinhaber nach vertraulicher Schutzrechtsprüfung erforderlich. Dieses öffentliche Ticket enthält bewusst keine vertraulichen technischen Lösungsansätze.
+
+- [ ] Markenrecherche EU/USA, Wort-/Bildmarke, Klassen, Kosten und mögliche Kollisionen prüfen.
+- [ ] Bestehende öffentliche Offenlegungen, Drittanbieterrechte, Lizenzen und Erfinder-/Anmelderzuordnung prüfen; vertrauliche Patentfähigkeitsrecherche mit Patentanwalt.
+- [ ] Zukunftskonzepte ausschließlich vertraulich dokumentieren und ihre technische Neuheit, Machbarkeit, Sicherheitsanforderungen, regulatorische Anforderungen und wirtschaftlichen Nutzen bewerten.
+- [ ] Prioritäten, Anmeldestrategie, Kosten bis zur Erteilung und laufende Gebühren bewerten.
+- [ ] Separate ausdrückliche Freigabe vor jeder Implementierung oder Offenlegung von Forschungsergebnissen. Automatisierte Aufgabenprüfung darf dieses Ticket nicht zur Programmierung auswählen.
+
 ## Arbeitsprotokoll und Reihenfolge
 
 08.12.2026: Jüngste Anforderungen BX-001–009 erfasst. BX-001-Code auf cd36710, Build 335 bei Erfassung noch nicht bestätigt. BX-002–007 sowie BX-009 bleiben bis zur jeweiligen Abnahme offen. Priorität: Navigation/Feedback, Bibliothek/Health (Blocker isolieren), Physik/Trainer/Datenfelder und Profilbearbeitung. BX-008 bei jedem Release. Neue Nutzerwünsche nicht verlieren; bei externen Blockern unabhängige Aufgaben weiterbearbeiten.
