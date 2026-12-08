@@ -98,6 +98,24 @@ enum FTMSControlSelfTest {
         } catch FTMSControlError.truncated {
             // Expected.
         }
+
+        var stopGate = TrainerStopGate()
+        ftmsExpect(stopGate.requestStop(connected: true, hasControl: true, pending: true, pendingIsStop: false) == .none, "queue stop")
+        ftmsExpect(stopGate.state == .waitingForPrevious && !stopGate.permitsOrdinaryCommands, "lock ordinary writes")
+        ftmsExpect(stopGate.procedureCompleted(wasStop: false, succeeded: true, connected: true, hasControl: true) == .sendStop, "send after prior response")
+        ftmsExpect(stopGate.procedureCompleted(wasStop: true, succeeded: false, connected: true, hasControl: true) == .adviseManualStop, "stop rejection")
+        ftmsExpect(!stopGate.beginNewSession(explicit: true, connected: true, noPending: true), "no unconfirmed restart")
+        ftmsExpect(!stopGate.acknowledgeManualStop(explicit: true, transportReady: false), "quarantine")
+        ftmsExpect(stopGate.acknowledgeManualStop(explicit: true, transportReady: true), "manual stop confirmed")
+        ftmsExpect(!stopGate.permitsOrdinaryCommands, "manual acknowledgment not start")
+        ftmsExpect(stopGate.beginNewSession(explicit: true, connected: true, noPending: true), "explicit restart")
+        ftmsExpect(stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false) == .sendStop, "immediate stop")
+        ftmsExpect(stopGate.transportUncertain() == .adviseManualStop, "timeout manual stop")
+        ftmsExpect(stopGate.procedureCompleted(wasStop: true, succeeded: true, connected: true, hasControl: true) == .none && stopGate.state == .manualRequired, "late response ignored")
+        stopGate = TrainerStopGate()
+        _ = stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false)
+        _ = stopGate.procedureCompleted(wasStop: true, succeeded: true, connected: true, hasControl: true)
+        ftmsExpect(stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false) == .sendStop, "explicit repeat stop after confirmation")
         print("FTMS control self-test passed")
     }
 }

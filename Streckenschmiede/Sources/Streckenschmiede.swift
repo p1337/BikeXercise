@@ -3293,22 +3293,29 @@ private struct TrainerControlPanel: View {
                 Button("Steuerung anfordern") { sensors.requestTrainerControl() }
                     .buttonStyle(RideGlassButtonStyle())
                     .tint(.orange)
-                    .disabled(sensors.trainerHasControl || sensors.trainerCommandInFlight)
+                    .disabled(!sensors.trainerCanRequestControl)
 
                 HStack(spacing: 12) {
                     Button(sensors.trainerIsRunning ? "Läuft" : "Start") { sensors.startTrainer() }
                         .buttonStyle(RideGlassButtonStyle())
                         .tint(.green)
-                        .disabled(!controlsReady || sensors.trainerIsRunning)
+                        .disabled(!sensors.trainerCanStart || sensors.trainerIsRunning)
                     Button("Pause") { sensors.pauseTrainer() }
                         .buttonStyle(RideGlassButtonStyle())
                         .disabled(!controlsReady || !sensors.trainerIsRunning)
-                    Button("NOT-STOPP") { sensors.emergencyStopTrainer() }
+                    Button("STOPP") { sensors.emergencyStopTrainer() }
                         .buttonStyle(RideGlassButtonStyle())
                         .tint(.red)
-                        .disabled(!controlsReady)
                 }
                 .controlSize(.large)
+
+                if sensors.trainerStopGate.state == .manualRequired {
+                    Text("Stopp nicht bestätigt. Trainer manuell sicher anhalten. Nach einem Verbindungsfehler zuerst neu verbinden. Bluetooth ersetzt keinen physischen Stopp.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Button("Manuellen Stopp bestätigen") { sensors.acknowledgeManualTrainerStop() }
+                        .disabled(!sensors.trainerCanAcknowledgeManualStop)
+                }
 
                 if sensors.trainerCapabilities.resistance,
                    let range = sensors.trainerResistanceRange {
@@ -3358,7 +3365,7 @@ private struct TrainerControlPanel: View {
     }
 
     private var controlsReady: Bool {
-        sensors.trainerHasControl && !sensors.trainerCommandInFlight
+        sensors.trainerOrdinaryControlsReady
     }
 
     private var safeGradeRange: FTMSValueRange? {

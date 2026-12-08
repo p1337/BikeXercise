@@ -221,3 +221,69 @@ enum FTMSControlCodec {
         appendInt16(Int16(raw), to: &bytes)
     }
 }
+
+/** Serial stop priority. A Bluetooth stop is not a physical emergency stop. */
+struct TrainerStopGate: Equatable {
+    enum State: Equatable { case idle, waitingForPrevious, waitingForStop, confirmed, manualRequired }
+    enum Action: Equatable { case none, sendStop, adviseManualStop }
+    private(set) var state: State = .idle
+    var permitsOrdinaryCommands: Bool { state == .idle }
+
+    mutating func requestStop(connected: Bool, hasControl: Bool, pending: Bool, pendingIsStop: Bool) -> Action {
+        switch state {
+        case .manualRequired, .waitingForPrevious, .waitingForStop: return .none
+        case .confirmed, .idle: break
+        }
+        guard connected, hasControl else { return fail() }
+        if pending {
+            state = pendingIsStop ? .waitingForStop : .waitingForPrevious
+            return .none
+        }
+        state = .waitingForStop
+        return .sendStop
+    }
+
+    mutating func procedureCompleted(wasStop: Bool, succeeded: Bool, connected: Bool, hasControl: Bool) -> Action {
+        switch state {
+        case .waitingForPrevious:
+            guard !wasStop, connected, hasControl else { return fail() }
+            state = .waitingForStop
+            return .sendStop
+        case .waitingForStop:
+            guard wasStop else { return .none }
+            guard succeeded else { return fail() }
+            state = .confirmed
+            return .none
+        default: return .none
+        }
+    }
+
+    mutating func transportUncertain() -> Action {
+        guard state == .waitingForPrevious || state == .waitingForStop else { return .none }
+        return fail()
+    }
+
+    mutating func observedStopped() {
+        guard state != .idle else { return }
+        state = .confirmed
+    }
+
+    mutating func beginNewSession(explicit: Bool, connected: Bool, noPending: Bool) -> Bool {
+        guard explicit, connected, noPending, state == .confirmed else { return false }
+        state = .idle
+        return true
+    }
+
+    mutating func requireManualStop() { state = .manualRequired }
+
+    mutating func acknowledgeManualStop(explicit: Bool, transportReady: Bool) -> Bool {
+        guard explicit, transportReady, state == .manualRequired else { return false }
+        state = .confirmed
+        return true
+    }
+
+    private mutating func fail() -> Action {
+        state = .manualRequired
+        return .adviseManualStop
+    }
+}

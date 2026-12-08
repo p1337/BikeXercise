@@ -229,7 +229,6 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/SensorParsing.swift Streckenschmiede/Tests/SensorParsingSelfTest.swift -o "$RUNNER_TEMP/sensor-parser-tests"
           "$RUNNER_TEMP/sensor-parser-tests"
       - name: Test FTMS trainer control codec and safety limits
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Tests/FTMSControlSelfTest.swift -o "$RUNNER_TEMP/ftms-control-tests"
           "$RUNNER_TEMP/ftms-control-tests"

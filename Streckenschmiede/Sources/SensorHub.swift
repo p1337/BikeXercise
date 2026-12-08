@@ -52,6 +52,31 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var trainerPowerRange: FTMSValueRange?
     @Published private(set) var trainerHasControl = false
     @Published private(set) var trainerCommandInFlight = false
+    @Published private(set) var trainerStopGate = TrainerStopGate()
+    @Published private(set) var trainerQuarantinedIDs: Set<UUID> = []
+    private var trainerPendingToken: UUID?
+    private var trainerWriteConfirmed = false
+    private var trainerDeferredResponse: FTMSControlResponse?
+    var trainerTransportReady: Bool {
+        guard let id = trainerDeviceID else { return false }
+        return peripherals[id]?.state == .connected && records[id]?.canControlFTMS == true
+            && ftmsControlPoints[id] != nil && !trainerQuarantinedIDs.contains(id)
+    }
+    var trainerOrdinaryControlsReady: Bool {
+        trainerTransportReady && trainerHasControl && !trainerCommandInFlight && trainerStopGate.permitsOrdinaryCommands
+    }
+    var trainerCanStart: Bool {
+        trainerTransportReady && trainerHasControl && !trainerCommandInFlight &&
+            (trainerStopGate.state == .idle || trainerStopGate.state == .confirmed)
+    }
+    var trainerCanRequestControl: Bool {
+        trainerTransportReady && !trainerHasControl && !trainerCommandInFlight &&
+            (trainerStopGate.state == .idle || trainerStopGate.state == .confirmed)
+    }
+    var trainerCanAcknowledgeManualStop: Bool {
+        trainerTransportReady && !trainerCommandInFlight && trainerQuarantinedIDs.isEmpty &&
+            trainerStopGate.state == .manualRequired
+    }
     @Published private(set) var trainerIsRunning = false
     @Published private(set) var trainerTargetResistance: Double?
     @Published private(set) var trainerTargetPower: Int?
@@ -616,13 +641,45 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         trainerTargetPower = nil
         trainerTargetGrade = nil
         publishTrainerMetadata(for: id)
-        trainerControlStatus = (trainerName ?? "Trainer") + " gewählt – Steuerung anfordern"
+        trainerControlStatus = trainerStopGate.state == .manualRequired
+            ? "Stopp unbestätigt – vorherigen Trainer manuell anhalten; ggf. Verbindung neu herstellen"
+            : (trainerName ?? "Trainer") + " gewählt – Steuerung anfordern"
     }
 
     func requestTrainerControl() { sendTrainerCommand(.requestControl) }
-    func startTrainer() { sendTrainerCommand(.startOrResume) }
+    func startTrainer() {
+        guard trainerCanStart else { return }
+        if trainerStopGate.state == .confirmed {
+            guard trainerStopGate.beginNewSession(explicit: true, connected: trainerTransportReady, noPending: !trainerCommandInFlight) else { return }
+        }
+        sendTrainerCommand(.startOrResume)
+    }
     func pauseTrainer() { sendTrainerCommand(.pause) }
-    func emergencyStopTrainer() { sendTrainerCommand(.stop) }
+    func emergencyStopTrainer() {
+        let action = trainerStopGate.requestStop(connected: trainerTransportReady, hasControl: trainerHasControl,
+            pending: trainerCommandInFlight, pendingIsStop: trainerPendingCommand == .stop)
+        if trainerStopGate.state == .waitingForPrevious {
+            trainerControlStatus = "Stopp vorgemerkt – laufender Befehl muss zuerst bestätigt werden; bei Gefahr manuell anhalten"
+        }
+        applyTrainerStopAction(action)
+    }
+
+    func acknowledgeManualTrainerStop() {
+        guard trainerCanAcknowledgeManualStop,
+              trainerStopGate.acknowledgeManualStop(explicit: true, transportReady: true) else { return }
+        trainerIsRunning = false
+        trainerHasControl = false
+        trainerControlStatus = "Manueller Stopp bestätigt – Steuerung erneut anfordern"
+    }
+
+    private func applyTrainerStopAction(_ action: TrainerStopGate.Action) {
+        switch action {
+        case .none: break
+        case .sendStop: sendTrainerCommand(.stop, priorityStop: true)
+        case .adviseManualStop:
+            trainerControlStatus = "Stopp nicht bestätigt – Trainer manuell sicher anhalten"
+        }
+    }
     func setTrainerResistance(_ value: Double) { sendTrainerCommand(.setResistance(value)) }
     func setTrainerPower(_ watts: Int) { sendTrainerCommand(.setPower(watts)) }
 
@@ -732,6 +789,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         for metric in SensorMetricKind.allCases { metricUpdateTimes[metric]?.removeValue(forKey: id) }
         clearLiveValues(from: id)
         clearTrainerSelection(deviceID: peripheral.identifier)
+        trainerQuarantinedIDs.remove(peripheral.identifier)
         records[peripheral.identifier]?.canControlFTMS = false
         ftmsControlPoints.removeValue(forKey: peripheral.identifier)
         ftmsCapabilities.removeValue(forKey: peripheral.identifier)
@@ -880,7 +938,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             records[id]?.canControlFTMS = false
             publishDevices()
             if trainerDeviceID == id {
-                trainerControlStatus = "FTMS-Bestätigungen nicht verfügbar: \(error.localizedDescription)"
+                loseTrainerControl("FTMS-Bestätigungen nicht verfügbar: \(error.localizedDescription)")
             }
             return
         }
@@ -975,6 +1033,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 ftmsPowerRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 1)
                 if trainerDeviceID == id { publishTrainerMetadata(for: id) }
             case "2AD9":
+                guard ftmsControlPoints[id] === characteristic, peripheral.state == .connected,
+                      !trainerQuarantinedIDs.contains(id) else { return }
                 handleTrainerResponse(try FTMSControlCodec.response(data), deviceID: id)
             case "2ADA":
                 handleTrainerStatus(try FTMSControlCodec.machineStatus(data), deviceID: id)
@@ -1011,9 +1071,17 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         guard uuid == "2AD9",
               trainerDeviceID == peripheral.identifier,
+              ftmsControlPoints[peripheral.identifier] === characteristic,
+              !trainerQuarantinedIDs.contains(peripheral.identifier),
               trainerPendingCommand != nil else { return }
         if let error {
             failTrainerCommand("Trainerbefehl konnte nicht gesendet werden: \(error.localizedDescription)")
+        } else {
+            trainerWriteConfirmed = true
+            if let response = trainerDeferredResponse {
+                trainerDeferredResponse = nil
+                handleTrainerResponse(response, deviceID: peripheral.identifier)
+            }
         }
     }
 
@@ -1289,7 +1357,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
     }
 
-    private func sendTrainerCommand(_ command: FTMSControlCommand) {
+    private func sendTrainerCommand(_ command: FTMSControlCommand, priorityStop: Bool = false) {
+        guard (priorityStop && command == .stop && trainerStopGate.state == .waitingForStop) ||
+            trainerStopGate.permitsOrdinaryCommands ||
+            (command == .requestControl && trainerStopGate.state == .confirmed) else { return }
         guard !trainerCommandInFlight else {
             trainerControlStatus = "Der vorige Trainerbefehl wartet noch auf Bestätigung"
             return
@@ -1297,11 +1368,13 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard let id = trainerDeviceID,
               let peripheral = peripherals[id], peripheral.state == .connected,
               let controlPoint = ftmsControlPoints[id],
-              records[id]?.canControlFTMS == true else {
+              records[id]?.canControlFTMS == true, !trainerQuarantinedIDs.contains(id) else {
+            if priorityStop { trainerStopGate.requireManualStop(); applyTrainerStopAction(.adviseManualStop); return }
             trainerControlStatus = "Kein steuerbarer FTMS-Trainer verbunden"
             return
         }
         if command != .requestControl, !trainerHasControl {
+            if priorityStop { trainerStopGate.requireManualStop(); applyTrainerStopAction(.adviseManualStop); return }
             trainerControlStatus = "Zuerst die Trainersteuerung anfordern"
             return
         }
@@ -1314,10 +1387,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 powerRange: ftmsPowerRanges[id]
             )
             trainerPendingCommand = command
+            let token = UUID()
+            trainerPendingToken = token
+            trainerWriteConfirmed = false
+            trainerDeferredResponse = nil
             trainerCommandInFlight = true
             trainerControlStatus = "\(command.title) …"
             let timeout = DispatchWorkItem { [weak self] in
-                guard let self, self.trainerPendingCommand == command else { return }
+                guard let self, self.trainerPendingToken == token else { return }
                 self.failTrainerCommand("Keine Bestätigung vom Trainer – Befehl abgebrochen")
             }
             trainerCommandTimeout?.cancel()
@@ -1333,6 +1410,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         } catch {
             trainerControlStatus = "Trainerbefehl konnte nicht vorbereitet werden"
         }
+        if priorityStop && trainerPendingCommand == nil {
+            trainerStopGate.requireManualStop()
+            applyTrainerStopAction(.adviseManualStop)
+        }
     }
 
     private func handleTrainerResponse(_ response: FTMSControlResponse, deviceID: UUID) {
@@ -1341,10 +1422,23 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerControlStatus = "Unerwartete FTMS-Antwort – warte auf den laufenden Befehl"
             return
         }
+        guard trainerWriteConfirmed else {
+            trainerDeferredResponse = response
+            return
+        }
         trainerCommandTimeout?.cancel()
         trainerCommandTimeout = nil
         trainerPendingCommand = nil
+        trainerPendingToken = nil
+        trainerWriteConfirmed = false
+        trainerDeferredResponse = nil
         trainerCommandInFlight = false
+        defer {
+            let action = trainerStopGate.procedureCompleted(wasStop: command == .stop,
+                succeeded: response.result == .success, connected: trainerTransportReady, hasControl: trainerHasControl)
+            applyTrainerStopAction(action)
+            if trainerStopGate.state == .manualRequired { applyTrainerStopAction(.adviseManualStop) }
+        }
         guard response.result == .success else {
             if response.result == .controlNotPermitted { trainerHasControl = false }
             trainerControlStatus = response.result.message
@@ -1408,23 +1502,41 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func failTrainerCommand(_ message: String) {
+        if let id = trainerDeviceID { trainerQuarantinedIDs.insert(id) }
+        trainerStopGate.requireManualStop()
+        clearTrainerProcedure()
+        trainerHasControl = false
+        trainerControlStatus = "\(message) – Stopp unbestätigt. Manuell anhalten, Verbindung neu herstellen."
+    }
+
+    private func clearTrainerProcedure() {
         trainerCommandTimeout?.cancel()
         trainerCommandTimeout = nil
         trainerPendingCommand = nil
+        trainerPendingToken = nil
+        trainerWriteConfirmed = false
+        trainerDeferredResponse = nil
         trainerCommandInFlight = false
-        trainerControlStatus = message
     }
 
     private func loseTrainerControl(_ message: String) {
-        failTrainerCommand(message)
+        if trainerCommandInFlight || trainerIsRunning ||
+            trainerStopGate.state == .waitingForPrevious || trainerStopGate.state == .waitingForStop ||
+            trainerStopGate.state == .manualRequired {
+            failTrainerCommand(message)
+        } else {
+            clearTrainerProcedure()
+            trainerControlStatus = message
+        }
         trainerHasControl = false
-        trainerIsRunning = false
     }
 
     private func clearTrainerSelection(deviceID: UUID) {
         guard trainerDeviceID == deviceID else { return }
         loseTrainerControl("Trainer getrennt – Steuerung und Ziele wurden verworfen")
         trainerDeviceID = nil
+        // The physical state is unknown after disconnect; the manual-stop latch and warning remain.
+        trainerIsRunning = false
         trainerName = nil
         trainerCapabilities = FTMSTargetCapabilities()
         trainerResistanceRange = nil
