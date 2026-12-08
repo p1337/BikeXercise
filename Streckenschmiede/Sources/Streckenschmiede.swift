@@ -1138,36 +1138,7 @@ struct MainView: View {
     }
 
     private var recordedIndoorRides: some View {
-        Form {
-            Section("Strecken nachfahren") {
-                NavigationLink { IndoorWorldView(mode: .route, sensors: sensors) } label: {
-                    Label("GPX-Streckenfahrt", systemImage: "map.fill")
-                }
-                NavigationLink { RealVideoLibraryView(ride: ride, sensors: sensors) } label: {
-                    Label("Real Video", systemImage: "video.fill")
-                }
-            }
-            Section("Gefahrene Strecken") {
-                NavigationLink {
-                    HealthRouteLibraryView(sensors: sensors)
-                } label: {
-                    Label("Apple Health – Radfahrten", systemImage: "heart.text.square")
-                }
-                NavigationLink {
-                    IndoorRideLibraryView(ride: ride)
-                } label: {
-                    Label("Alle Fahrten mit Karte", systemImage: "map.fill")
-                    Spacer()
-                    Text("\(ride.rideHistory.count)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                Text("Jede gespeicherte Fahrt zeigt ihre GPX-Linie und Fahrdaten und kann einzeln gelöscht werden.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .navigationTitle("Aufgezeichnete Fahrten")
+        UnifiedRideLibrary(ride: ride, sensors: sensors, activeRoute: routePlan)
     }
 
     private var indoorView: some View {

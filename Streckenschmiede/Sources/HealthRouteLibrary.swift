@@ -17,7 +17,11 @@ final class HealthRouteLibrary: ObservableObject {
         }
         busy = true; defer { busy = false }
         do {
-            let types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
+            var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
+            let quantityIdentifiers: [HKQuantityTypeIdentifier] = [.heartRate, .cyclingCadence, .cyclingPower, .cyclingSpeed, .activeEnergyBurned, .distanceCycling]
+            for identifier in quantityIdentifiers {
+                if let type = HKObjectType.quantityType(forIdentifier: identifier) { types.insert(type) }
+            }
             try await store.requestAuthorization(toShare: [], read: types)
             let predicate = HKQuery.predicateForWorkouts(with: .cycling)
             let result: [HKWorkout] = try await withCheckedThrowingContinuation { continuation in
@@ -29,11 +33,71 @@ final class HealthRouteLibrary: ObservableObject {
                 store.execute(query)
             }
             workouts = result
-            message = result.isEmpty ? "Keine sichtbaren Radtrainings. Prüfe die Health-Lesefreigabe." : ""
+            var imported = 0
+            var failures = 0
+            let previous = Dictionary(uniqueKeysWithValues: try UnifiedRideStore.records().map { ($0.id, $0) })
+            for workout in result {
+                if Task.isCancelled { break }
+                let id = "health-" + workout.uuid.uuidString
+                message = "Apple Health: \(imported + failures)/\(result.count) gespeichert …"
+                let old = previous[id]
+                var record = makeRecord(workout)
+                do {
+                    var route = try UnifiedRideStore.routeData(id: id)
+                    if route == nil {
+                        do { route = try await fetchRouteData(workout) }
+                        catch { record.routeStatus = error.localizedDescription }
+                    }
+                    record.hasRoute = route != nil
+                    if record.hasRoute { record.routeStatus = nil }
+                    // Preserve formerly authorized metrics when Health now omits them.
+                    record.distance = record.distance ?? old?.distance
+                    record.ascent = record.ascent ?? old?.ascent
+                    record.descent = record.descent ?? old?.descent
+                    record.calories = record.calories ?? old?.calories
+                    record.heartRate = record.heartRate ?? old?.heartRate
+                    record.cadence = record.cadence ?? old?.cadence
+                    record.power = record.power ?? old?.power
+                    record.maximumSpeed = record.maximumSpeed ?? old?.maximumSpeed
+                    try UnifiedRideStore.save(record, gpx: route)
+                    imported += 1
+                } catch { failures += 1 }
+            }
+            message = result.isEmpty ? "Keine sichtbaren Radtrainings. Gespeicherte Fahrten bleiben erhalten." :
+                "\(imported) Fahrten lokal gespeichert" + (failures > 0 ? " · \(failures) Speicherfehler" : "")
         } catch { message = error.localizedDescription }
     }
 
+    private func makeRecord(_ workout: HKWorkout) -> LibraryRideRecord {
+        func quantity(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, maximum: Bool = false) -> Double? {
+            guard let type = HKObjectType.quantityType(forIdentifier: identifier),
+                  let stats = workout.statistics(for: type) else { return nil }
+            let q = maximum ? stats.maximumQuantity() : stats.averageQuantity()
+            return q?.doubleValue(for: unit)
+        }
+        let ascent = (workout.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter())
+        let descent = (workout.metadata?[HKMetadataKeyElevationDescended] as? HKQuantity)?.doubleValue(for: .meter())
+        return LibraryRideRecord(id: "health-" + workout.uuid.uuidString, source: "Apple Health",
+            title: workout.sourceRevision.source.name, date: workout.startDate,
+            distance: workout.totalDistance?.doubleValue(for: .meter()), duration: workout.duration,
+            ascent: ascent, descent: descent, calories: workout.totalEnergyBurned?.doubleValue(for: .kilocalorie()),
+            heartRate: quantity(.heartRate, .count().unitDivided(by: .minute())),
+            cadence: quantity(.cyclingCadence, .count().unitDivided(by: .minute())),
+            power: quantity(.cyclingPower, .watt()),
+            maximumSpeed: quantity(.cyclingSpeed, .meter().unitDivided(by: .second()), maximum: true).map { $0 * 3.6 })
+    }
+
     func load(_ workout: HKWorkout) async throws -> URL {
+        let id = "health-" + workout.uuid.uuidString
+        if let _ = try UnifiedRideStore.routeData(id: id) { return try UnifiedRideStore.playbackURL(id: id) }
+        let data = try await fetchRouteData(workout)
+        var record = makeRecord(workout)
+        record.hasRoute = true
+        try UnifiedRideStore.save(record, gpx: data)
+        return try UnifiedRideStore.playbackURL(id: id)
+    }
+
+    private func fetchRouteData(_ workout: HKWorkout) async throws -> Data {
         let routes: [HKWorkoutRoute] = try await withCheckedThrowingContinuation { continuation in
             let query = HKSampleQuery(sampleType: HKSeriesType.workoutRoute(), predicate: HKQuery.predicateForObjects(from: workout),
                 limit: HKObjectQueryNoLimit, sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]) { _, samples, error in
@@ -60,7 +124,7 @@ final class HealthRouteLibrary: ObservableObject {
         }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx version=\"1.1\" creator=\"Streckenschmiede\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>Apple Health Radfahrt</name>"
+        var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx version=\"1.1\" creator=\"BikeXercise\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>Apple Health Radfahrt</name>"
         for segment in segments {
             xml += "<trkseg>"
             for point in segment {
@@ -71,11 +135,7 @@ final class HealthRouteLibrary: ObservableObject {
             xml += "</trkseg>"
         }
         xml += "</trk></gpx>"
-        let root = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("HealthRoutes", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let url = root.appendingPathComponent(workout.uuid.uuidString).appendingPathExtension("gpx")
-        try xml.write(to: url, atomically: true, encoding: .utf8)
-        return url
+        return Data(xml.utf8)
     }
 }
 

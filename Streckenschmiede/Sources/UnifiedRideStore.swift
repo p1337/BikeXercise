@@ -1,0 +1,144 @@
+import Foundation
+import SQLite3
+
+/// Persistent local library. A stable source-prefixed UUID prevents duplicate
+/// Health imports. Routes and metadata are committed together as one row.
+struct LibraryRideRecord: Codable, Identifiable {
+    let id: String
+    let source: String
+    let title: String
+    let date: Date
+    var distance: Double?
+    var duration: Double?
+    var ascent: Double?
+    var descent: Double?
+    var calories: Double?
+    var heartRate: Double?
+    var cadence: Double?
+    var power: Double?
+    var maximumSpeed: Double?
+    var hasRoute: Bool = false
+    var routeStatus: String? = nil
+}
+
+enum UnifiedRideStore {
+    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    static func directory() throws -> URL {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory,
+            in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("BikeXercise", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var protected = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try protected.setResourceValues(values)
+        return root
+    }
+
+    private static func withDB<T>(_ work: (OpaquePointer) throws -> T) throws -> T {
+        let url = try directory().appendingPathComponent("rides.sqlite3")
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+            let db = handle else {
+            if let handle { sqlite3_close(handle) }
+            throw failure("Datenbank konnte nicht geöffnet werden")
+        }
+        defer { sqlite3_close(db) }
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        sqlite3_busy_timeout(db, 5000)
+        guard sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS rides (id TEXT PRIMARY KEY NOT NULL, metadata BLOB NOT NULL, gpx BLOB)", nil, nil, nil) == SQLITE_OK else {
+            throw failure(String(cString: sqlite3_errmsg(db)))
+        }
+        return try work(db)
+    }
+
+    private static func statement(_ db: OpaquePointer, _ sql: String) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw failure(String(cString: sqlite3_errmsg(db)))
+        }
+        return stmt
+    }
+
+    static func records() throws -> [LibraryRideRecord] {
+        try withDB { db in
+            let stmt = try statement(db, "SELECT metadata FROM rides")
+            defer { sqlite3_finalize(stmt) }
+            var records: [LibraryRideRecord] = []
+            while true {
+                let status = sqlite3_step(stmt)
+                if status == SQLITE_DONE { break }
+                guard status == SQLITE_ROW, let bytes = sqlite3_column_blob(stmt, 0) else {
+                    throw failure(String(cString: sqlite3_errmsg(db)))
+                }
+                records.append(try JSONDecoder().decode(LibraryRideRecord.self,
+                    from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))))
+            }
+            return records.sorted { $0.date > $1.date }
+        }
+    }
+
+    static func save(_ record: LibraryRideRecord, gpx: Data?) throws {
+        if record.hasRoute && (gpx == nil || gpx?.isEmpty == true) {
+            throw failure("Streckendaten fehlen")
+        }
+        let metadata = try JSONEncoder().encode(record)
+        try withDB { db in
+            let stmt = try statement(db, "INSERT INTO rides(id, metadata, gpx) VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata,gpx=excluded.gpx")
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_bind_text(stmt, 1, record.id, -1, transient) == SQLITE_OK,
+                  metadata.withUnsafeBytes({ sqlite3_bind_blob(stmt, 2, $0.baseAddress, Int32($0.count), transient) }) == SQLITE_OK else {
+                throw failure("Datenbankparameter ungültig")
+            }
+            if let gpx {
+                guard gpx.count <= 50 * 1024 * 1024,
+                      gpx.withUnsafeBytes({ sqlite3_bind_blob(stmt, 3, $0.baseAddress, Int32($0.count), transient) }) == SQLITE_OK else {
+                    throw failure("GPX konnte nicht gespeichert werden")
+                }
+            } else { sqlite3_bind_null(stmt, 3) }
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw failure(String(cString: sqlite3_errmsg(db))) }
+        }
+    }
+
+    static func routeData(id: String) throws -> Data? {
+        try withDB { db in
+            let stmt = try statement(db, "SELECT gpx FROM rides WHERE id=?")
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, id, -1, transient)
+            let status = sqlite3_step(stmt)
+            if status == SQLITE_DONE { return nil }
+            guard status == SQLITE_ROW else { throw failure(String(cString: sqlite3_errmsg(db))) }
+            guard let bytes = sqlite3_column_blob(stmt, 0) else { return nil }
+            return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+        }
+    }
+
+    static func playbackURL(id: String) throws -> URL {
+        guard id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
+              let data = try routeData(id: id) else { throw failure("Keine GPS-Strecke gespeichert") }
+        let root = try directory().appendingPathComponent("Routes", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent(id).appendingPathExtension("gpx")
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return url
+    }
+
+    static func delete(id: String) throws {
+        try withDB { db in
+            let stmt = try statement(db, "DELETE FROM rides WHERE id=?")
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, id, -1, transient)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw failure(String(cString: sqlite3_errmsg(db))) }
+        }
+        if id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
+            let url = try directory().appendingPathComponent("Routes").appendingPathComponent(id).appendingPathExtension("gpx")
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    private static func failure(_ text: String) -> NSError {
+        NSError(domain: "BikeXercise.RideLibrary", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+    }
+}
