@@ -37,3 +37,73 @@ struct IndoorPowerPhysics {
     var kmh: Double { metersPerSecond * 3.6 }
     mutating func reset() { metersPerSecond = 0 }
 }
+
+
+/// A distance-weighted robust slope estimate. Uniform spatial samples avoid
+/// overweighting dense GPS points; median pairwise slopes reject isolated
+/// altitude spikes. No interpolation across an unobserved gap over 60 m.
+enum IndoorGradeProfile {
+    struct Sample {
+        let meters: Double
+        let elevation: Double
+    }
+
+    static func grade(at position: Double, samples: [Sample],
+                      windowMeters: Double = 60) -> Double? {
+        guard position.isFinite, windowMeters.isFinite, windowMeters >= 20,
+              windowMeters <= 200 else { return nil }
+        let sorted = samples.filter {
+            $0.meters.isFinite && $0.elevation.isFinite && (-1000...10000).contains($0.elevation)
+        }.sorted { $0.meters < $1.meters }
+        var unique: [Sample] = []
+        for sample in sorted {
+            if let last = unique.last, sample.meters - last.meters < 0.01 { continue }
+            unique.append(sample)
+        }
+        guard let first = unique.first, let last = unique.last,
+              position >= first.meters, position <= last.meters else { return nil }
+        // Restrict to the contiguous observed section containing the rider.
+        var lower = first.meters, upper = last.meters
+        for (a, b) in zip(unique, unique.dropFirst()) where b.meters - a.meters > 60 {
+            if position > a.meters && position < b.meters { return nil }
+            if b.meters <= position { lower = max(lower, b.meters) }
+            if a.meters >= position { upper = min(upper, a.meters) }
+        }
+        let left = max(lower, position - windowMeters / 2)
+        let right = min(upper, position + windowMeters / 2)
+        guard right - left >= 20 else { return nil }
+
+        func height(at x: Double) -> Double? {
+            guard let i = unique.firstIndex(where: { $0.meters >= x }) else { return nil }
+            let b = unique[i]
+            if abs(b.meters - x) < 1e-8 { return b.elevation }
+            guard i > 0 else { return nil }
+            let a = unique[i - 1]
+            let span = b.meters - a.meters
+            guard span > 0, span <= 60 else { return nil }
+            return a.elevation + (b.elevation - a.elevation) * (x - a.meters) / span
+        }
+        let count = max(4, Int(ceil((right - left) / 5)))
+        var uniform: [Sample] = []
+        for i in 0...count {
+            let x = i == count ? right : left + (right - left) * Double(i) / Double(count)
+            guard let z = height(at: x) else { return nil }
+            uniform.append(Sample(meters: x, elevation: z))
+        }
+        var slopes: [Double] = []
+        for i in uniform.indices {
+            for j in uniform.indices where j > i {
+                let dx = uniform[j].meters - uniform[i].meters
+                if dx >= 10 {
+                    slopes.append((uniform[j].elevation - uniform[i].elevation) / dx)
+                }
+            }
+        }
+        guard !slopes.isEmpty else { return nil }
+        slopes.sort()
+        let mid = slopes.count / 2
+        let value = slopes.count.isMultiple(of: 2) ?
+            (slopes[mid - 1] + slopes[mid]) / 2 : slopes[mid]
+        return value.isFinite && abs(value) <= 0.30 ? value : nil
+    }
+}

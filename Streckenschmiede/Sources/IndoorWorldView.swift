@@ -228,20 +228,21 @@ struct IndoorWorldView: View {
     }
 
     private func measuredGrade() -> Double? {
-        guard !physicsElevations.isEmpty, points.indices.contains(index), routeDistances.count == points.count else { return nil }
-        // Use a spatial window to limit single-point GPS altitude noise.
-        let center = routeDistances[index]
+        guard !physicsElevations.isEmpty, points.indices.contains(index),
+              routeDistances.count == points.count else { return nil }
+        let center = flightRouteAlong
+        // Search the local geometry instead of scanning the entire GPX.
+        // Include enough support for interpolation at the 60 m window edges.
         var left = index
         var right = index
-        while left > 0 && center - routeDistances[left] < 30 && index - left < 200 { left -= 1 }
-        while right + 1 < points.count && routeDistances[right] - center < 30 && right - index < 200 { right += 1 }
-        let distance = routeDistances[right] - routeDistances[left]
-        guard distance >= 20 else { return nil }
-        let a = points[left], b = points[right]
-        guard let low = physicsElevations[elevationKey(latitude: a.latitude, longitude: a.longitude)],
-              let high = physicsElevations[elevationKey(latitude: b.latitude, longitude: b.longitude)] else { return nil }
-        let grade = (high - low) / distance
-        return grade.isFinite && abs(grade) <= 0.30 ? grade : nil
+        while left > 0 && routeDistances[left] > center - 90 { left -= 1 }
+        while right + 1 < points.count && routeDistances[right] < center + 90 { right += 1 }
+        let samples = (left...right).compactMap { i -> IndoorGradeProfile.Sample? in
+            let point = points[i]
+            guard let elevation = physicsElevations[elevationKey(latitude: point.latitude, longitude: point.longitude)] else { return nil }
+            return .init(meters: routeDistances[i], elevation: elevation)
+        }
+        return IndoorGradeProfile.grade(at: center, samples: samples)
     }
 
     private func advancePowerPhysics(now: Date, dt: Double) {

@@ -24,6 +24,40 @@ struct IndoorPowerPhysicsSelfTest {
         moving.step(watts: .nan, grade: 0, seconds: 1)
         precondition(moving.kmh == 0)
         precondition(run(2500, grade: -0.30).kmh <= 100.0001)
+        typealias Sample = IndoorGradeProfile.Sample
+        let ramp = stride(from: 0.0, through: 200.0, by: 5.0).map {
+            Sample(meters: $0, elevation: 400 + 0.06 * $0)
+        }
+        for x in stride(from: 30.0, through: 170.0, by: 2.5) {
+            precondition(abs((IndoorGradeProfile.grade(at: x, samples: ramp) ?? -1) - 0.06) < 0.00001)
+        }
+        let noisy = ramp.enumerated().map { i, sample in
+            Sample(meters: sample.meters, elevation: sample.elevation + (i.isMultiple(of: 2) ? 0.6 : -0.6))
+        }
+        for x in stride(from: 30.0, through: 170.0, by: 2.5) {
+            precondition(abs((IndoorGradeProfile.grade(at: x, samples: noisy) ?? -1) - 0.06) < 0.035)
+        }
+        let spike = ramp.enumerated().map { i, sample in
+            Sample(meters: sample.meters, elevation: sample.elevation + (i == 20 ? 35 : 0))
+        }
+        precondition(abs((IndoorGradeProfile.grade(at: 100, samples: spike) ?? -1) - 0.06) < 0.005)
+        let uneven = [0.0, 3, 10, 25, 29, 48, 70, 95, 120, 150, 200].map {
+            Sample(meters: $0, elevation: 500 + 0.06 * $0)
+        }
+        precondition(abs((IndoorGradeProfile.grade(at: 85, samples: uneven) ?? -1) - 0.06) < 0.00001)
+        let gap = ramp.filter { $0.meters < 50 || $0.meters > 130 }
+        precondition(IndoorGradeProfile.grade(at: 90, samples: gap) == nil)
+        precondition(IndoorGradeProfile.grade(at: 100, samples: []) == nil)
+        let hill = ramp.map { s in
+            Sample(meters: s.meters, elevation: 400 + max(0, min(80, s.meters - 40)) * 0.08 - max(0, s.meters - 120) * 0.05)
+        }
+        precondition(abs(IndoorGradeProfile.grade(at: 5, samples: hill) ?? -1) < 0.001)
+        precondition(abs((IndoorGradeProfile.grade(at: 80, samples: hill) ?? -1) - 0.08) < 0.001)
+        precondition(abs((IndoorGradeProfile.grade(at: 170, samples: hill) ?? -1) + 0.05) < 0.001)
+        let steep = ramp.map { Sample(meters: $0.meters, elevation: 400 + $0.meters * 0.25) }
+        precondition(abs((IndoorGradeProfile.grade(at: 100, samples: steep) ?? -1) - 0.25) < 0.001)
+        precondition(run(250, grade: 0.25).kmh < run(250, grade: 0.06).kmh)
+        print("Spatial grade regression assertions passed")
         print(String(format: "Indoor physics: 100 W %.2f km/h; 250 W %.2f km/h", low.kmh, high.kmh))
     }
 }
