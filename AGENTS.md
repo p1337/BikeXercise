@@ -2,6 +2,8 @@
 
 Gilt repositoryweit. [TODO.md](TODO.md) ist die gemeinsame Aufgaben- und Abnahmeliste.
 
+Der [verbindliche Arbeits- und Abnahmeablauf](ARBEITS_UND_ABNAHMEABLAUF.md) ist vor jedem Auftrag und jedem stündlichen Lauf zu lesen. Die [offene Prüfliste](ABNAHME_OFFEN.md) bleibt vollständig. Veröffentlichung bedeutet nur „zur Prüfung bereit“; ein Ticket wird erst nach Roberts ausdrücklicher Abnahme geschlossen. Vor jeder Zusammenfassung offene Aufgaben abgleichen und bei ausführbaren Punkten direkt weiterarbeiten.
+
 1. Vor jedem Programmierauftrag den aktiven Branch und TODO.md lesen. Jeden neuen Wunsch zuerst mit ID, Priorität, genauer Anforderung, betroffenen Bereichen, technischen Teilaufgaben, Risiken, Abhängigkeiten, Tests und objektiven Abnahmekriterien in TODO.md speichern. Nebenwünsche nicht vergessen.
 2. Aufgabenbeschreibung committen, bevor Implementierung als begonnen gilt. Keine nicht committed Entwürfe als fertig zählen.
 3. In Prioritätsreihenfolge implementieren, testen, Fehler korrigieren und erneut testen. Innerhalb des laufenden Auftrags alle ausführbaren Teilaufgaben bearbeiten, nicht nach erstem Teilerfolg stoppen. Bei externen Blockern unabhängige Aufgaben fortsetzen. Bei Zeit-/Werkzeuggrenzen tatsächlichen Stand sichern und verbleibende Schritte offen dokumentieren; keine Arbeit nach Ende des Auftrags behaupten.
