@@ -3274,6 +3274,15 @@ private struct TrainerControlPanel: View {
 
     var body: some View {
         Section("D100 / FTMS-Steuerung") {
+            if sensors.trainerStopGate.state == .manualRequired {
+                Text("Stopp des bisherigen Trainers nicht bestätigt. Trainer manuell sicher anhalten. Bluetooth ersetzt keinen physischen Stopp.")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                Button("Manuell angehalten – neu verbinden") { sensors.reconnectTrainerAfterManualStop() }
+                    .disabled(!sensors.trainerCanReconnectAfterFault)
+                Button("Manuellen Stopp bestätigen") { sensors.acknowledgeManualTrainerStop() }
+                    .disabled(!sensors.trainerCanAcknowledgeManualStop)
+            }
             if sensors.trainerDeviceID == nil {
                 Text("FTMS-Trainer verbinden und darunter „Als Trainer steuern“ wählen.")
                     .foregroundStyle(.secondary)
@@ -3308,14 +3317,6 @@ private struct TrainerControlPanel: View {
                         .tint(.red)
                 }
                 .controlSize(.large)
-
-                if sensors.trainerStopGate.state == .manualRequired {
-                    Text("Stopp nicht bestätigt. Trainer manuell sicher anhalten. Nach einem Verbindungsfehler zuerst neu verbinden. Bluetooth ersetzt keinen physischen Stopp.")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                    Button("Manuellen Stopp bestätigen") { sensors.acknowledgeManualTrainerStop() }
-                        .disabled(!sensors.trainerCanAcknowledgeManualStop)
-                }
 
                 if sensors.trainerCapabilities.resistance,
                    let range = sensors.trainerResistanceRange {

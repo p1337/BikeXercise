@@ -310,3 +310,25 @@ struct FTMSIndicationGate {
         current == token && confirmed && writable && indicatable && notifying
     }
 }
+
+struct TrainerRecoveryGate: Equatable {
+    private(set) var owner: UUID?
+
+    mutating func record(_ id: UUID) {
+        if owner == nil { owner = id }
+    }
+
+    func permitsSelection(_ id: UUID) -> Bool {
+        owner == nil || owner == id
+    }
+
+    func permitsReconnect(_ id: UUID, quarantined: Bool, connected: Bool, assigned: Bool, pending: Bool) -> Bool {
+        owner == id && quarantined && connected && assigned && !pending
+    }
+
+    mutating func acknowledge(_ id: UUID, transportReady: Bool) -> Bool {
+        guard owner == id, transportReady else { return false }
+        owner = nil
+        return true
+    }
+}

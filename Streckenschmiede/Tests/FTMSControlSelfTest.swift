@@ -143,6 +143,26 @@ enum FTMSControlSelfTest {
         gate.install(B)
         ftmsExpect(!ready(B), "fresh discovery requires confirmation")
 
+        let trainerA = UUID(), trainerB = UUID()
+        var recovery = TrainerRecoveryGate()
+        ftmsExpect(recovery.permitsSelection(trainerA) && recovery.permitsSelection(trainerB), "normal selection")
+        recovery.record(trainerA)
+        ftmsExpect(recovery.owner == trainerA, "fault owner")
+        recovery.record(trainerB)
+        ftmsExpect(recovery.owner == trainerA, "fault owner not replaced")
+        ftmsExpect(recovery.permitsSelection(trainerA) && !recovery.permitsSelection(trainerB), "block foreign selection")
+        ftmsExpect(!recovery.permitsReconnect(trainerB, quarantined: true, connected: true, assigned: true, pending: false), "wrong trainer")
+        ftmsExpect(!recovery.permitsReconnect(trainerA, quarantined: false, connected: true, assigned: true, pending: false), "not quarantined")
+        ftmsExpect(!recovery.permitsReconnect(trainerA, quarantined: true, connected: false, assigned: true, pending: false), "disconnected")
+        ftmsExpect(!recovery.permitsReconnect(trainerA, quarantined: true, connected: true, assigned: false, pending: false), "unassigned")
+        ftmsExpect(!recovery.permitsReconnect(trainerA, quarantined: true, connected: true, assigned: true, pending: true), "pending")
+        ftmsExpect(recovery.permitsReconnect(trainerA, quarantined: true, connected: true, assigned: true, pending: false), "explicit reconnect available")
+        ftmsExpect(!recovery.acknowledge(trainerB, transportReady: true), "wrong acknowledgment")
+        ftmsExpect(!recovery.acknowledge(trainerA, transportReady: false), "not ready")
+        ftmsExpect(recovery.owner == trainerA, "fault persists")
+        ftmsExpect(recovery.acknowledge(trainerA, transportReady: true), "owner acknowledgment")
+        ftmsExpect(recovery.owner == nil && recovery.permitsSelection(trainerB), "selection unlocked")
+
         print("FTMS control self-test passed")
     }
 }
