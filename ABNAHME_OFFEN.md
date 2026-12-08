@@ -43,7 +43,17 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 ## Neu ab Build 347 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
 - [ ] BX-019/T02: Display-Wachhalten im aktiven Cockpit, Hintergrund, Hoch-/Querformat, Fahrtende, deaktivierte Einstellung. Keine systemweite dauerhafte Wachhaltung.
 
+## Neu ab Build 351 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
+
+[CI 351](https://github.com/p1337/BikeXercise/actions/runs/48081205320). Unabhängiger Downloadabruf bleibt unbestätigt.
+
+- [ ] BX-002/T03: Freie Indoor-Fahrt abseits der Straße ohne Leistungssensor starten; GPS/Graph abwarten, zulässige Straße in Kartenansicht und Richtung prüfen. Fahrer steht auf bestätigter befahrbarer Kante, kein Distanzgewinn durch Versatz und keine Fahrt durch Gebäude, gesperrte Wege oder bei fehlender Abdeckung.
+- [ ] BX-002/T04: Freie Fahrt an Gebäuden, 3D und flache Darstellung, auf Straße setzen, Karte/Minimap vergleichen. Linie auf Straßenebene, Marker sichtbar, keine künstliche Strecke; Ziel-/GPX-Fahrten unverändert.
+- [ ] BX-005/T03: Reklamation fehlender Gas-Knöpfe: jeweils Freie Fahrt, GPX und Video ohne Sensor starten; Hase/Schildkröte sichtbar, +/-25 W, 0 W, Ausrollen; mit Sensor frische echte Watt prüfen, Demo nicht als echtes Training speichern. BX-005/T02 bleibt offen.
+- [ ] BX-019/T01: GPS-Distanzfilter-Folgekorrektur ab Build 348, im CI von 351 bestätigt. Stillstand 9,9/10/10,1 s, Drift/Tunnel/schlechte Genauigkeit, Wiederanfahren, manuelle Pause, temporäre/dauerhafte Deaktivierung und Reaktivierung. Autopause nach belastbaren 10 s; keine künstliche Strecke. Auch bei stationärem Gerät Fix-Zustellung und Rückkehr zum normalen Filter nach Stopp prüfen.
+
 ## Noch nicht als neue Funktion testbereit
+- [ ] BX-004/T08: Build mit Import-Merge-Korrektur erforderlich; Health-Fahrt mit Messwerten und später verfügbarer Route, Berechtigungsänderung und direkte Nachfahrt während automatischem Refresh. Keine vorhandenen Messwerte/GPS-Daten verlieren, fehlende Werte nicht erfinden. CI-/Deployment noch offen.
 - [ ] BX-002/T02: Graphbestätigte Sackgasse auf geführter Zielroute, fehlende/verspätete Antwort, erneute Annäherung, importierte GPX-Spitzkehre. Genau eine kontrollierte Notwende, Ziel bleibt, kein Netzfehler-bedingter U-Turn.
 - [ ] BX-003/T01: Gemischte lokale/Health-Fahrtenliste mit Karte, Video, mehreren Clips/fehlender Datei, GPX/Real Video. Direkte Auswahl, stabile deduplizierte IDs, keine erfundenen Karten.
 - [ ] BX-004/T01: Freigegebene echte Fahrt automatisch exportieren; 69,9/70,0/70,1 km/h, Demo/Auto/Test, nicht abgeschlossene Fahrt, verweigerte Rechte, GPS-Lücke und Retry. Nur zulässige echte abgeschlossene Fahrt einmal übertragen.
@@ -56,7 +66,6 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 - [ ] BX-015/T01: Zwei registrierte Geräte, Erststart Demo, grüner Berechtigungshinweis und 0,00 €, ein Tap, Relaunch/Offline/Update, zurück in Demo. Daten bleiben; Produktionskonfiguration ohne Beta-Flag negativ testen; keine Käufe oder Umsatzereignisse.
 - [ ] BX-017/T01: Nach gemeinsamer Distributionsfreigabe Einladung annehmen, Wiederverwendung/Weiterleitung/Widerruf, Installation/Update und kostenlose Beta. Keine manuelle UDID-Erfassung; keine unberechtigte Freischaltung.
 - [ ] BX-018 Schutz/T01: Nach Freigabe Privatheit und Zugriff prüfen, öffentlicher Store nur freigegebene Dateien; Lizenzpflichten, URL, Signatur, Installation/Update und Kostenlimit. Keine Secrets oder personenbezogene Daten.
-- [ ] BX-019/T01: Build mit Folgekorrektur des GPS-Distanzfilters erforderlich (CI/Deployment noch offen). Stillstand 9,9/10/10,1 s, Drift/Tunnel/schlechte Genauigkeit, Wiederanfahren, manuelle Pause, temporäre/dauerhafte Deaktivierung und Reaktivierung. Autopause nach belastbaren 10 s; keine künstliche Strecke. Auch bei stationärem Gerät Fix-Zustellung und Rückkehr zum normalen Filter nach Stopp prüfen.
 - [ ] BX-020/T01: Gespeicherte Zeitreferenz, gleiche Route schneller/langsamer, Pause, Kreuzung/Schleife, Gegenrichtung, GPS-Lücke und Ende, Indoor/D100/Video. Korrekte Vorzeichen, Ghost nur bei Vergleichbarkeit, keine Auswirkung auf Navigation oder Trainer.
 - [ ] BX-021/T01: Alte Fahrten, gleiche/entgegengesetzte Strecke, wiederholter Health-Import, Indoor-Training mit/ohne Route, mehrere Videos, Offline/Relaunch, manuell zusammenführen/trennen und nachträgliche Werte. Originale, IDs und Zähler korrekt; keine künstliche Indoor-GPS-Geometrie.
 - [ ] BX-021/T02: Erst nach Provider-/Kosten-/Datenschutzfreigabe historisches Wetter, Ort/Zeit/Zeitzone, Fehlversuche, Offline und nachträgliche Ergänzung. Belegte Datenquelle, keine unzulässige Übermittlung.

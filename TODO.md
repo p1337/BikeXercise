@@ -18,6 +18,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
 
+[Build 351](https://github.com/p1337/BikeXercise/actions/runs/48081205320), HEAD 797c9eb: nach den Korrekturen 349/350 ist Signatur/OTA/Pages laut CI erfolgreich. Letzter Commit ergänzt OSM-Regeln/Tests. Neue Straßenstart-/3D-Abnahmen T03/T04 in ABNAHME_OFFEN.md; frühere Reklamationen sind nicht durch CI abgenommen.
+
 08.12.2026 – Folgekorrektur: OSM-Zugangshierarchie bicycle > vehicle > access im bestehenden Graph-Decoder; explizite Radfreigaben erhalten, allgemeine Fahrzeugverbote und zweckgebundene Sperren beachten. Isolierter Swift-Regelkern lokal 15/15 Assertions bestanden; Graph-Regressionen für nächstgelegenen gesperrten Weg, Einbahnrichtung und Rad-Gegenrichtung ergänzt. Regulärer iOS-CI, Signatur, Deployment und Gerätetest offen. Zeitabhängige und komplexe OSM-Zugangsregeln bleiben offen. Referenz: https://wiki.openstreetmap.org/wiki/Key:access.
 
 **Umsetzungsstand:** Commit d12bf7f / [Build 350](https://github.com/p1337/BikeXercise/actions/runs/48080414922): native Karten-Polylinien statt Fassaden-Overlay, Pitch 55° (flache Ansicht optional), manuelle Straßenplatzierung sowie konservative automatische Wiederplatzierung bei anhaltender Abweichung >25 m in bestätigter OSM-Abdeckung. Distanz bleibt erhalten; keine Änderung importierter oder geführter Routen. Kompilierung, Darstellung/Okklusion am iPhone, Regressionstests und Deployment noch offen. Vorheriger Build 349 erfolgreich.
@@ -41,6 +43,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 - [ ] Gemischte Liste mit lokalen und Health-Fahrten, Video/ohne Video, mehreren Clips, fehlender Datei und doppeltem Export auf iPhone testen.
 
 ## P0 · BX-004 – HealthKit Import und Export [!]
+
+08.12.2026 – Import-Datenerhalt: Direktes Nachfahren einer Health-Fahrt konnte die bestehende Datenbankzeile mit neu fehlenden Messwerten überschreiben; überlappende asynchrone Importe konnten inzwischen gespeicherte Routen verlieren. Beide Health-Schreibpfade verwenden jetzt eine gemeinsame Merge-Funktion, die unmittelbar vor dem synchronen SQLite-Speichern die aktuelle Zeile und Originalroute liest, fehlende/ungültige Messwerte nicht überschreibt und die vorhandene GPX bewahrt. Lokaler Swift-Regeltest 30/30 Assertions (16 neue), Geräte-/SQLite-Integration und CI offen. Keine Aktualisierung bereits gespeicherter Originalrouten erzwungen; automatische Exportintegration weiterhin offen.
 
 **Ergänzung Robert 08.12.2026 10:46 MEZ (P0, BX-004/BX-021):** Automatischer bidirektionaler HealthKit-Abgleich nach einmaliger ausdrücklicher iOS-Freigabe; kein manueller Synchronisationsknopf als Voraussetzung. App-Start/Vordergrund sowie HealthKit ObserverQuery und Background Delivery soweit berechtigt und von iOS zugelassen; persistenter inkrementeller Import (Anchor), sichere Wiederholung, SQLite, UUID/Sync-ID-Deduplizierung, keine Löschschleife. Automatischer Export geeigneter abgeschlossener eigener Radfahrten (Maximaltempo strikt unter 70 km/h, keine Demo/Auto/Testfahrten), auch nach Tageswechsel/Wiederherstellung und rückwirkend nach Freigabe. Workout- und Routenteilfehler getrennt wiederholen. Keine erfundenen Daten, keine Cloud-Übertragung. Einmalige Verbindungsaktion und optionaler Diagnose-/Retry-Knopf zulässig. Keine Profil-/Signaturänderung ohne separate Freigabe.
 
@@ -80,6 +84,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Tests: beide Modi, Standortberechtigung, Start/Stop, Wechsel während aktiver Fahrt, Wiederherstellung, Tageswechsel, Navigation ohne Recording. iPhone-Abnahme ohne ungewollte Aufzeichnungen.
 
 ## P0 · BX-019 – AutoPause, GPS-Stillstand und Display-Wachhalten [~]
+
+[Build 351](https://github.com/p1337/BikeXercise/actions/runs/48081205320) bestätigt Autopause- und Sampling-Regressionstests, signiertes Archiv, OTA-Verifikation und erfolgreichen Pages-Job. Geräteabnahmen T01/T02 weiterhin offen.
 
 08.12.2026: [Build 347](https://github.com/p1337/BikeXercise/actions/runs/48062061032) erfolgreich signiert, OTA-Verifikation und Pages-Job erfolgreich; GPS-Evidenz-, AutoPause- und Display-Policy-CI-Tests bestanden. Unabhängiger Downloadabruf und Gerätetest offen. Folgekorrektur: Core Location während aktiver Aufzeichnung/AutoPause bei aktiviertem AutoPause-Regelwerk ohne Distanzfilter betreiben, bei manueller Pause, deaktivierter AutoPause oder inaktiver Fahrt den bisherigen 5-m-Filter wiederherstellen. Reaktion auch bei Einstellungswechsel. 8/8 lokale Assertions des isolierten Sampling-Regelkerns bestanden; regulären CI-Test ergänzt. Tatsächliche Fix-Frequenz und Distanzdrift auf iPhone prüfen; keine Garantie kontinuierlicher Zustellung.
 
@@ -231,7 +237,9 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 - [ ] Alle dortigen Prüfpunkte in einzelnen überprüfbaren Arbeitsschritten umsetzen, insbesondere Datenschutz-URL und In-App-Link, PrivacyInfo.xcprivacy, Rechte-/Lizenzinventar, Geräte-/Demo-Abnahme, Metadaten, Support und SDK-/Distribution-Prüfung.
 - [ ] Reale App-Store-Connect-Einreichung erst nach Freigabe des Inhabers. Nicht für laufende Ad-hoc-OTA-Tests die Signierung umstellen. Keine neuen Ausgaben, keine Preise oder Abos ohne ausdrückliche Freigabe.
 
-## P1 · BX-015 – Kostenlose Beta-Premium-Aktivierung / Abo-Simulation [ ]
+## P1 · BX-015 – Kostenlose Beta-Premium-Aktivierung / Abo-Simulation [~]
+
+08.12.2026 – Lokaler Beta-Zustandskern in Sources aufgenommen, 12/12 Swift-Assertions für Erststart, Opt-in, Persistenz, Rückkehr und Kanalwechsel bestanden; regulärer CI-Test ergänzt. Der Kern hat keinen StoreKit-/Zahlungspfad. Noch keine Laufzeitverdrahtung, keine vertrauenswürdige signierte Kanalübergabe und kein neues UI; bestehender Funktionsumfang bleibt unverändert bis zur Freigabe der Matrix. Nicht als Geräteberechtigung oder vollständige Aktivierung ausgeben.
 
 **Anforderung (08.12.2026):** Neue Nutzer starten im kostenlosen Demo-/Mindestmodus. Dauerhaft sichtbarer Zugang „Abo“ bzw. „Premium“ ermöglicht registrierten Beta-Geräten eine freiwillige, vollständig kostenlose Premium-Aktivierung. Keine echten Käufe, Abbuchungen, Verlängerungen, Zahlungsdaten oder Umsatzzählung. Der bisherige vollständige Beta-Funktionsumfang bleibt kostenlos erreichbar; BX-012 (echte Monetarisierung) bleibt zurückgestellt.
 

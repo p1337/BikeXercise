@@ -61,6 +61,10 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/HealthImportSyncPolicy.swift Streckenschmiede/Tests/HealthImportSyncPolicySelfTest.swift -o "$RUNNER_TEMP/health-import-policy-tests"
           "$RUNNER_TEMP/health-import-policy-tests"
+      - name: Test free beta access state model
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Tests/BetaAccessSelfTest.swift -o "$RUNNER_TEMP/beta-access-tests"
+          "$RUNNER_TEMP/beta-access-tests"
       - name: Test local RTMP framing and DJI R SDK control
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraTransportCore.swift Streckenschmiede/Tests/CameraTransportSelfTest.swift -o "$RUNNER_TEMP/camera-transport-tests"

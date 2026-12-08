@@ -16,6 +16,8 @@ Diese Git-Nachweise sind Indizien für den dokumentierten Entwicklungsstand; Com
 
 08.12.2026: Ergänzung BX-019 – eigener GPS-Evidenzfilter, bestehender Aufzeichnungscontroller und synthetische Tests; keine zusätzliche Drittanbieterbibliothek, Lizenz oder vertrauliche Zukunftsforschung eingebracht. Bestehende Lizenzhinweise bleiben unverändert.
 
+08.12.2026: BX-004/BX-015 – eigene Swift-Regelkerne für Datenerhalt und lokale kostenlose Beta-Zustände, synthetische Tests; keine neue Drittanbieterabhängigkeit, keine Lizenzänderung oder vertrauliche Zukunftsforschung.
+
 ## Bestehende Rechte und Grenzen
 
 - Urheberrecht entsteht für schutzfähige menschliche schöpferische Leistungen ohne Registrierung. Ideen und Funktionsprinzipien sind dadurch nicht monopolisiert. Bei KI-Unterstützung ist der menschliche schöpferische Beitrag zu dokumentieren. Keine pauschale Behauptung exklusiver Rechte am gesamten KI-/Drittcode.

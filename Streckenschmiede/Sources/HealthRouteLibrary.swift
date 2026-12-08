@@ -168,26 +168,14 @@ final class HealthRouteLibrary: ObservableObject {
                 if Task.isCancelled { break }
                 let id = "health-" + workout.uuid.uuidString
                 message = "Apple Health: \(imported + failures)/\(candidates.count) aktualisiert …"
-                let old = previous[id]
                 var record = makeRecord(workout)
                 do {
                     var route = try UnifiedRideStore.routeData(id: id)
-                    if route == nil {
+                    if route?.isEmpty != false {
                         do { route = try await fetchRouteData(workout) }
                         catch { record.routeStatus = error.localizedDescription }
                     }
-                    record.hasRoute = route != nil
-                    if record.hasRoute { record.routeStatus = nil }
-                    // Preserve formerly authorized metrics when Health now omits them.
-                    record.distance = record.distance ?? old?.distance
-                    record.ascent = record.ascent ?? old?.ascent
-                    record.descent = record.descent ?? old?.descent
-                    record.calories = record.calories ?? old?.calories
-                    record.heartRate = record.heartRate ?? old?.heartRate
-                    record.cadence = record.cadence ?? old?.cadence
-                    record.power = record.power ?? old?.power
-                    record.maximumSpeed = record.maximumSpeed ?? old?.maximumSpeed
-                    try UnifiedRideStore.save(record, gpx: route)
+                    try saveImported(record, route: route)
                     imported += 1
                 } catch { failures += 1 }
             }
@@ -220,13 +208,34 @@ final class HealthRouteLibrary: ObservableObject {
             maximumSpeed: quantity(.cyclingSpeed, .meter().unitDivided(by: .second()), maximum: true).map { $0 * 3.6 })
     }
 
+    // All Health writes run on the main actor. Re-read the current row after
+    // awaiting HealthKit; an overlapping route load may already have saved it.
+    private func saveImported(_ incoming: LibraryRideRecord, route: Data?) throws {
+        var record = incoming
+        let old = try UnifiedRideStore.record(id: record.id)
+        let oldRoute = try UnifiedRideStore.routeData(id: record.id)
+        let preserved = HealthImportSyncPolicy.preservedRoute(route, previous: oldRoute)
+        record.hasRoute = preserved != nil
+        record.routeStatus = record.hasRoute ? nil : (record.routeStatus ?? old?.routeStatus)
+        record.distance = HealthImportSyncPolicy.preservedMetric(record.distance, previous: old?.distance)
+        record.duration = HealthImportSyncPolicy.preservedMetric(record.duration, previous: old?.duration)
+        record.ascent = HealthImportSyncPolicy.preservedMetric(record.ascent, previous: old?.ascent)
+        record.descent = HealthImportSyncPolicy.preservedMetric(record.descent, previous: old?.descent)
+        record.calories = HealthImportSyncPolicy.preservedMetric(record.calories, previous: old?.calories)
+        record.heartRate = HealthImportSyncPolicy.preservedMetric(record.heartRate, previous: old?.heartRate)
+        record.cadence = HealthImportSyncPolicy.preservedMetric(record.cadence, previous: old?.cadence)
+        record.power = HealthImportSyncPolicy.preservedMetric(record.power, previous: old?.power)
+        record.maximumSpeed = HealthImportSyncPolicy.preservedMetric(record.maximumSpeed, previous: old?.maximumSpeed)
+        try UnifiedRideStore.save(record, gpx: preserved)
+    }
+
     func load(_ workout: HKWorkout) async throws -> URL {
         let id = "health-" + workout.uuid.uuidString
-        if let _ = try UnifiedRideStore.routeData(id: id) { return try UnifiedRideStore.playbackURL(id: id) }
+        if let cached = try UnifiedRideStore.routeData(id: id), !cached.isEmpty {
+            return try UnifiedRideStore.playbackURL(id: id)
+        }
         let data = try await fetchRouteData(workout)
-        var record = makeRecord(workout)
-        record.hasRoute = true
-        try UnifiedRideStore.save(record, gpx: data)
+        try saveImported(makeRecord(workout), route: data)
         return try UnifiedRideStore.playbackURL(id: id)
     }
 

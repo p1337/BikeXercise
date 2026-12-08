@@ -83,6 +83,23 @@ enum UnifiedRideStore {
         }
     }
 
+    static func record(id: String) throws -> LibraryRideRecord? {
+        try withDB { db in
+            let stmt = try statement(db, "SELECT metadata FROM rides WHERE id=?")
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_bind_text(stmt, 1, id, -1, transient) == SQLITE_OK else {
+                throw failure("Datenbankparameter ungültig")
+            }
+            let status = sqlite3_step(stmt)
+            if status == SQLITE_DONE { return nil }
+            guard status == SQLITE_ROW, let bytes = sqlite3_column_blob(stmt, 0) else {
+                throw failure(String(cString: sqlite3_errmsg(db)))
+            }
+            return try JSONDecoder().decode(LibraryRideRecord.self,
+                from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
+        }
+    }
+
     static func save(_ record: LibraryRideRecord, gpx: Data?) throws {
         if record.hasRoute && (gpx == nil || gpx?.isEmpty == true) {
             throw failure("Streckendaten fehlen")
