@@ -35,9 +35,9 @@ struct IndoorFlightRoute {
     }
 }
 
-/// MapKit draws geographic route overlays. Camera follow uses the actual
-/// native rider annotation; a flat street mode is available where 3D
-/// imagery obscures the road.
+/// The 3D camera still follows the native terrain rider annotation.
+/// Draw the same route above the 3D map so terrain cannot hide it;
+/// retain native geographic overlays for the flat street view.
 struct IndoorFlightMap: UIViewRepresentable {
     let pose: IndoorFlightPose?
     let rider: CLLocationCoordinate2D?
@@ -260,7 +260,13 @@ struct IndoorFlightMap: UIViewRepresentable {
                 nativeAlong = -.infinity
                 invalidateTracking()
             }
-            synchronizeNativeRoute(on: map)
+            if parent.streetView {
+                synchronizeNativeRoute(on: map)
+            } else {
+                removeNativeRoute(from: map)
+                synchronizeBranchAnchors(on: map)
+            }
+            surface.ink.isHidden = parent.streetView
             synchronizeMarker(on: map)
             if needsReanchor || lastPose == nil || force {
                 updateCamera(on: map, actual: marker.flatMap { annotationPoint($0, on: map) }, force: true)
@@ -269,9 +275,17 @@ struct IndoorFlightMap: UIViewRepresentable {
             render()
         }
 
-        // Use MapKit's own geographic overlay renderer instead of joining
-        // projected annotation centers across 3D buildings. Keep the line
-        // and the rider in the same geographic coordinate system.
+        private func removeNativeRoute(from map: MKMapView) {
+            guard !nativeLines.isEmpty else { return }
+            map.removeOverlays(nativeLines)
+            nativeLines = []
+            nativeColors = [:]
+            nativeRouteID = nil
+            nativeAlong = -.infinity
+            nativeBranchSignature = nil
+        }
+
+        // Retain MapKit's native geographic route renderer in flat mode.
         private func synchronizeNativeRoute(on map: MKMapView) {
             let route = parent.route
             let along = parent.routeAlong
@@ -377,8 +391,11 @@ struct IndoorFlightMap: UIViewRepresentable {
         }
 
         private func synchronizeBranchAnchors(on map: MKMapView) {
+            let validPaths = parent.signalPaths.prefix(3).filter { path in
+                path.count >= 2 && path.allSatisfy { CLLocationCoordinate2DIsValid($0) }
+            }
             var hasher = Hasher()
-            for path in parent.signalPaths {
+            for path in validPaths {
                 hasher.combine(path.count)
                 for q in path {
                     hasher.combine(Int64((q.latitude * 10_000_000).rounded()))
@@ -388,7 +405,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             let signature = hasher.finalize()
             guard signature != branchSignature else { return }
             map.removeAnnotations(branchAnchors.flatMap { $0 })
-            branchAnchors = parent.signalPaths.prefix(3).map { path in
+            branchAnchors = validPaths.map { path in
                 path.prefix(40).enumerated().map {
                     TerrainAnchor(coordinate: $0.element, meters: Double($0.offset))
                 }
@@ -579,9 +596,34 @@ struct IndoorFlightMap: UIViewRepresentable {
                   let surface, surface.window != nil else { return }
             let map = surface.map
             guard map.bounds.width > 0, map.bounds.height > 0 else { return }
-            // No screen-space route ink over buildings. Native overlays
-            // are drawn by MapKit; the visible rider remains an annotation.
             rotateMarker(on: map)
+            guard !parent.streetView else { return }
+            // Sample the unchanged route on the terrain, then paint only
+            // its line in the foreground. 3D buildings can no longer hide it.
+            synchronizeAnchors(on: map, force: false)
+            let extent = max(map.bounds.width, map.bounds.height)
+            func visibleProjection(_ coordinate: CLLocationCoordinate2D) -> CGPoint? {
+                guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+                let point = map.convert(coordinate, toPointTo: map)
+                guard point.x.isFinite, point.y.isFinite, abs(point.x) < extent * 4,
+                      abs(point.y) < extent * 4 else { return nil }
+                return point
+            }
+            func project(_ anchor: TerrainAnchor) -> CGPoint? {
+                // A new route can be drawn before MapKit has placed all
+                // annotation views. Replace the fallback as views settle.
+                annotationPoint(anchor, on: map) ?? visibleProjection(anchor.coordinate)
+            }
+            let samples = orderedAnchors.map {
+                ProjectedSample(meters: $0.meters, point: project($0))
+            }
+            let rider = parent.route == nil ? nil : parent.rider.flatMap { coordinate in
+                marker.flatMap { annotationPoint($0, on: map) } ?? visibleProjection(coordinate)
+            }
+            surface.ink.render(samples: samples, rider: rider, along: parent.routeAlong,
+                               freeRide: parent.freeRide,
+                               zoom: appliedFollowDistance ?? parent.pose?.distance ?? 112,
+                               branches: branchAnchors.map { $0.map(project) })
         }
 
         private func rotateMarker(on map: MKMapView) {
@@ -686,7 +728,7 @@ struct IndoorFlightMap: UIViewRepresentable {
                 line.lineWidth = CGFloat(IndoorTerrainSamplingPolicy.lineWidthPoints)
                 layer.addSublayer(line)
             }
-            pastLayer.strokeColor = UIColor.systemOrange.cgColor
+            pastLayer.strokeColor = UIColor.systemGray.cgColor
             signalLayer.strokeColor = UIColor.systemGreen.cgColor
             signalLayer.shadowColor = UIColor.systemGreen.cgColor
             signalLayer.shadowOpacity = 0.8
@@ -734,7 +776,10 @@ struct IndoorFlightMap: UIViewRepresentable {
                 last = to
             }
             for sample in projected {
-                guard let point = sample.point else { continue }
+                guard let point = sample.point else {
+                    previous = nil; lastAhead = nil; lastPast = nil
+                    continue
+                }
                 if let old = previous {
                     let gap = sample.meters - old.meters
                     let near = min(abs(sample.meters - along), abs(old.meters - along)) < 420
