@@ -1,5 +1,11 @@
 # BikeXercise – Changelog
 
+## BXRCS AppStore: eigener Name auf dem Homescreen
+
+- Browser-Titel BXRCS AppStore; vorgeschlagener Name beim Hinzufügen zum iOS-Homescreen BXRCS Store. Native App heißt weiterhin BikeXercise. Logo, Store-Adresse, Bundle-ID und statischer OTA-Installationslink bleiben unverändert.
+- Bereits angelegte Homescreen-Verknüpfungen gegebenenfalls entfernen und erneut über Safari hinzufügen; tatsächliche iOS-Abnahme ausstehend.
+
+
 ## Fahrradprofile: Foto, Setup und Radumfang nachträglich bearbeiten
 
 - Direkter Foto-hinzufügen-/Foto-ändern-Zugang für jedes bestehende Fahrrad, im gleichen Editor. Fotoaufnahme, Mediathek und Entfernen bleiben verfügbar.

@@ -83,10 +83,11 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 - [ ] Eingabevalidierung, verständliche Einheiten, Hilfe auch nach Anlage erreichbar; keine Pflicht zu einem Foto oder ungemessenen Zusatzwerten. Speichern behält UUID, aktive Auswahl, bestehende Sensoren, Foto und übrige Daten; Abbrechen verwirft nicht gespeicherte Änderungen.
 - [ ] Tests: Altprofil-Migration, Name/Typ/Setup/Radumfang ändern, Foto später hinzufügen/ersetzen/entfernen, Sensorzuordnung erhalten, Wechsel/Neustart. iPhone-Test inklusive Kamera-/Mediathekfreigabe.
 
-## P1 · BX-010 – Webstore und native App am Homescreen unterscheiden [ ]
+## P1 · BX-010 – Webstore und native App am Homescreen unterscheiden [~]
 
-- [ ] Webstore: Browser-Titel „BXRCS AppStore“, vorgeschlagener iOS-Homescreen-Name „BXRCS Store“ (kürzer, ohne Verwechslung mit der nativen App). Sichtbares BikeXercise-Logo und zentraler Installationsbutton bleiben unverändert.
-- [ ] HTML-Templates und veröffentlichtes Paket konsistent halten. Native CFBundleDisplayName, Bundle-ID, OTA-Manifest-Titel, Store-URL und Installationslogik nicht ändern.
+- [x] Code: Browser-Titel „BXRCS AppStore“, vorgeschlagener iOS-Homescreen-Name „BXRCS Store“ (kürzer, ohne Verwechslung mit der nativen App). Sichtbares BikeXercise-Logo und zentraler Installationsbutton bleiben unverändert.
+- [x] Beide HTML-Templates angepasst. Native CFBundleDisplayName, Bundle-ID, OTA-Manifest-Titel, Store-URL und Installationslogik unverändert.
+- [ ] Veröffentlichtes Paket auf beide Namen und funktionierenden OTA-Link prüfen.
 - [ ] Release/Pages prüfen; auf dem iPhone neues Safari-Homescreen-Lesezeichen anlegen und Namen bestätigen. Bereits angelegte Symbole werden nicht automatisch zuverlässig umbenannt.
 
 ## Arbeitsprotokoll und Reihenfolge
