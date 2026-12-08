@@ -149,6 +149,7 @@ struct IndoorWorldView: View {
     @State private var traveledLine: [CLLocationCoordinate2D] = []
     @State private var lastLineIndex = -1
     private enum DemoKey: Hashable { case left, right, straight, uTurn, minus, plus, zoomIn, zoomOut }
+    @State private var controlFlashes: [DemoKey: Date] = [:]
     @State private var fullscreen = false
     @State private var flightSurfaceFrame = CGRect.zero
     @State private var flightControlsFrame = CGRect.zero
@@ -347,17 +348,17 @@ struct IndoorWorldView: View {
             guard fullscreen else { return }
             if mode == .video {
                 switch button {
-                case .minus: changeRideSpeed(by: -5)
-                case .plus: changeRideSpeed(by: 5)
+                case .minus: pressDemo(.minus)
+                case .plus: pressDemo(.plus)
                 default: break
                 }
                 return
             }
             switch button {
-            case .left, .z: signalTurn(-90)
-            case .right, .a: signalTurn(90)
-            case .up: signalTurn(0)
-            case .down: manualUTurn()
+            case .left, .z: pressDemo(.left)
+            case .right, .a: pressDemo(.right)
+            case .up: pressDemo(.straight)
+            case .down: pressDemo(.uTurn)
             case .y: pressDemo(.zoomIn)
             case .b: pressDemo(.zoomOut)
             case .minus: pressDemo(.minus)
@@ -885,22 +886,8 @@ struct IndoorWorldView: View {
                             }
                             Spacer(minLength: 0)
                             VStack(spacing: 4) {
-                                if mode != .video && !demo {
-                                    HStack {
-                                        Button { signalTurn(-90) } label: { Image(systemName: "arrow.turn.up.left") }
-                                        Button { signalTurn(0) } label: { Image(systemName: "arrow.up") }
-                                        Button { signalTurn(90) } label: { Image(systemName: "arrow.turn.up.right") }
-                                        Button { manualUTurn() } label: { Image(systemName: "arrow.uturn.down") }
-                                    }
-                                }
-                                if demo {
-                                    if mode == .video {
-                                        HStack {
-                                            demoKey(.minus, symbol: "minus", label: "Langsamer")
-                                            demoKey(.plus, symbol: "plus", label: "Schneller")
-                                        }
-                                    } else { demoControls }
-                                }
+                                if mode != .video { demoControls }
+                                else if demo { speedControlButtons }
                             }.buttonStyle(RideGlassButtonStyle()).tint(.orange)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
@@ -1499,6 +1486,8 @@ struct IndoorWorldView: View {
     /// distance, elapsed time or the actual geographic rider position.
     private func performUTurn(confirmedReturn: [CLLocationCoordinate2D]?) {
         guard fullscreen, mode != .video, let rider = riderPosition ?? current else { return }
+        flashControl(.uTurn)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let destination = activeRideDestination
         let reversedHeading = (heading + 180).truncatingRemainder(dividingBy: 360)
         let buffer = IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed)
@@ -2037,7 +2026,12 @@ struct IndoorWorldView: View {
         if let p = riderPosition ?? current { extendGuidedDetour(from: p) }
     }
 
+    private func flashControl(_ key: DemoKey) {
+        controlFlashes[key] = Date().addingTimeInterval(0.65)
+    }
+
     private func pressDemo(_ key: DemoKey) {
+        flashControl(key)
         switch key {
         case .left: signalTurn(-90)
         case .right: signalTurn(90)
@@ -2059,11 +2053,19 @@ struct IndoorWorldView: View {
     }
     private func demoKey(_ key: DemoKey, symbol: String, color: Color = .orange, label: String) -> some View {
         Button { pressDemo(key) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: 46, height: 46)
-                .modifier(RideGlassControl())
+            TimelineView(.animation(minimumInterval: 0.1, paused: (controlFlashes[key] ?? .distantPast) <= Date())) { timeline in
+                let remaining = (controlFlashes[key] ?? .distantPast).timeIntervalSince(timeline.date)
+                let lit = remaining > 0 && Int(remaining * 10) % 2 == 0
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(lit ? Color.white : color)
+                    .frame(width: 44, height: 44)
+                    .modifier(RideGlassControl())
+                    .overlay {
+                        Circle().strokeBorder(lit ? Color.orange : Color.clear, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+            }
         }
         .buttonStyle(RideHapticPlainButtonStyle())
         .accessibilityLabel(label)
@@ -2137,27 +2139,28 @@ struct IndoorWorldView: View {
             }
     }
 
+    private var speedControlButtons: some View {
+        HStack(spacing: 12) {
+            demoKey(.minus, symbol: "tortoise.fill", label: "Langsamer")
+            demoKey(.plus, symbol: "hare.fill", label: "Schneller")
+        }
+    }
+
     private var demoControls: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 7) {
-                demoKey(.minus, symbol: "minus", label: "Langsamer")
-                demoKey(.plus, symbol: "plus", label: "Schneller")
+        // Real layout rows, not overlapping offsets. Every circular button
+        // has a 44-point target and at least 10 points of separation.
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                demoKey(.zoomOut, symbol: "minus.magnifyingglass", label: "Herauszoomen")
+                demoKey(.zoomIn, symbol: "plus.magnifyingglass", label: "Hineinzoomen")
             }
-            ZStack {
-                demoKey(.zoomIn, symbol: "chevron.up", label: "Hineinzoomen")
-                    .offset(y: -32)
-                demoKey(.left, symbol: "chevron.left", label: "Links")
-                    .offset(x: -32)
-                demoKey(.right, symbol: "chevron.right", label: "Rechts")
-                    .offset(x: 32)
-                demoKey(.zoomOut, symbol: "chevron.down", label: "Herauszoomen")
-                    .offset(y: 32)
+            demoKey(.straight, symbol: "arrow.up", label: "Geradeaus / Abbiegung abbrechen")
+            HStack(spacing: 64) {
+                demoKey(.left, symbol: "arrow.left", label: "Links abbiegen")
+                demoKey(.right, symbol: "arrow.right", label: "Rechts abbiegen")
             }
-            .frame(width: 110, height: 110)
-            HStack(spacing: 7) {
-                demoKey(.straight, symbol: "arrow.up", label: "Geradeaus / Abbiegung abbrechen")
-                demoKey(.uTurn, symbol: "arrow.uturn.down", label: "180 Grad wenden")
-            }
+            demoKey(.uTurn, symbol: "arrow.uturn.down", label: "180 Grad wenden")
+            if demo { speedControlButtons }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -2904,6 +2907,9 @@ struct IndoorWorldView: View {
             }
             if (turnCompletionIndex.map { index >= $0 } ?? false) ||
                 (turnCompletionDistance.map { flightRouteAlong >= $0 } ?? false) {
+                if let direction = pendingTurn {
+                    flashControl(direction < -1 ? .left : direction > 1 ? .right : .straight)
+                }
                 clearTurnSignal()
                 message = ""
             }
