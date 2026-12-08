@@ -116,6 +116,36 @@ struct ValhallaRouteProvider {
         return plans
     }
 
+    /// Reuse the configured routing service and global request gate.
+    /// Do not follow redirects or transmit identity/location history.
+    func elevationData(for window: RoadElevationWindow) async throws -> Data {
+        guard let url = RoadElevationEndpoint.url(from: endpoint) else {
+            throw ValhallaEndpointPolicy.routingError("Höhenserver nicht verfügbar.")
+        }
+        let body = try window.requestData()
+        try await ValhallaRequestGate.shared.waitForRequestSlot()
+        try Task.checkCancellation()
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("streckenschmiede-ios", forHTTPHeaderField: "X-Client-Id")
+        request.setValue("Streckenschmiede-iOS/2", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request, delegate: RoadElevationNoRedirect())
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200...299).contains(http.statusCode) else {
+            var info: [String: Any] = [:]
+            if let value = http.value(forHTTPHeaderField: "Retry-After"), let seconds = Double(value) {
+                info["retryAfter"] = seconds
+            }
+            throw NSError(domain: "BikeXercise.ElevationHTTP", code: http.statusCode, userInfo: info)
+        }
+        guard data.count <= 256 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+        return data
+    }
+
     private func serviceErrorMessage(_ data: Data) -> String? {
         guard data.count <= 64 * 1_024,
               let decoded = try? JSONSerialization.jsonObject(with: data),
@@ -124,5 +154,15 @@ struct ValhallaRouteProvider {
         }
         return (object["error"] as? String)
             ?? (object["status_message"] as? String)
+    }
+}
+
+
+private final class RoadElevationNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

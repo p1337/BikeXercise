@@ -151,6 +151,10 @@ struct IndoorWorldView: View {
     @State private var currentPowerWatts: Double? = nil
     @State private var routeGrade: Double? = nil
     @State private var physicsElevations: [String: Double] = [:]
+    @State private var roadElevation = RoadElevationWindowState()
+    @State private var roadElevationPolicy = RoadElevationRequestPolicy()
+    @State private var roadElevationTask: Task<Void, Never>?
+    @State private var roadElevationTaskID: UUID?
     @State private var lastPowerSample = Date.distantPast
     @State private var speedDragOrigin: Double?
     @State private var speedDragMoved = false
@@ -238,10 +242,83 @@ struct IndoorWorldView: View {
         routeGrade = nil
     }
 
+    private func cancelRoadElevationTask() {
+        roadElevationTaskID = nil
+        roadElevationTask?.cancel()
+        roadElevationTask = nil
+        roadElevation.cancelPending()
+    }
+
+    private func syncRoadElevationGeometry() {
+        guard mode == .free else { return }
+        let previous = roadElevation.revision
+        roadElevation.replace(points: points.map {
+            .init(lat: $0.latitude, lon: $0.longitude)
+        }, distances: routeDistances)
+        if previous != roadElevation.revision {
+            cancelRoadElevationTask()
+            routeGrade = nil
+        }
+    }
+
+    private func resetRoadElevation() {
+        cancelRoadElevationTask()
+        roadElevation = RoadElevationWindowState()
+        if mode == .free { routeGrade = nil }
+    }
+
+    /// Only the selected virtual route is sent, while actively riding in
+    /// the foreground. Never send GPX/Health/video data or speculative exits.
+    private func refreshRoadElevation() {
+        guard mode == .free, fullscreen, running, scenePhase == .active,
+              !routing, !roadRecoveryPending, roadElevationTask == nil else { return }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let position = flightRouteAlong
+        guard roadElevationPolicy.canRequest(at: uptime),
+              roadElevation.needsCoverage(at: position),
+              let window = roadElevation.nextWindow(at: position) else { return }
+        guard roadElevationPolicy.reserve(at: uptime) else {
+            roadElevation.fail(window)
+            return
+        }
+        let endpoint = localValhallaEndpoint
+        roadElevationTaskID = window.id
+        roadElevationTask = Task { @MainActor in
+            defer {
+                if roadElevationTaskID == window.id {
+                    roadElevation.fail(window)
+                    roadElevationTaskID = nil
+                    roadElevationTask = nil
+                }
+            }
+            do {
+                let provider = try ValhallaRouteProvider(endpointString: endpoint)
+                let data = try await provider.elevationData(for: window)
+                guard !Task.isCancelled, roadElevationTaskID == window.id,
+                      fullscreen, running, scenePhase == .active,
+                      endpoint == localValhallaEndpoint else { return }
+                if !roadElevation.install(data, for: window) {
+                    roadElevationPolicy.failed(at: ProcessInfo.processInfo.systemUptime)
+                }
+            } catch {
+                guard !Task.isCancelled, roadElevationTaskID == window.id else { return }
+                let failure = error as NSError
+                let status = failure.domain == "BikeXercise.ElevationHTTP" ? failure.code : nil
+                let retry = failure.userInfo["retryAfter"] as? Double
+                roadElevationPolicy.failed(at: ProcessInfo.processInfo.systemUptime, status: status, retryAfter: retry)
+            }
+        }
+    }
+
     private func measuredGrade() -> Double? {
-        guard !physicsElevations.isEmpty, points.indices.contains(index),
-              routeDistances.count == points.count else { return nil }
+        guard points.indices.contains(index), routeDistances.count == points.count else { return nil }
         let center = flightRouteAlong
+        if mode == .free {
+            return IndoorGradeProfile.grade(at: center, observations: roadElevation.observations(at: center).map {
+                .init(meters: $0.meters, elevation: $0.elevation)
+            })
+        }
+        guard !physicsElevations.isEmpty else { return nil }
         // Search the local geometry instead of scanning the entire GPX.
         // Include enough support for interpolation at the 60 m window edges.
         var left = index
@@ -265,6 +342,7 @@ struct IndoorWorldView: View {
         if now.timeIntervalSince(lastPowerSample) >= 0.20 || lastPowerSample > now {
             lastPowerSample = now
             currentPowerWatts = demo ? demoWatts : sensors.recordingSnapshot(at: now).powerWatts.map(Double.init)
+            refreshRoadElevation()
             routeGrade = measuredGrade()
         }
         powerPhysics.massKg = rideProfileMassKg ?? physicsMassKg
@@ -368,8 +446,16 @@ struct IndoorWorldView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
+                if mode == .free {
+                    Text("Streckenhöhen: Geländemodell des gewählten OSM-Routingservers, nur für die aktive virtuelle Strecke.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 Button {
                     addressFocus = nil
+                    if mode == .free {
+                        roadElevationPolicy.resetProvider()
+                        syncRoadElevationGeometry()
+                    }
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
                     let rider = try? RiderProfileStore.load()
                     let bike = try? BikeProfileStore.load()
@@ -417,6 +503,7 @@ struct IndoorWorldView: View {
         }
         .navigationTitle(mode.rawValue)
         .fullScreenCover(isPresented: $fullscreen, onDismiss: {
+            cancelRoadElevationTask()
             running = false
             powerHUDWatts = nil
             player?.pause()
@@ -461,8 +548,13 @@ struct IndoorWorldView: View {
             advance(now: now)
             recordLibraryTraining(now: now)
         }
+        .onChange(of: localValhallaEndpoint) { _, _ in
+            resetRoadElevation()
+            roadElevationPolicy.resetProvider()
+            syncRoadElevationGeometry()
+        }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
+            guard phase == .active else { cancelRoadElevationTask(); return }
             // A scene transition resets presentation, never the active ride.
             lastTickUptime = ProcessInfo.processInfo.systemUptime
             if fullscreen, mode != .video {
@@ -910,6 +1002,7 @@ struct IndoorWorldView: View {
         guard mode == .free else { return }
         if !fullscreen { stopLocalRoadTasks() }
         physicsElevations = [:]
+        resetRoadElevation()
         routeGrade = nil
         routeReady = false
         traveledRoadHistory = []
@@ -988,9 +1081,9 @@ struct IndoorWorldView: View {
                                     Text(rideProfileMassNote).font(.caption2)
                                 }
                                 if let grade = routeGrade {
-                                    Text(String(format: "%+.1f %%", grade * 100)).font(.caption.monospacedDigit())
+                                    Text(String(format: "%+.1f %%", grade * 100) + (mode == .free ? " · DEM" : "")).font(.caption.monospacedDigit())
                                 } else {
-                                    Text("Ebene · Höhe fehlt").font(.caption2)
+                                    Text("Höhe fehlt · 0 % angenommen").font(.caption2)
                                 }
                                 if mode != .video && (visualMode == .automatic || visualMode == .panorama) {
                                     Text("Puffer: \(panoramaCache.keys.filter { $0 > currentSlot }.count)/10").font(.caption2)
@@ -1384,6 +1477,7 @@ struct IndoorWorldView: View {
         }.clipped()
     }
     private func stopLocalRoadTasks() {
+        resetRoadElevation()
         roadRecoveryPending = false
         offRoadSince = nil
         roadNetworkGeneration = UUID()
@@ -2477,6 +2571,7 @@ struct IndoorWorldView: View {
         }
         flightRoute = mode != .video && points.count > 1 ?
             IndoorFlightRoute(coordinates: points, distances: routeDistances) : nil
+        syncRoadElevationGeometry()
     }
     private func coordinateAtDistance(_ distance: Double) -> CLLocationCoordinate2D? {
         guard points.count == routeDistances.count, let total = routeDistances.last,
