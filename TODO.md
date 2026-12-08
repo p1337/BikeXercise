@@ -6,7 +6,7 @@ Stand: 08.12.2026 · Branch `streckenschmiede-ios` · Store: https://p1337.githu
 
 ## P0 · BX-001 – Indoor-Tasten und Feedback [~]
 
-Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e11c58fdd7e036da73dfa77), [Build 335](https://github.com/p1337/BikeXercise/actions/runs/47986585560) bei Erfassung in Arbeit.
+Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e11c58fdd7e036da73dfa77), [Build 335](https://github.com/p1337/BikeXercise/actions/runs/47986585560) erfolgreich signiert und via Pages veröffentlicht (Swift-Syntax, ausgewählte Referenztests und Signatur/OTA erfolgreich; übrige Tests/Simulator teils übersprungen; öffentlicher Direktabruf in diesem Lauf nicht verifizierbar). Sofortlauf: [1e2f6cf](https://github.com/p1337/BikeXercise/commit/1e2f6cf088b4e609496a57761aabbf8723769219) ergänzt getrennte Eingabe-/Ausführungsrückmeldung (orange/grün), einmalige Haptik bei abgeschlossenen bestätigten Abbiegevorgängen einschließlich automatischem Geradeausfahren und Kehrtwenden, Ausführungsfeedback bei tatsächlicher Zoom-/Tempoänderung. [Build 338](https://github.com/p1337/BikeXercise/actions/runs/47993471635) gestartet; CI, öffentlicher Abruf, iPhone-Abnahme, allgemeine automatische Routenmanöver, Pause/Weiter und vollständiges Controller-/Wattfeedback noch offen. Kein zusätzlicher Build während 338.
 
 - [x] Code: echte Layoutzeilen, 44-pt-Trefferflächen und mindestens 10 pt Abstand; Minus-/Plus-Lupe oben, Geradeaus oben im Steuerkreuz, links/rechts mittig, Kehrtwende unten, Schildkröte links/Hase rechts darunter im Demo-Modus.
 - [x] Code: gemeinsamer Touch-/Click-Eingabepfad, Blinkfeedback, Haptik bei performUTurn.
