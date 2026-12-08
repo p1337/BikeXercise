@@ -150,6 +150,7 @@ struct IndoorWorldView: View {
     @State private var lastLineIndex = -1
     private enum DemoKey: Hashable { case left, right, straight, uTurn, minus, plus, zoomIn, zoomOut }
     @State private var controlFlashes: [DemoKey: Date] = [:]
+    @State private var completedControlFlashes: [DemoKey: Bool] = [:]
     @State private var fullscreen = false
     @State private var flightSurfaceFrame = CGRect.zero
     @State private var flightControlsFrame = CGRect.zero
@@ -1406,6 +1407,7 @@ struct IndoorWorldView: View {
         guard mode != .video, fullscreen, recoveryUntil == nil else { return }
         automaticDeadEnds = []
         let input = IndoorTurnDirection(command: direction)
+        flashControl(direction < -1 ? .left : direction > 1 ? .right : .straight)
         let previous = pendingTurn.map { IndoorTurnDirection(command: $0) }
         cancelDetourSelection()
         cancelTurnFallback()
@@ -1486,8 +1488,7 @@ struct IndoorWorldView: View {
     /// distance, elapsed time or the actual geographic rider position.
     private func performUTurn(confirmedReturn: [CLLocationCoordinate2D]?) {
         guard fullscreen, mode != .video, let rider = riderPosition ?? current else { return }
-        flashControl(.uTurn)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        completeTurnControl(.uTurn)
         let destination = activeRideDestination
         let reversedHeading = (heading + 180).truncatingRemainder(dividingBy: 360)
         let buffer = IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed)
@@ -2026,12 +2027,18 @@ struct IndoorWorldView: View {
         if let p = riderPosition ?? current { extendGuidedDetour(from: p) }
     }
 
-    private func flashControl(_ key: DemoKey) {
+    private func flashControl(_ key: DemoKey, completed: Bool = false) {
+        completedControlFlashes[key] = completed
         controlFlashes[key] = Date().addingTimeInterval(0.65)
     }
 
+    // Called only on a committed maneuver, not on the input or each simulation tick.
+    private func completeTurnControl(_ key: DemoKey) {
+        flashControl(key, completed: true)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
     private func pressDemo(_ key: DemoKey) {
-        flashControl(key)
         switch key {
         case .left: signalTurn(-90)
         case .right: signalTurn(90)
@@ -2039,15 +2046,29 @@ struct IndoorWorldView: View {
         case .uTurn: manualUTurn()
         case .minus:
             if detourSide != nil { cancelDetourSelection() }
-            else { changeRideSpeed(by: -5) }
+            else {
+                let old = demo ? demoSpeed : trainerSpeedFactor
+                changeRideSpeed(by: -5)
+                if old != (demo ? demoSpeed : trainerSpeedFactor) { flashControl(.minus, completed: true) }
+            }
             return
         case .plus:
             if detourSide != nil {
                 if !detourLoading, detourChoices.indices.contains(detourSelection) { confirmDetourSelection() }
-            } else { changeRideSpeed(by: 5) }
+            } else {
+                let old = demo ? demoSpeed : trainerSpeedFactor
+                changeRideSpeed(by: 5)
+                if old != (demo ? demoSpeed : trainerSpeedFactor) { flashControl(.plus, completed: true) }
+            }
             return
-        case .zoomIn: chaseDistance = max(12, chaseDistance * 0.8)
-        case .zoomOut: chaseDistance = min(1500, chaseDistance * 1.25)
+        case .zoomIn:
+            let old = chaseDistance
+            chaseDistance = max(12, chaseDistance * 0.8)
+            if old != chaseDistance { flashControl(.zoomIn, completed: true) }
+        case .zoomOut:
+            let old = chaseDistance
+            chaseDistance = min(1500, chaseDistance * 1.25)
+            if old != chaseDistance { flashControl(.zoomOut, completed: true) }
         }
         if let p = riderPosition ?? current { updateCamera(p) }
     }
@@ -2056,13 +2077,14 @@ struct IndoorWorldView: View {
             TimelineView(.animation(minimumInterval: 0.1, paused: (controlFlashes[key] ?? .distantPast) <= Date())) { timeline in
                 let remaining = (controlFlashes[key] ?? .distantPast).timeIntervalSince(timeline.date)
                 let lit = remaining > 0 && Int(remaining * 10) % 2 == 0
+                let feedbackColor: Color = completedControlFlashes[key] == true ? .green : .orange
                 Image(systemName: symbol)
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(lit ? Color.white : color)
                     .frame(width: 44, height: 44)
                     .modifier(RideGlassControl())
                     .overlay {
-                        Circle().strokeBorder(lit ? Color.orange : Color.clear, lineWidth: 2)
+                        Circle().strokeBorder(lit ? feedbackColor : Color.clear, lineWidth: 2)
                             .allowsHitTesting(false)
                     }
             }
@@ -2907,9 +2929,10 @@ struct IndoorWorldView: View {
             }
             if (turnCompletionIndex.map { index >= $0 } ?? false) ||
                 (turnCompletionDistance.map { flightRouteAlong >= $0 } ?? false) {
-                if let direction = pendingTurn {
-                    flashControl(direction < -1 ? .left : direction > 1 ? .right : .straight)
-                }
+                // Automatic straight-through branches have a completion marker
+                // but no manual pendingTurn. Both paths finish exactly once.
+                let direction = pendingTurn ?? 0
+                completeTurnControl(direction < -1 ? .left : direction > 1 ? .right : .straight)
                 clearTurnSignal()
                 message = ""
             }
