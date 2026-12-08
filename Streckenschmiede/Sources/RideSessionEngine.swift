@@ -89,6 +89,8 @@ final class RideSessionEngine {
 
     var phase: RideSessionPhase { snapshot?.phase ?? .idle }
     var hasRecovery: Bool { phase == .recoveryRequired }
+    /// A completed session is still authoritative until the archive write succeeds.
+    var hasPendingArchive: Bool { phase == .finished && !samples.isEmpty }
     var samples: [RideSample] { snapshot?.samples ?? [] }
 
     init(storeURL: URL? = nil, now: Date = Date()) {
@@ -102,6 +104,7 @@ final class RideSessionEngine {
 
     @discardableResult
     func start(now: Date = Date()) -> RideSessionSnapshot {
+        if let snapshot, hasPendingArchive { return snapshot }
         var newSnapshot = RideSessionSnapshot(
             schemaVersion: 1,
             rideID: UUID(),
@@ -278,7 +281,16 @@ final class RideSessionEngine {
                     userInfo: [NSLocalizedDescriptionKey: "Unbekannte Sitzungsdatei"]
                 )
             }
-            if loaded.phase == .idle || (loaded.phase == .finished && loaded.samples.isEmpty) {
+            if loaded.phase == .idle { return }
+            if loaded.phase == .finished || loaded.phase == .finishing {
+                guard !loaded.samples.isEmpty else { return }
+                // Crash between finish and archive must never reopen the ride or
+                // count the subsequent downtime as extra activity.
+                loaded.phase = .finished
+                loaded.endedAt = loaded.endedAt ?? loaded.stateChangedAt
+                loaded.latestSpeedKmh = 0
+                snapshot = loaded
+                persist(force: true, now: now)
                 return
             }
             let lastValidActivity = min(now, loaded.samples.last?.timestamp ?? loaded.stateChangedAt)

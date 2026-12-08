@@ -130,13 +130,19 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         syncFromSession(now: Date())
         rideHistory = (try? RideArchiveStore.load()) ?? []
         restoreManualStop(now: Date())
-        if recoveryAvailable {
+        if sessionEngine.hasPendingArchive {
+            status = "Abgeschlossene Fahrt wartet auf Speicherung"
+        } else if recoveryAvailable {
             status = "Unterbrochene Fahrt gefunden"
             startElapsedTimer()
         }
     }
 
     func activateDailyTracking() {
+        if sessionEngine.hasPendingArchive, !finishSession(now: Date()) {
+            updateLocationMode()
+            return
+        }
         guard CLLocationManager.locationServicesEnabled() else {
             status = "Ortungsdienste am iPhone einschalten"
             return
@@ -171,6 +177,10 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func beginRecording(now: Date = Date()) {
+        guard !sessionEngine.hasPendingArchive else {
+            status = "Vorherige Fahrt muss zuerst gesichert werden"
+            return
+        }
         autoPause.reset()
         sessionEngine.start(now: now)
         trackCoordinates = []
@@ -315,7 +325,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func stop() {
-        guard active || recoveryAvailable else { return }
+        guard active || recoveryAvailable || sessionEngine.hasPendingArchive else { return }
         setManualStop(true, now: Date())
         finishSession()
         if status == "Tagesfahrt gesichert" {
@@ -364,9 +374,10 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    private func finishSession(now: Date = Date()) {
+    @discardableResult
+    private func finishSession(now: Date = Date()) -> Bool {
         autoPause.reset()
-        _ = sessionEngine.finish(now: now)
+        guard let completed = sessionEngine.finish(now: now), completed.phase == .finished else { return false }
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         syncFromSession(now: now)
@@ -375,18 +386,22 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             sessionEngine.clearPersistedSession()
             sessionPhase = .finished
             status = "Keine GPS-Daten"
-            return
+            return true
         }
         do {
             exportURL = try writeDailyGPX(now: now)
             sessionEngine.clearPersistedSession()
             sessionPhase = .finished
             status = "Tagesfahrt gesichert"
+            return true
+        } catch {
+            status = "Fahrt konnte nicht archiviert werden; bleibt zur Wiederholung gespeichert: " + error.localizedDescription
+            return false
         }
-        catch { status = error.localizedDescription }
     }
 
     func prepareDailyExport() {
+        if sessionEngine.hasPendingArchive { _ = finishSession(); return }
         guard !sessionEngine.samples.isEmpty else {
             status = "Noch keine Fahrpunkte für den Export"
             return
@@ -575,6 +590,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func ensureAutomaticDailyRide(now: Date) {
+        if sessionEngine.hasPendingArchive, !finishSession(now: now) { return }
         if isManuallyStopped,
            let stoppedAt = UserDefaults.standard.object(
                 forKey: Self.manualStopDateKey
@@ -585,7 +601,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         guard !isManuallyStopped else { return }
         if DailyRidePolicy.requiresRollover(startedAt: startedAt, now: now),
            active || recoveryAvailable {
-            finishSession(now: now)
+            guard finishSession(now: now) else { return }
         }
         if recoveryAvailable {
             beginRecoveredRecording(now: now)
@@ -638,7 +654,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             dayIdentifier: day,
             rideID: snapshot.rideID,
             startedAt: snapshot.startedAt,
-            updatedAt: now,
+            updatedAt: max(now, snapshot.endedAt ?? now),
             distanceMeters: snapshot.distanceMeters,
             totalSeconds: max(0, Int(durations.totalSeconds)),
             ridingSeconds: max(0, Int(durations.ridingSeconds)),
@@ -647,7 +663,8 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             ascentMeters: snapshot.ascentMeters,
             descentMeters: snapshot.descentMeters,
             pointCount: snapshot.samples.count,
-            gpxFileName: url.lastPathComponent
+            gpxFileName: url.lastPathComponent,
+            finalizedAt: snapshot.phase == .finished ? snapshot.endedAt : nil
         )
         rideHistory = try RideArchiveStore.upsert(entry)
         return url

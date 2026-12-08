@@ -14,6 +14,8 @@ struct RideArchiveEntry: Codable, Equatable, Identifiable {
     let descentMeters: Double
     let pointCount: Int
     let gpxFileName: String
+    // Older rows and active GPX snapshots intentionally decode as nil.
+    var finalizedAt: Date? = nil
 
     var id: UUID { rideID }
 
@@ -34,6 +36,7 @@ struct RideArchiveEntry: Codable, Equatable, Identifiable {
             && ridingSeconds <= totalSeconds
             && pausedSeconds <= totalSeconds
             && pointCount >= 0
+            && (finalizedAt.map { $0 >= startedAt && $0 <= updatedAt } ?? true)
             && (gpxFileName.hasPrefix("Tagesfahrt-") || gpxFileName.hasPrefix("Fahrt-"))
             && gpxFileName.hasSuffix(".gpx")
             && !gpxFileName.contains("..")
@@ -76,6 +79,10 @@ enum RideArchiveStore {
         guard entry.isValid else { throw archiveError("Ungültiger Historieneintrag") }
         let url = storeURL ?? defaultStoreURL()
         var entries = try load(storeURL: url)
+        if entries.contains(where: { $0.rideID == entry.rideID && $0.finalizedAt != nil }),
+           entry.finalizedAt == nil {
+            throw archiveError("Eine abgeschlossene Fahrt darf nicht durch einen Zwischenstand ersetzt werden")
+        }
         entries.removeAll { $0.rideID == entry.rideID }
         entries.append(entry)
         entries.sort { $0.startedAt > $1.startedAt }

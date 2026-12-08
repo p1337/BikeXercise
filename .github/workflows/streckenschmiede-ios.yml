@@ -70,7 +70,6 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/IndoorRoadNetwork.swift Streckenschmiede/Tests/IndoorRoadNetworkSelfTest.swift -o "$RUNNER_TEMP/indoor-road-tests"
           "$RUNNER_TEMP/indoor-road-tests"
       - name: Test ride session state and recovery
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Tests/RideSessionEngineSelfTest.swift -o "$RUNNER_TEMP/ride-session-tests"
           "$RUNNER_TEMP/ride-session-tests"
@@ -131,7 +130,6 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/DailyRidePolicy.swift Streckenschmiede/Tests/DailyRidePolicySelfTest.swift -o "$RUNNER_TEMP/daily-ride-tests"
           "$RUNNER_TEMP/daily-ride-tests"
       - name: Test persistent ride history and separate same-day rides
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveSelfTest.swift -o "$RUNNER_TEMP/ride-archive-tests"
           "$RUNNER_TEMP/ride-archive-tests"

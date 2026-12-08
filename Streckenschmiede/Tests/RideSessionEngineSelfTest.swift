@@ -49,6 +49,28 @@ enum RideSessionEngineSelfTest {
         expect(durations.ridingSeconds == 20, "riding time")
         expect(durations.pausedSeconds == 10, "paused time")
 
+        let completedID = engine.snapshot!.rideID
+        let completionTime = base.addingTimeInterval(30)
+        let late = base.addingTimeInterval(3600)
+        let awaitingArchive = RideSessionEngine(storeURL: store, now: late)
+        expect(awaitingArchive.hasPendingArchive, "finished session remains available after relaunch")
+        expect(awaitingArchive.phase == .finished, "completed ride must not reopen")
+        expect(awaitingArchive.snapshot?.endedAt == completionTime, "original completion timestamp retained")
+        expect(awaitingArchive.durations(at: late) == durations, "no synthetic downtime after finish")
+        expect(awaitingArchive.start(now: late).rideID == completedID, "new ride cannot replace pending archive")
+        expect(awaitingArchive.samples.count == 2, "pending archive points retained")
+        var interruptedFinish = awaitingArchive.snapshot!
+        interruptedFinish.phase = .finishing
+        interruptedFinish.endedAt = nil
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        try encoder.encode(interruptedFinish).write(to: store, options: .atomic)
+        let recoveredFinish = RideSessionEngine(storeURL: store, now: late)
+        expect(recoveredFinish.hasPendingArchive, "crash during finishing remains pending")
+        expect(recoveredFinish.snapshot?.endedAt == completionTime, "finishing intent fixes end time")
+        expect(recoveredFinish.durations(at: late) == durations, "interrupted finish does not add duration")
+        recoveredFinish.clearPersistedSession()
+        expect(recoveredFinish.start(now: late).rideID != completedID, "new ride allowed after archive clears")
         engine.clearPersistedSession()
         let interrupted = RideSessionEngine(storeURL: store, now: base)
         interrupted.start(now: base)

@@ -40,6 +40,22 @@ enum RideArchiveSelfTest {
         archiveExpect(correctedDays.last?.distanceMeters == 25_000, "same ride must be replaced atomically")
         archiveExpect(corrected.averageSpeedKmh > 0, "derived average must use riding time")
 
+        // Existing v1 rows without completion evidence stay unknown.
+        archiveExpect(correctedDays.last?.finalizedAt == nil, "legacy row is not a completion receipt")
+        var finalized = corrected
+        finalized.finalizedAt = finalized.updatedAt
+        let finalizedRows = try RideArchiveStore.upsert(finalized, storeURL: storeURL)
+        archiveExpect(finalizedRows.last?.finalizedAt == finalized.finalizedAt, "persist finalization timestamp")
+        let reopenedRows = try RideArchiveStore.load(storeURL: storeURL)
+        archiveExpect(reopenedRows.last?.finalizedAt == finalized.finalizedAt, "finalization survives relaunch")
+        do {
+            _ = try RideArchiveStore.upsert(corrected, storeURL: storeURL)
+            archiveExpect(false, "partial snapshot may not overwrite finalized ride")
+        } catch {
+            let afterRejected = try RideArchiveStore.load(storeURL: storeURL)
+            archiveExpect(afterRejected == reopenedRows, "rejected snapshot leaves archive intact")
+        }
+
         let secondRideSameDay = entry(
             day: "2026-11-04",
             offset: 3_700,
