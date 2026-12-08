@@ -8,6 +8,8 @@ Stand: 08.12.2026 · Branch `streckenschmiede-ios` · Store: https://p1337.githu
 
 ## P0 · BX-001 – Indoor-Tasten und Feedback [~]
 
+**P0 Robert 08.12.2026 16:24:** Jeder Indoor-Steuerbutton (Touch, Click-Controller, auch unveränderte Grenzwerte) löst genau ein unmittelbares Eingabe-Haptikfeedback aus; jede ausgeführte manuelle oder automatische Kehrtwende zusätzlich ein eigenes deutliches Manöverfeedback, nicht pro Frame und nicht bei abgelehnter Wende. Pause, Zoom, Watt, Abbiegen und Umfahrung einbeziehen; iPhone-Hardwaretest.
+
 Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e11c58fdd7e036da73dfa77), [Build 335](https://github.com/p1337/BikeXercise/actions/runs/47986585560) erfolgreich signiert und via Pages veröffentlicht (Swift-Syntax, ausgewählte Referenztests und Signatur/OTA erfolgreich; übrige Tests/Simulator teils übersprungen; öffentlicher Direktabruf in diesem Lauf nicht verifizierbar). Sofortlauf: [1e2f6cf](https://github.com/p1337/BikeXercise/commit/1e2f6cf088b4e609496a57761aabbf8723769219) ergänzt getrennte Eingabe-/Ausführungsrückmeldung (orange/grün), einmalige Haptik bei abgeschlossenen bestätigten Abbiegevorgängen einschließlich automatischem Geradeausfahren und Kehrtwenden, Ausführungsfeedback bei tatsächlicher Zoom-/Tempoänderung. [Build 338](https://github.com/p1337/BikeXercise/actions/runs/47993471635) gestartet; CI, öffentlicher Abruf, iPhone-Abnahme, allgemeine automatische Routenmanöver, Pause/Weiter und vollständiges Controller-/Wattfeedback noch offen. Kein zusätzlicher Build während 338.
 
 - [x] Code: echte Layoutzeilen, 44-pt-Trefferflächen und mindestens 10 pt Abstand; Minus-/Plus-Lupe oben, Geradeaus oben im Steuerkreuz, links/rechts mittig, Kehrtwende unten, Schildkröte links/Hase rechts darunter im Demo-Modus.
@@ -17,6 +19,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 - [ ] Build, Installation, Hoch-/Querformat und kleines Display abnehmen. Keine überlappenden Tasten oder verdeckten Marker; alle Funktionen per Touch und Controller testen.
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
+
+**P0 Robert 08.12.2026 16:24:** Wiederholte Doppelkehrtwende während laufender Fahrt, Video angekündigt. Nach Videoeingang tatsächlichen Ablauf prüfen; zwischen Kamerarotation, fehlerhafter Routengeometrie und automatischer Notwende unterscheiden. Ungewollte A→B→A-Rücksprünge verhindern, echte Sackgassen genau einmal verlassen, keine pauschale Sperre legitimer manueller Wenden/Spitzkehren. Reproduzierbaren Regressionstest und Gerätetest ergänzen.
 
 Code-Folgekorrektur: native Route auf oberster MapKit-Overlay-Ebene `.aboveLabels`, 7 pt, neue Linie vor Entfernen der alten, freie Fahrt 30 m statt 5 m Aktualisierungsabstand, Konfigurationswechsel erzwingt Neuanlage. Keine Screen-Space-Fassadenlinie. Tatsächliche 3D-Tiefenverdeckung bleibt mit MapKit möglich; flache Straßenansicht ist der Rückfall. CI und iPhone-Abnahme offen.
 
