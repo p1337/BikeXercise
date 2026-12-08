@@ -123,6 +123,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 ## P0 · BX-005 – Wattbasierte Fahrphysik [~]
 
+**P0 Nutzeranforderung 08.12.2026:** Vollständige Watt-Physik in freier Fahrt, GPX und Video, inklusive Anfahren und Steigung. Hase/Schildkröte ±25 W im Demo-Modus, Wischgeste ebenfalls. Bei jedem Tastendruck unmittelbares Haptikfeedback (keine doppelte Vibration); große zentrale Watt-Einblendung ohne Layoutverschiebung, 750 ms sichtbar, dann innerhalb 250 ms ausblenden; schnelle Folgeeingaben erneuern den Timer, keine Interaktionsblockade. Controller, Touch und VoiceOver konsistent. Gemessene Watt nicht künstlich ändern. Abnahme 0/100/250 W bei 0/+5/-5 %, mehrere schnelle Eingaben und Randwerte, iPhone/D100.
+
 **Nutzerreklamation 08.12.2026 15:03 – P0 Sofortkorrektur:** Screenshot zeigt 0 km/h, „Watt – Sensor fehlt“, fehlenden Hasen und fehlende Schildkröte. Ohne frische Leistung beim Start automatisch klar gekennzeichnete manuelle Demo-Wattsteuerung anbieten/aktivieren; Hase/Schildkröte immer sichtbar in freier Fahrt, GPX und Video, jeder Druck ±25 W. Bei bewusstem Wechsel während einer echten Fahrt Demo nicht als echtes Training speichern; Rückkehr zur Sensormessung ausdrücklich anbieten. Keine Umdeutung fehlender Messung als gemessene Leistung. UI-Abnahme: Start ohne Sensor, Gas geben, sichtbare Watt und zunehmende virtuelle Distanz, Controller und Touch; echte Sensorfahrt unverfälscht.
 
 [Build 346](https://github.com/p1337/BikeXercise/actions/runs/48056786901) bestätigt den Test der wattbasierten Beschleunigung/des Ausrollens, signiertes Archiv, OTA-Verifikation und Pages-Job. Teilimplementierung auf 4a3912b; vollständige Modellanforderungen, echte Sensorwerte und D100-Abnahme bleiben zu prüfen.
@@ -137,6 +139,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Tests 0/100/250 W, 0/+5/-5 %, Anfahren, Ausrollen, Gefälle bei 0 W, Pause/Relaunch, fehlende Sensorwerte und Geschwindigkeitsgrenze; reale D100-Abnahme.
 
 ## P0 · BX-006 – Höhenprofil und geglättete FTMS-Steuerung [ ]
+
+**P0 Nutzeranforderung 08.12.2026:** State-of-the-art geglättete Laststeuerung in allen Indoor-Streckenmodi. Tatsächliche Höhenprofile entlang der Strecke (auch freie Fahrt), räumliche Glättung, kontinuierliche Steigungsinterpolation und zeitliche Rampe; echte Steigung treibt Physik, separate begrenzte FTMS-SIM-Steigung treibt Widerstand. D100 laut Decathlon bis 6 %/600 W; negative Steigung kann keine Motorunterstützung erzeugen. Reality-Level optional, Default 100 %, keine künstliche Veränderung gemessener Watt. Nur bestätigte Fähigkeiten und Kommandos, Pause/Stop/Verlust sicher. ROUVY Referenz: https://support.rouvy.com/hc/de/articles/360018681117 ; D100: https://www.decathlon.de/p/rollentrainer-d100-interaktiv-mit-zwift-cog-und-click/_/R-p-355194 . Abnahme: 0→5→0→−5 %, +10 % virtuelle Steigung bei max. +6 % D100, verzögerte/abgelehnte Befehle, keine Lastsprünge; reale Hardware erforderlich.
 
 - [ ] GPX-, Health-, Video- und freie Routen mit geeigneten Höhenquellen an Streckendistanz koppeln; fehlende Höhen markieren, keine erfundenen Höhen aus 3D-Karte.
 - [ ] Robustes räumliches Höhen-Smoothing (Startwert 40–80 m), Ausreißer/Lücken behandeln, kontinuierlich interpolieren und bei Routewechsel neu ausrichten. Rohdaten bewahren.
@@ -159,6 +163,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 
 ## P0 · BX-016 – Beta-Webstore im iOS-App-Store-Stil [~]
+
+**P0 Nutzeranforderung 08.12.2026:** Nach gültiger OTA-Übergabe mindestens 30 Sekunden kreisförmige Aktivitätsanzeige mit „Wird installiert …“ und klarer Kennzeichnung „Installation an iOS übergeben“; kein erfundener Fortschritt, kein automatisch behaupteter Erfolg. Nach Ablauf zurück zu unbekanntem Installationsstatus/Installieren-Aktualisieren, sofern keine echte Bestätigung. Schnelle Mehrfachtaps verhindern, bei Safari-Rückkehr Mindestzeit anhand Startzeit wahren, Fehler vor Übergabe sofort anzeigen. Beide Store-HTML-Dateien und CI/Pages prüfen.
 
 [Build 346](https://github.com/p1337/BikeXercise/actions/runs/48056786901) hat Code auf 4a3912b signiert und den Pages-Job abgeschlossen; unabhängiger Abruf, Darstellung und tatsächliche Installationszustände am iPhone bleiben offen.
 
