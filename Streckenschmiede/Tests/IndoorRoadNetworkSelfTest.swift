@@ -35,6 +35,53 @@ enum IndoorRoadNetworkSelfTest {
         expect(graph.initialRoadPath(from: offRoad, heading: 0, maximumSnapDistance: 1) == nil,
                "initial placement obeys the distance limit")
 
+        // Verify the access policy independently of route geometry.
+        let accessCases: [([String: String], String, Bool)] = [
+            ([:], "residential", true),
+            (["vehicle":"no"], "residential", false),
+            (["vehicle":"private"], "track", false),
+            (["vehicle":"no","bicycle":"yes"], "residential", true),
+            (["access":"private","vehicle":"yes"], "residential", true),
+            (["access":"no","vehicle":"no","bicycle":"designated"], "cycleway", true),
+            (["vehicle":"yes","bicycle":"no"], "residential", false),
+            (["bicycle":"dismount"], "residential", false),
+            (["bicycle":"customers"], "residential", false),
+            (["motor_vehicle":"no"], "residential", true),
+            ([:], "footway", false),
+            (["bicycle":"yes"], "footway", true),
+            (["access":"forestry"], "track", false),
+            (["access":"private"], "track", false),
+            (["vehicle":"destination","access":"private"], "track", false)
+        ]
+        for (tags, highway, expected) in accessCases {
+            expect(IndoorRoadNetwork.bicycleAccessAllowed(tags, highway: highway) == expected,
+                   "bicycle access hierarchy: \(tags)")
+        }
+        // Nearby prohibited road must not win the snap; one-way bicycle
+        // access must select a legal direction even with opposing heading.
+        let accessData = Data("""
+        {"elements":[
+          {"id":101,"nodes":[101,102],"geometry":[{"lat":48.0,"lon":9.0004},{"lat":48.001,"lon":9.0004}],"tags":{"highway":"residential","vehicle":"no"}},
+          {"id":102,"nodes":[103,104],"geometry":[{"lat":48.0,"lon":9.0},{"lat":48.001,"lon":9.0}],"tags":{"highway":"residential","oneway":"yes"}}
+        ]}
+        """.utf8)
+        let accessGraph = try IndoorRoadNetwork.decode(accessData, center: origin)
+        let legalSnap = accessGraph.initialRoadPath(from: offRoad, heading: 180)
+        expect(accessGraph.roads.count == 1, "prohibited road is not routable")
+        expect(legalSnap?.first.map { abs($0.longitude - 9) < 0.000001 } == true,
+               "snap skips the closer prohibited road")
+        expect(legalSnap?.last.map { $0.latitude > offRoad.latitude } == true,
+               "one-way road wins over opposing requested heading")
+        let contraflowData = Data("""
+        {"elements":[
+          {"id":103,"nodes":[105,106],"geometry":[{"lat":48.0,"lon":9.0},{"lat":48.001,"lon":9.0}],"tags":{"highway":"residential","oneway":"yes","oneway:bicycle":"no"}}
+        ]}
+        """.utf8)
+        let contraflow = try IndoorRoadNetwork.decode(contraflowData, center: origin)
+        let southbound = contraflow.initialRoadPath(from: offRoad, heading: 180)
+        expect(southbound?.last.map { $0.latitude < offRoad.latitude } == true,
+               "explicit bicycle contraflow is honored")
+
         expect(!IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: true, completionDistance: nil, completionIndex: nil),
                "an armed turn is not confirmed or green")
         expect(!IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: false, completionDistance: 20, completionIndex: nil),

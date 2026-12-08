@@ -519,6 +519,21 @@ struct IndoorRoadNetwork {
         throw OSMDownloadFailure(details: failures)
     }
 
+    // OSM access hierarchy: bicycle overrides vehicle, which overrides access.
+    // Keep conservative defaults for pedestrian-only highway types.
+    static func bicycleAccessAllowed(_ tags: [String: String], highway: String) -> Bool {
+        let allowed: Set<String> = ["yes", "designated", "permissive", "official"]
+        let restricted: Set<String> = ["no", "private", "customers", "delivery", "agricultural", "forestry"]
+        let bicycle = tags["bicycle"] ?? ""
+        let explicitBike = allowed.contains(bicycle)
+        if restricted.contains(bicycle) || ["dismount", "use_sidepath"].contains(bicycle) { return false }
+        let vehicle = tags["vehicle"] ?? ""
+        if !explicitBike && (restricted.contains(vehicle) ||
+            (!allowed.contains(vehicle) && restricted.contains(tags["access"] ?? ""))) { return false }
+        if ["footway", "pedestrian", "bridleway"].contains(highway) && !explicitBike { return false }
+        return true
+    }
+
     static func decode(_ data: Data, center: CLLocationCoordinate2D, radius: Double = 1200) throws -> Self {
         let response = try JSONDecoder().decode(Response.self, from: data)
         if let remark = response.remark, !remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -532,7 +547,6 @@ struct IndoorRoadNetwork {
         var neighbors: [Int64: Set<Int64>] = [:]
         var roads: [[CLLocationCoordinate2D]] = []
         var mapRoads: [[CLLocationCoordinate2D]] = []
-        let allowed: Set<String> = ["yes", "designated", "permissive", "official"]
         let excluded: Set<String> = ["motorway", "motorway_link", "trunk", "trunk_link", "steps", "construction", "proposed", "planned", "abandoned", "raceway", "platform", "corridor", "elevator", "bus_guideway"]
         for way in response.elements {
             guard let tags = way.tags, let highway = tags["highway"],
@@ -553,11 +567,7 @@ struct IndoorRoadNetwork {
             }
             guard !excluded.contains(highway), tags["area"] != "yes",
                   tags["motorroad"] != "yes" else { continue }
-            let bicycle = tags["bicycle"] ?? ""
-            let explicitBike = allowed.contains(bicycle)
-            if ["no", "private", "dismount", "use_sidepath"].contains(bicycle) { continue }
-            if ["no", "private", "customers", "delivery"].contains(tags["access"] ?? "") && !explicitBike { continue }
-            if ["footway", "pedestrian", "bridleway"].contains(highway) && !explicitBike { continue }
+            guard Self.bicycleAccessAllowed(tags, highway: highway) else { continue }
             if tags["service"] == "driveway" || tags["service"] == "parking_aisle" { continue }
             roads.append(line)
             let oneWay = tags["oneway:bicycle"] ?? tags["oneway"] ?? (tags["junction"] == "roundabout" ? "yes" : "no")
