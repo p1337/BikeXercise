@@ -149,6 +149,30 @@ enum BikeProfileSelfTest {
         removed.remove(roadPower)
         bikeExpect(removed.deviceIDs == [heart] && removed.preferredSources["power"] == nil,
                    "removing a sensor clears its measurement-source preference")
-        print("Bike profile self-test passed")
+        var revised = newGravel
+        revised.name = "Gravel – neues Setup"
+        revised.setupNotes = "40 mm Reifen · 1x12"
+        revised.bikeWeightKilograms = 10.4
+        revised.photoJPEG = Data([1, 2, 3])
+        revised.wheelDiameterMillimeters = BikeProfile.diameter(fromCircumferenceMillimeters: 2100)
+        var revisedLibrary = sensorRoundtrip
+        try revisedLibrary.upsert(revised)
+        try BikeProfileStore.save(revisedLibrary, to: storeURL)
+        let reloaded = try BikeProfileStore.load(from: storeURL)
+        bikeExpect(reloaded.activeProfileID == firstID && reloaded.profiles.count == 2, "editing preserves identity")
+        bikeExpect(reloaded.activeProfile == revised, "name, setup, weight, new photo and wheel edit survive restart")
+        bikeExpect(reloaded.activeProfile?.sensorConfiguration == newGravel.sensorConfiguration, "editing preserves sensor configuration")
+        bikeExpect(abs(revised.wheelCircumferenceMillimeters - 2100) < 0.00001, "measured circumference roundtrip")
+        var legacyJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(gravel)) as! [String: Any]
+        legacyJSON.removeValue(forKey: "setupNotes")
+        legacyJSON.removeValue(forKey: "bikeWeightKilograms")
+        let legacyProfile = try JSONDecoder().decode(BikeProfile.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
+        bikeExpect(legacyProfile == gravel, "legacy profiles without setup or weight decode")
+        revised.bikeWeightKilograms = -1
+        bikeExpect(!revised.isValid, "invalid weight rejected")
+        revised.bikeWeightKilograms = nil
+        revised.setupNotes = String(repeating: "x", count: 2001)
+        bikeExpect(!revised.isValid, "oversized setup rejected")
+        print("Bike profile and complete edit self-test passed")
     }
 }

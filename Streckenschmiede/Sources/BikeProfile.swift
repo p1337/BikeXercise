@@ -161,6 +161,9 @@ struct BikeProfile: Codable, Equatable, Identifiable {
     var photoJPEG: Data?
     // nil means a pre-profile-sensor installation that still needs migration.
     var sensorConfiguration: BikeSensorConfiguration?
+    // Optional values keep all existing v1 profiles decodable.
+    var setupNotes: String?
+    var bikeWeightKilograms: Double?
     let createdAt: Date
     var updatedAt: Date
 
@@ -171,6 +174,8 @@ struct BikeProfile: Codable, Equatable, Identifiable {
         wheelDiameterMillimeters: Double,
         photoJPEG: Data? = nil,
         sensorConfiguration: BikeSensorConfiguration? = nil,
+        setupNotes: String? = nil,
+        bikeWeightKilograms: Double? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -180,8 +185,14 @@ struct BikeProfile: Codable, Equatable, Identifiable {
         self.wheelDiameterMillimeters = wheelDiameterMillimeters
         self.photoJPEG = photoJPEG
         self.sensorConfiguration = sensorConfiguration
+        self.setupNotes = setupNotes
+        self.bikeWeightKilograms = bikeWeightKilograms
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    static func diameter(fromCircumferenceMillimeters circumference: Double) -> Double {
+        circumference / .pi
     }
 
     var wheelCircumferenceMillimeters: Double {
@@ -205,6 +216,8 @@ struct BikeProfile: Codable, Equatable, Identifiable {
                 .contains(wheelDiameterMillimeters)
             && (photoJPEG.map { !$0.isEmpty && $0.count <= Self.maximumPhotoBytes } ?? true)
             && (sensorConfiguration?.isValid ?? true)
+            && (setupNotes.map { $0.count <= 2000 } ?? true)
+            && (bikeWeightKilograms.map { $0.isFinite && (2...100).contains($0) } ?? true)
             && createdAt.timeIntervalSince1970.isFinite
             && updatedAt.timeIntervalSince1970.isFinite
     }

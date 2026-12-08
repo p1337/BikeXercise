@@ -1,5 +1,13 @@
 # BikeXercise – Changelog
 
+## Fahrradprofile: Foto, Setup und Radumfang nachträglich bearbeiten
+
+- Direkter Foto-hinzufügen-/Foto-ändern-Zugang für jedes bestehende Fahrrad, im gleichen Editor. Fotoaufnahme, Mediathek und Entfernen bleiben verfügbar.
+- Name, Fahrradtyp, optionaler Setup-Text und Fahrradgewicht, gemessener Radumfang sowie Sensor-/Trainer-/Controller-Zuordnung vom Bearbeitungsbildschirm erreichbar. Sensor-Unteransicht speichert unmittelbar; andere Änderungen erst mit Speichern. Bestehende UUID und aktuelle Sensorzuordnung bleiben erhalten.
+- Erklärung des Abrollumfangs vor der Eingabe, konkrete Messanleitung mit Ventil/Bodenmarkierung, direkte Umfangseingabe und daraus berechneter Durchmesser. Zoll-Presets nur Richtwerte. Neue optionale Werte bleiben mit alten Profilen kompatibel. Gewicht wird erst mit dem späteren Physikmodell verwendet.
+- Persistenz-/Migrations-/Umfangstests ergänzt; tatsächlicher iPhone-Foto- und Setup-Test ausstehend.
+
+
 ## Ad-hoc-Neusignierung für Beta-Geräte
 
 - Neuer Release-Build mit dem im GitHub-Environment `apple-signing` hinterlegten Provisioning-Profil. Keine Änderung der App-Funktionen, Bundle-ID oder des Signaturzertifikats.

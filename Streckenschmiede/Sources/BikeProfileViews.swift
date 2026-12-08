@@ -115,16 +115,16 @@ struct BikeProfilesView: View {
 
                         HStack(spacing: 10) {
                             NavigationLink {
-                                BikeProfileEditorView(manager: manager, profile: profile)
+                                BikeProfileEditorView(manager: manager, sensors: sensors, profile: profile)
                             } label: {
-                                Label("Bearbeiten", systemImage: "slider.horizontal.3")
+                                Label("Bearbeiten", systemImage: "square.and.pencil")
                             }
                             .buttonStyle(RideHapticPlainButtonStyle())
                             Spacer(minLength: 0)
                             NavigationLink {
-                                BikeProfileSensorsView(manager: manager, sensors: sensors, profileID: profile.id)
+                                BikeProfileEditorView(manager: manager, sensors: sensors, profile: profile, photoFirst: true)
                             } label: {
-                                Label("Sensoren", systemImage: "dot.radiowaves.left.and.right")
+                                Label(profile.photoJPEG == nil ? "Foto hinzufügen" : "Foto ändern", systemImage: "camera")
                             }
                             .buttonStyle(RideHapticPlainButtonStyle())
                             Spacer(minLength: 0)
@@ -154,7 +154,7 @@ struct BikeProfilesView: View {
                 }
 
                 NavigationLink {
-                    BikeProfileEditorView(manager: manager, profile: nil)
+                    BikeProfileEditorView(manager: manager, sensors: sensors, profile: nil)
                 } label: {
                     Label("Fahrrad hinzufügen", systemImage: "plus.circle.fill")
                         .foregroundStyle(.orange)
@@ -336,12 +336,16 @@ private struct BikeProfileSensorsView: View {
 
 private struct BikeProfileEditorView: View {
     @ObservedObject var manager: BikeProfileManager
+    @ObservedObject var sensors: SensorHub
     let existingProfile: BikeProfile?
+    let photoFirst: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var kind: BikeKind
     @State private var wheelDiameterMillimeters: Double
+    @State private var setupNotes: String
+    @State private var bikeWeightText: String
     @State private var photoJPEG: Data?
     @State private var photoSelection: PhotosPickerItem?
     @State private var showingCamera = false
@@ -349,9 +353,13 @@ private struct BikeProfileEditorView: View {
     @State private var photoMessage: String?
     @State private var validationMessage: String?
 
-    init(manager: BikeProfileManager, profile: BikeProfile?) {
+    init(manager: BikeProfileManager, sensors: SensorHub, profile: BikeProfile?, photoFirst: Bool = false) {
         self.manager = manager
+        self.sensors = sensors
+        self.photoFirst = photoFirst
         existingProfile = profile
+        _setupNotes = State(initialValue: profile?.setupNotes ?? "")
+        _bikeWeightText = State(initialValue: profile?.bikeWeightKilograms.map { String(format: "%.1f", $0) } ?? "")
         let initialKind = profile?.kind ?? .gravel
         _name = State(initialValue: profile?.name ?? "")
         _kind = State(initialValue: initialKind)
@@ -364,21 +372,8 @@ private struct BikeProfileEditorView: View {
 
     var body: some View {
         Form {
-            Section("Fahrrad") {
-                TextField("Name, zum Beispiel Mein Gravelbike", text: $name)
-                    .textInputAutocapitalization(.words)
-                Picker("Fahrradtyp", selection: $kind) {
-                    ForEach(BikeKind.allCases) { bikeKind in
-                        Text(bikeKind.title).tag(bikeKind)
-                    }
-                }
-                Button("Empfohlenen Durchmesser für \(kind.title) übernehmen") {
-                    wheelDiameterMillimeters = kind.suggestedWheelDiameterMillimeters
-                }
-                .font(.caption)
-            }
-
-            Section("Foto") {
+            if photoFirst {
+            Section(photoJPEG == nil ? "Foto hinzufügen" : "Foto ändern") {
                 if photoJPEG != nil {
                     BikeProfilePhoto(data: photoJPEG, maxHeight: 220)
                         .accessibilityLabel("Foto des Fahrrads")
@@ -388,13 +383,13 @@ private struct BikeProfileEditorView: View {
                         Button {
                             openCamera()
                         } label: {
-                            Label("Aufnehmen", systemImage: "camera")
+                            Label("Foto aufnehmen", systemImage: "camera")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(RideGlassButtonStyle())
                     }
                     PhotosPicker(selection: $photoSelection, matching: .images) {
-                        Label("Mediathek", systemImage: "photo.on.rectangle")
+                        Label("Aus Mediathek", systemImage: "photo.on.rectangle")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(RideGlassButtonStyle())
@@ -420,47 +415,140 @@ private struct BikeProfileEditorView: View {
                 }
             }
 
-            Section("Radgröße") {
-                HStack {
-                    Text("Abroll-Durchmesser")
-                    Spacer()
-                    TextField(
-                        "mm",
-                        value: $wheelDiameterMillimeters,
-                        format: .number.precision(.fractionLength(0))
-                    )
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 86)
-                    Text("mm")
-                        .foregroundStyle(.secondary)
-                }
-                RideGlassSlider(
-                    value: $wheelDiameterMillimeters,
-                    in: BikeProfile.minimumWheelDiameterMillimeters...BikeProfile.maximumWheelDiameterMillimeters,
-                    step: 1
-                )
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        diameterPreset("20″", 508)
-                        diameterPreset("24″", 610)
-                        diameterPreset("26″", 660)
-                        diameterPreset("27,5″", 699)
-                        diameterPreset("28″ / 700C", 700)
-                        diameterPreset("29″", 737)
+            }
+            Section("Fahrrad") {
+                TextField("Name, zum Beispiel Mein Gravelbike", text: $name)
+                    .textInputAutocapitalization(.words)
+                Picker("Fahrradtyp", selection: $kind) {
+                    ForEach(BikeKind.allCases) { bikeKind in
+                        Text(bikeKind.title).tag(bikeKind)
                     }
                 }
-                LabeledContent(
-                    "Berechneter Radumfang",
-                    value: String(format: "%.0f mm", wheelDiameterMillimeters * .pi)
-                )
-                LabeledContent(
-                    "Durchmesser in Zoll",
-                    value: String(format: "%.1f″", wheelDiameterMillimeters / 25.4)
-                )
-                Text("Für einen Rad-Geschwindigkeitssensor zählt der echte Abroll-Durchmesser inklusive Reifen. Nachmessen verbessert Tempo und Distanz; Streckenschmiede berechnet daraus automatisch den Umfang.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+
+            Section("Setup") {
+                Text("Hier kannst du deine Ausstattung, etwa Reifen, Schaltung oder Übersetzung, hinterlegen und jederzeit ändern.")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("Komponenten und Setup (optional)", text: $setupNotes, axis: .vertical)
+                    .lineLimit(2...5)
+                Text("Das Fahrradgewicht ist optional. Für eine realistische virtuelle Fahrt zählt später das Gesamtgewicht aus Fahrer und Fahrrad. Wiege das fahrbereite Rad inklusive Zubehör, oder lass den Wert leer.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Fahrradgewicht")
+                    Spacer()
+                    TextField("Optional", text: $bikeWeightText)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 105)
+                    Text("kg").foregroundStyle(.secondary)
+                }
+                if let profile = existingProfile {
+                    let config = manager.library.profiles.first(where: { $0.id == profile.id })?.sensorConfiguration
+                    NavigationLink {
+                        BikeProfileSensorsView(manager: manager, sensors: sensors, profileID: profile.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Sensoren, Trainer und Controller", systemImage: "dot.radiowaves.left.and.right")
+                            Text(config.flatMap { $0.devices.isEmpty ? nil : $0.devices.map(\.name).joined(separator: " · ") } ?? "Keine Sensoren zugeordnet")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(!sensors.canSwitchBikeProfile)
+                    Text("Sensoränderungen werden in dieser Unteransicht direkt gespeichert. Für neue Bluetooth-Verbindungen muss das Fahrrad aktiv sein. Bei laufendem Trainer zuerst stoppen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Sensoren kannst du nach dem Speichern diesem Fahrrad zuordnen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Radgröße – warum und wie messen?") {
+                Text("Für einen Rad-Geschwindigkeitssensor benötigt BikeXercise die Strecke pro Radumdrehung. Daraus berechnet die App Tempo und Distanz. Die Zollangabe oder das ETRTO-Maß auf dem Reifen allein ist nicht der tatsächliche Abrollumfang.")
+                    .font(.subheadline)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Reifen auf normalen Fahrdruck bringen.", systemImage: "1.circle")
+                    Label("Ventil nach unten stellen und Startpunkt am Boden markieren.", systemImage: "2.circle")
+                    Label("Mit normaler Fahrerlast eine volle Umdrehung geradeaus rollen. Ventil wieder unten: Endpunkt markieren.", systemImage: "3.circle")
+                    Label("Abstand zwischen beiden Markierungen in Millimetern messen. Bei mehreren Umdrehungen durch deren Anzahl teilen.", systemImage: "4.circle")
+                }.font(.subheadline).foregroundStyle(.secondary)
+                HStack {
+                    Text("Gemessener Radumfang")
+                    Spacer()
+                    TextField("mm", value: Binding(
+                        get: { wheelDiameterMillimeters * Double.pi },
+                        set: { wheelDiameterMillimeters = BikeProfile.diameter(fromCircumferenceMillimeters: $0) }
+                    ), format: .number.precision(.fractionLength(0)))
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 92)
+                    Text("mm").foregroundStyle(.secondary)
+                }
+                Text("Beispiel: 2100 mm Umfang entsprechen etwa 668 mm effektivem Abrolldurchmesser.")
+                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("Effektiver Abrolldurchmesser",
+                    value: String(format: "%.1f mm", wheelDiameterMillimeters))
+                DisclosureGroup("Falls noch nicht gemessen: Richtwert wählen") {
+                    Button("Richtwert für \(kind.title) übernehmen") {
+                        wheelDiameterMillimeters = kind.suggestedWheelDiameterMillimeters
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            diameterPreset("20″", 508)
+                            diameterPreset("24″", 610)
+                            diameterPreset("26″", 660)
+                            diameterPreset("27,5″", 699)
+                            diameterPreset("28″ / 700C", 700)
+                            diameterPreset("29″", 737)
+                        }
+                    }
+                    Text("Diese Werte sind nur Näherungen. Nach einer Reifenänderung den Umfang erneut messen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if !photoFirst {
+            Section(photoJPEG == nil ? "Foto hinzufügen" : "Foto ändern") {
+                if photoJPEG != nil {
+                    BikeProfilePhoto(data: photoJPEG, maxHeight: 220)
+                        .accessibilityLabel("Foto des Fahrrads")
+                }
+                HStack(spacing: 12) {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button {
+                            openCamera()
+                        } label: {
+                            Label("Foto aufnehmen", systemImage: "camera")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(RideGlassButtonStyle())
+                    }
+                    PhotosPicker(selection: $photoSelection, matching: .images) {
+                        Label("Aus Mediathek", systemImage: "photo.on.rectangle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(RideGlassButtonStyle())
+                }
+                .font(.subheadline)
+                if isLoadingPhoto {
+                    ProgressView("Foto wird geladen")
+                }
+                if photoJPEG != nil {
+                    Button(role: .destructive) {
+                        photoSelection = nil
+                        photoJPEG = nil
+                        photoMessage = nil
+                    } label: {
+                        Label("Foto entfernen", systemImage: "trash")
+                    }
+                    .buttonStyle(RideGlassButtonStyle())
+                }
+                if let photoMessage {
+                    Text(photoMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             }
 
             if let validationMessage {
@@ -558,19 +646,44 @@ private struct BikeProfileEditorView: View {
     private func save() {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()
-        let profile = BikeProfile(
-            id: existingProfile?.id ?? UUID(),
-            name: cleanName,
-            kind: kind,
-            wheelDiameterMillimeters: wheelDiameterMillimeters,
-            photoJPEG: photoJPEG,
-            sensorConfiguration: manager.library.profiles.first(where: { $0.id == existingProfile?.id })?.sensorConfiguration
-                ?? (manager.library.profiles.isEmpty ? nil : BikeSensorConfiguration()),
-            createdAt: existingProfile?.createdAt ?? now,
-            updatedAt: now
+        let weightText = bikeWeightText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let weight = Double(weightText.replacingOccurrences(of: ",", with: "."))
+        if !weightText.isEmpty && (weight == nil || !(2...100).contains(weight!)) {
+            validationMessage = "Bitte das Fahrradgewicht zwischen 2 und 100 kg eingeben oder leer lassen."
+            return
+        }
+        let notes = setupNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard notes.count <= 2000 else {
+            validationMessage = "Das Setup darf maximal 2000 Zeichen enthalten."
+            return
+        }
+        if manager.activeProfile?.id == existingProfile?.id, existingProfile != nil, !sensors.canSwitchBikeProfile {
+            validationMessage = "Bitte den Trainer vor dem Speichern anhalten."
+            return
+        }
+        // Merge with the current saved profile so sensor edits performed in
+        // its linked setup view cannot be overwritten by this editor draft.
+        let latest = existingProfile.flatMap { original in
+            manager.library.profiles.first { $0.id == original.id }
+        }
+        if existingProfile != nil && latest == nil {
+            validationMessage = "Das Fahrradprofil existiert nicht mehr."
+            return
+        }
+        var profile = latest ?? BikeProfile(
+            name: cleanName, kind: kind, wheelDiameterMillimeters: wheelDiameterMillimeters,
+            sensorConfiguration: manager.library.profiles.isEmpty ? nil : BikeSensorConfiguration(),
+            createdAt: now, updatedAt: now
         )
+        profile.name = cleanName
+        profile.kind = kind
+        profile.wheelDiameterMillimeters = wheelDiameterMillimeters
+        profile.photoJPEG = photoJPEG
+        profile.setupNotes = notes.isEmpty ? nil : notes
+        profile.bikeWeightKilograms = weight
+        profile.updatedAt = now
         guard profile.isValid else {
-            validationMessage = "Bitte einen Namen und einen Abroll-Durchmesser zwischen 250 und 900 mm eingeben."
+            validationMessage = "Bitte einen Namen und einen Radumfang zwischen 785 und 2827 mm eingeben."
             return
         }
         let shouldActivate = existingProfile == nil && manager.library.profiles.isEmpty

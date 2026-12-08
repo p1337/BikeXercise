@@ -70,7 +70,9 @@ Blocker: HealthKit-Entitlement im aktuell verwendeten Profil und in der tatsäch
 - [ ] Jeden veröffentlichten Build über release.json, Manifest, HTTPS-IPA, Version, Signatur und Pages prüfen. Alte sichtbare Namen/Links aufräumen, interne Pfade/Bundle-ID und bestehende Nutzerdaten erhalten.
 - [ ] Regressionstest automatische DJI-WLAN-Verbindung, Wiederverbindung, 16:9, Bilddrehung, Drag-and-Drop und gekoppelte Videoaufnahme. Signaturberechtigungen unverändert, Node-24-Workflow beibehalten. Reale Geräteabnahme bleibt offen.
 
-## P1 · BX-009 – Fahrradprofil vollständig nachträglich bearbeiten [ ]
+## P1 · BX-009 – Fahrradprofil vollständig nachträglich bearbeiten [~]
+
+Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und Messhilfe; automatisierte Persistenztests ergänzt. Build und tatsächliche Kamera-/Mediathek-/Sensorabnahme offen.
 
 **Anforderung:** Auch nach Erstellung eines Fahrrads ein Foto aufnehmen oder aus der Mediathek hinzufügen, ersetzen und entfernen. Sämtliche gespeicherten Informationen inklusive Name und Setup vom Fahrradprofil aus bearbeiten können. Jede erforderliche technische Angabe zuerst verständlich erklären: was ist gemeint, warum benötigt die App sie, wie misst der Nutzer sie richtig?
 
