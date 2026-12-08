@@ -70,6 +70,16 @@ Blocker: HealthKit-Entitlement im aktuell verwendeten Profil und in der tatsäch
 - [ ] Jeden veröffentlichten Build über release.json, Manifest, HTTPS-IPA, Version, Signatur und Pages prüfen. Alte sichtbare Namen/Links aufräumen, interne Pfade/Bundle-ID und bestehende Nutzerdaten erhalten.
 - [ ] Regressionstest automatische DJI-WLAN-Verbindung, Wiederverbindung, 16:9, Bilddrehung, Drag-and-Drop und gekoppelte Videoaufnahme. Signaturberechtigungen unverändert, Node-24-Workflow beibehalten. Reale Geräteabnahme bleibt offen.
 
+
+## P1 · BX-016 – Beta-Webstore im iOS-App-Store-Stil [ ]
+
+**Anforderung (08.12.2026):** Bestehende Beta-Downloadseite unter https://p1337.github.io/BikeXercise/ als native iOS-App-Store-ähnliche Produktkarte gestalten, mit eigenem BikeXercise-Branding und eindeutiger Kennzeichnung als unabhängiger Beta-Store (kein offizieller Apple App Store). App-Icon, Titel, Beta-Hinweis, Version/Build, Beschreibung und vorhandene echte Screenshots; helle/dunkle Darstellung, iPhone-Layout. Kostenlos, keine Kaufabfrage.
+
+- [ ] Zentraler blauer Aktionsknopf mit Zuständen „Laden“, „Wird installiert …“ bzw. „Installation gestartet“, „Aktualisieren“, „Öffnen“; kreisförmige Aktivitätsanzeige während der Übergabe an iOS, keine erfundenen Prozentwerte oder Erfolgsanzeigen. Aktuell verfügbare Version aus release.json, nicht aus fest eingetragenem Build.
+- [ ] Installierte Version nur bei verifizierbarem Rückkanal aus nativer App oder ausdrücklicher Nutzerbestätigung nutzen; bestätigte ältere Version → Aktualisieren, bestätigte aktuelle Version → Öffnen, unbekannter Zustand → Laden / Installieren oder aktualisieren. Safari/OTA kann installierte App, Build und Installationsfortschritt nicht zuverlässig direkt abfragen; Klick/LocalStorage allein ist kein Installationsnachweis. Falls kein Rückkanal, Update-Option dennoch klar anbieten und nach Übergabe verständlich auf iOS-Homescreen verweisen.
+- [ ] Bestehendes signiertes OTA-Manifest, Bundle-ID, IPA, Store-URL und lokale App-Daten erhalten. Native App-Öffnung nur über tatsächlich unterstützten Link. Beide HTML-Templates und Release-Erzeugung konsistent halten; keine Duplikate, keine Änderung an Signierung oder Apple-Konto.
+- [ ] Tests: Erstinstallation, Abbruch/Fehler, erneuter Besuch, neuer Build, Update ohne Datenverlust, aktuelle Version, unbekannter Status, Safari/iOS-Homescreen, Dark Mode, Desktop-Fallback. Veröffentlichten Pages-Build und echtes iPhone-Verhalten getrennt nachweisen. Keine Fertigmeldung ohne Deployment und Geräteabnahme.
+
 ## P1 · BX-009 – Fahrradprofil vollständig nachträglich bearbeiten [~]
 
 Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und Messhilfe; automatisierte Persistenztests ergänzt. Build und tatsächliche Kamera-/Mediathek-/Sensorabnahme offen.
