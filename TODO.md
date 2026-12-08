@@ -100,6 +100,17 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 - [ ] Prioritäten, Anmeldestrategie, Kosten bis zur Erteilung und laufende Gebühren bewerten.
 - [ ] Separate ausdrückliche Freigabe vor jeder Implementierung oder Offenlegung von Forschungsergebnissen. Automatisierte Aufgabenprüfung darf dieses Ticket nicht zur Programmierung auswählen.
 
+## P2 · BX-012 – Monetarisierung / Free, Pro und optionales Abo [!]
+
+**Langzeitstrategie, noch keine Implementierung, keine Bezahlschranke und keine verbindliche Preisfestlegung.** Erst nach ausdrücklicher Freigabe und wirtschaftlicher Prüfung aktivieren. Die laufende Entwicklung der vollständigen Beta bleibt unberührt.
+
+- [ ] Freemium-Modell prüfen: dauerhaft nutzbare, sinnvoll abgespeckte Gratisversion als Einstieg; Vollversion optional dauerhaft per Einmalkauf oder zeitlich befristet per Abo freischalten. Keine Pflichtabos für rein lokale Grundfunktionen.
+- [ ] Konkreten Funktionsumfang von Free/Pro/Abo anhand Nutzungsdaten, Nachfrage, laufender Infrastrukturkosten, Lizenzbedingungen und Zahlungsbereitschaft bestimmen. Kernaufzeichnung, Zugriff auf eigene Daten und Datenexport nicht durch nachträgliche Bezahlschranken gefährden. Premium-Funktionen etwa erweitertes Indoor-Training, Real Video, Kamera-Integration und Zusatzdienste als unverbindliche Kandidaten bewerten.
+- [ ] Einmalkauf, monatliches/jährliches Abo und Hybridmodell wirtschaftlich vergleichen; Gebühren, Steuern, Rückerstattungen, Support und laufende Kosten einrechnen. Abo nur bei nachvollziehbarem Mehrwert; keine künstliche Einschränkung allein zur Erzwingung eines Abos.
+- [ ] Vor Implementierung aktuelle App-Store-Regeln, StoreKit-2-Kauf-/Abo-Typen, Wiederherstellung von Käufen, verifizierte Berechtigungen, Offline-Verhalten, Kündigung, Ablauf und Datenzugriff prüfen. Keine privaten Schlüssel oder Verkaufszahlen im öffentlichen Repo.
+- [ ] Tatsächliche bezahlte Downloads, In-App-Käufe oder zahlungspflichtige Abos anhand autorisierter Verkaufs-/Zahlungsberichte nachweisen; Testkäufe, Gratisdownloads, Probeabos ohne Zahlung und vollständig erstattete Zahlungen ausschließen. Bei ersten bestätigten Einnahmen Robert erinnern und BX-011 (Schutzrechte) wirtschaftlich neu bewerten, aber nicht automatisch aktivieren.
+- [ ] Monetarisierungsmodell, Preise und Umsetzung erst nach ausdrücklicher Entscheidung des Projektinhabers. Stündliche Entwicklungsprüfung darf dieses zurückgestellte Ticket nicht zur Programmierung auswählen.
+
 ## Arbeitsprotokoll und Reihenfolge
 
 08.12.2026: Jüngste Anforderungen BX-001–009 erfasst. BX-001-Code auf cd36710, Build 335 bei Erfassung noch nicht bestätigt. BX-002–007 sowie BX-009 bleiben bis zur jeweiligen Abnahme offen. Priorität: Navigation/Feedback, Bibliothek/Health (Blocker isolieren), Physik/Trainer/Datenfelder und Profilbearbeitung. BX-008 bei jedem Release. Neue Nutzerwünsche nicht verlieren; bei externen Blockern unabhängige Aufgaben weiterbearbeiten.
