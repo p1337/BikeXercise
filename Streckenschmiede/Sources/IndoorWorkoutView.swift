@@ -358,6 +358,8 @@ struct IndoorWorkoutSessionView: View {
     @ObservedObject var sensors: SensorHub
     @AppStorage("cyclingFTPWatts") private var ftpWatts = 200
     @State private var session: IndoorWorkoutSession
+    @State private var historyRecorder = LibraryTrainingRecorder()
+    @State private var historyError: String?
     @State private var now = Date()
     @State private var appliedStepIndex: Int?
     @State private var showingStopConfirmation = false
@@ -445,11 +447,26 @@ struct IndoorWorkoutSessionView: View {
         }
         .navigationTitle(plan.name)
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if let historyError {
+                Text("Trainingsspeicherung: " + historyError).font(.caption).foregroundStyle(.orange).padding(8)
+            }
+        }
+        .onDisappear {
+            if session.phase == .running || session.phase == .paused { stopWorkout() }
+        }
         .onReceive(timer) { date in
             now = date
             let changed = session.advance(to: date)
             if changed { appliedStepIndex = nil }
             applyTargetIfPossible()
+            do {
+                try historyRecorder.tick(active: session.phase == .running,
+                    distance: nil, speed: sensors.speedKmh,
+                    heartRate: sensors.heartRateBpm.map(Double.init),
+                    cadence: sensors.cadenceRpm, power: sensors.powerWatts.map(Double.init), now: date)
+                if session.phase == .finished { try historyRecorder.finish(completed: true, now: date) }
+            } catch { historyError = error.localizedDescription }
             if session.phase == .finished { pauseTrainerAfterCompletion() }
         }
         .onChange(of: ftpWatts) { _, _ in
@@ -469,6 +486,7 @@ struct IndoorWorkoutSessionView: View {
             Button {
                 now = Date()
                 session.start(at: now)
+                historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
                 appliedStepIndex = nil
                 applyTargetIfPossible()
             } label: {
@@ -505,6 +523,7 @@ struct IndoorWorkoutSessionView: View {
                 session = IndoorWorkoutSession(plan: plan)
                 now = Date()
                 session.start(at: now)
+                historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
                 appliedStepIndex = nil
                 applyTargetIfPossible()
             } label: {
@@ -591,6 +610,8 @@ struct IndoorWorkoutSessionView: View {
 
     private func stopWorkout() {
         session.stop(at: Date())
+        do { try historyRecorder.finish(completed: false) }
+        catch { historyError = error.localizedDescription }
         pauseTrainerAfterCompletion()
     }
 

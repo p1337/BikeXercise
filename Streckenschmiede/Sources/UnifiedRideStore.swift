@@ -51,6 +51,9 @@ enum UnifiedRideStore {
         guard sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS rides (id TEXT PRIMARY KEY NOT NULL, metadata BLOB NOT NULL, gpx BLOB)", nil, nil, nil) == SQLITE_OK else {
             throw failure(String(cString: sqlite3_errmsg(db)))
         }
+        guard sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS training_sessions (id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL); CREATE TABLE IF NOT EXISTS route_membership (ride_id TEXT PRIMARY KEY NOT NULL, route_id TEXT NOT NULL)", nil, nil, nil) == SQLITE_OK else {
+            throw failure(String(cString: sqlite3_errmsg(db)))
+        }
         return try work(db)
     }
 
@@ -135,6 +138,61 @@ enum UnifiedRideStore {
         if id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
             let url = try directory().appendingPathComponent("Routes").appendingPathComponent(id).appendingPathExtension("gpx")
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    static func saveTraining(_ session: LibraryTrainingSession) throws {
+        let data = try JSONEncoder().encode(session)
+        try withDB { db in
+            let stmt = try statement(db, "INSERT INTO training_sessions(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload")
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_bind_text(stmt, 1, session.id.uuidString, -1, transient) == SQLITE_OK,
+                  data.withUnsafeBytes({ sqlite3_bind_blob(stmt, 2, $0.baseAddress, Int32($0.count), transient) }) == SQLITE_OK,
+                  sqlite3_step(stmt) == SQLITE_DONE else { throw failure(String(cString: sqlite3_errmsg(db))) }
+        }
+    }
+
+    static func trainingSessions() throws -> [LibraryTrainingSession] {
+        try withDB { db in
+            let stmt = try statement(db, "SELECT payload FROM training_sessions")
+            defer { sqlite3_finalize(stmt) }
+            var result: [LibraryTrainingSession] = []
+            while true {
+                let status = sqlite3_step(stmt)
+                if status == SQLITE_DONE { break }
+                guard status == SQLITE_ROW, let bytes = sqlite3_column_blob(stmt, 0) else {
+                    throw failure(String(cString: sqlite3_errmsg(db)))
+                }
+                result.append(try JSONDecoder().decode(LibraryTrainingSession.self,
+                    from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))))
+            }
+            return result.sorted { $0.startedAt > $1.startedAt }
+        }
+    }
+
+    static func routeMemberships() throws -> [String: String] {
+        try withDB { db in
+            let stmt = try statement(db, "SELECT ride_id,route_id FROM route_membership")
+            defer { sqlite3_finalize(stmt) }
+            var result: [String: String] = [:]
+            while true {
+                let status = sqlite3_step(stmt)
+                if status == SQLITE_DONE { break }
+                guard status == SQLITE_ROW, let ride = sqlite3_column_text(stmt, 0),
+                      let route = sqlite3_column_text(stmt, 1) else { throw failure(String(cString: sqlite3_errmsg(db))) }
+                result[String(cString: ride)] = String(cString: route)
+            }
+            return result
+        }
+    }
+
+    static func assignRoute(rideID: String, routeID: String) throws {
+        try withDB { db in
+            let stmt = try statement(db, "INSERT INTO route_membership(ride_id,route_id) VALUES(?,?) ON CONFLICT(ride_id) DO UPDATE SET route_id=excluded.route_id")
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_bind_text(stmt, 1, rideID, -1, transient) == SQLITE_OK,
+                  sqlite3_bind_text(stmt, 2, routeID, -1, transient) == SQLITE_OK,
+                  sqlite3_step(stmt) == SQLITE_DONE else { throw failure(String(cString: sqlite3_errmsg(db))) }
         }
     }
 

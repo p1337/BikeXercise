@@ -12,6 +12,10 @@ struct IndoorWorldView: View {
     @Environment(\.scenePhase) private var scenePhase
     var initialRouteURL: URL? = nil
     var recordedVideo: RecordedVideoTrainingSelection? = nil
+    var libraryRouteID: String? = nil
+    @State private var libraryTraining = LibraryTrainingRecorder()
+    @State private var trainingLastTick: Double = 0
+    @State private var trainingDistanceOrigin: Double = 0
     @State private var initialRouteLoaded = false
     @State private var realVideoCourse: RealVideoDistanceCourse?
     @State private var holdsVideoAccess = false
@@ -272,6 +276,12 @@ struct IndoorWorldView: View {
                 Button {
                     addressFocus = nil
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
+                    if !demo {
+                        trainingDistanceOrigin = accumulated
+                        trainingLastTick = ProcessInfo.processInfo.systemUptime
+                        libraryTraining.begin(routeID: libraryRouteID ?? recordedVideo.map { "local-" + $0.entry.rideID.uuidString },
+                            title: mode.rawValue, mode: mode == .video ? "Video" : "Indoor")
+                    }
                     running = true
                     fullscreen = true
                     if let p = riderPosition ?? current {
@@ -295,6 +305,7 @@ struct IndoorWorldView: View {
         .fullScreenCover(isPresented: $fullscreen, onDismiss: {
             running = false
             player?.pause()
+            finishLibraryTraining()
         }) { fullscreenRide }
         .fileImporter(isPresented: $importer, allowedContentTypes: [.xml, .data]) { result in
             do {
@@ -330,7 +341,11 @@ struct IndoorWorldView: View {
                 await loadRecordedVideo(recordedVideo)
             }
         }
-        .onReceive(tick) { _ in advance(now: Date()) }
+        .onReceive(tick) { _ in
+            let now = Date()
+            advance(now: now)
+            recordLibraryTraining(now: now)
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             // A scene transition resets presentation, never the active ride.
@@ -374,6 +389,7 @@ struct IndoorWorldView: View {
             positionPicker.cancel()
             routeQueryDebounce?.cancel()
             if !fullscreen {
+                finishLibraryTraining()
                 stopLocalRoadTasks()
                 running = false
                 resetPanoramaBuffer()
@@ -381,6 +397,31 @@ struct IndoorWorldView: View {
             }
         }
     }
+    private func recordLibraryTraining(now: Date) {
+        guard fullscreen, libraryTraining.session != nil else { return }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        guard uptime - trainingLastTick >= 1 else { return }
+        trainingLastTick = uptime
+        if demo {
+            finishLibraryTraining()
+            return
+        }
+        do {
+            try libraryTraining.tick(active: running && !routing,
+                distance: max(0, accumulated - trainingDistanceOrigin), speed: speed,
+                heartRate: sensors.heartRateBpm.map(Double.init),
+                cadence: sensors.cadenceRpm, power: sensors.powerWatts.map(Double.init), now: now)
+        } catch { message = "Training konnte nicht gespeichert werden: " + error.localizedDescription }
+    }
+
+    private func finishLibraryTraining() {
+        let finished = message == "Ziel erreicht" || message == "Streckenende" ||
+            (mode == .video && accumulated >= (realVideoCourse?.distanceMeters ?? .infinity))
+        do {
+            try libraryTraining.finish(distance: max(0, accumulated - trainingDistanceOrigin), completed: finished)
+        } catch { message = "Training konnte nicht gespeichert werden: " + error.localizedDescription }
+    }
+
     private func releaseVideoAccess() {
         videoSeekGeneration = UUID()
         videoSeekInFlight = false
