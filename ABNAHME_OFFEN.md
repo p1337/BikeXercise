@@ -33,6 +33,13 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 ## Neu ab Build 344 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
 - [ ] BX-004/T07: Build 344 installieren, echte Fahrt stoppen/speichern, App sofort neu öffnen, dann nächste Fahrt beginnen. Abschlusszeit und GPX müssen erhalten bleiben, keine Wiederaufnahme des alten abgeschlossenen Tracks, kein neuer Track bei fehlgeschlagener Archivierung. Speicherfehler nur in kontrollierter Testumgebung automatisiert prüfen; keine echten Fahrten absichtlich gefährden.
 
+## Neu ab Build 345 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
+- [ ] BX-018 Aufzeichnung/T01: Manuell/automatisch, GPS ohne Start, ausdrücklicher Start, Pause/Weiter/Stop, Relaunch/Tageswechsel. Keine ungewollte Aufnahme oder Datenverluste, Live-Karte bleibt.
+
+## Neu ab Build 346 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
+- [ ] BX-016/T01: Erstinstallation, Abbruch/Fehler, erneuter Besuch, neuer Build, Update, unbekannte/ausdrücklich bestätigte Version, Dark Mode, iOS/Safari/desktop. Keine erfundene Installationserkennung; bestehende URL und Daten erhalten. Nicht unterstützte Zustände bleiben offen.
+- [ ] BX-005/T02: Teilabnahme der wattbasierten Beschleunigung/des Ausrollens: D100 bzw. Demo, niedriges Tempo, konstante Watt, 0 W, Pause; plausibles Tempo ohne erfundene reale Messwerte. Vollständiger BX-005/T01 bleibt offen.
+
 ## Noch nicht als neue Funktion testbereit
 - [ ] BX-002/T02: Graphbestätigte Sackgasse auf geführter Zielroute, fehlende/verspätete Antwort, erneute Annäherung, importierte GPX-Spitzkehre. Genau eine kontrollierte Notwende, Ziel bleibt, kein Netzfehler-bedingter U-Turn.
 - [ ] BX-003/T01: Gemischte lokale/Health-Fahrtenliste mit Karte, Video, mehreren Clips/fehlender Datei, GPX/Real Video. Direkte Auswahl, stabile deduplizierte IDs, keine erfundenen Karten.
@@ -44,10 +51,8 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 - [ ] BX-007/T01: Datenfelder Demo/Trainer, fehlende Messwerte, Minimap, schmale Displays. Echte/Demo-Watt getrennt, Marker sichtbar, Einheiten korrekt.
 - [ ] BX-014/T01: Datenschutzlink in App und Web, Ablehnung/Widerruf der Berechtigungen, Offline-Review-Demo. Korrekte Information, kein unberechtigter Zugriff.
 - [ ] BX-015/T01: Zwei registrierte Geräte, Erststart Demo, grüner Berechtigungshinweis und 0,00 €, ein Tap, Relaunch/Offline/Update, zurück in Demo. Daten bleiben; Produktionskonfiguration ohne Beta-Flag negativ testen; keine Käufe oder Umsatzereignisse.
-- [ ] BX-016/T01: Erstinstallation, Abbruch/Fehler, erneuter Besuch, neuer Build, Update, unbekannte/ausdrücklich bestätigte Version, Dark Mode, iOS/Safari/desktop. Keine erfundene Installationserkennung; bestehende URL und Daten erhalten.
 - [ ] BX-017/T01: Nach gemeinsamer Distributionsfreigabe Einladung annehmen, Wiederverwendung/Weiterleitung/Widerruf, Installation/Update und kostenlose Beta. Keine manuelle UDID-Erfassung; keine unberechtigte Freischaltung.
 - [ ] BX-018 Schutz/T01: Nach Freigabe Privatheit und Zugriff prüfen, öffentlicher Store nur freigegebene Dateien; Lizenzpflichten, URL, Signatur, Installation/Update und Kostenlimit. Keine Secrets oder personenbezogene Daten.
-- [ ] BX-018 Aufzeichnung/T01: Manuell/automatisch, GPS ohne Start, ausdrücklicher Start, Pause/Weiter/Stop, Relaunch/Tageswechsel. Keine ungewollte Aufnahme oder Datenverluste, Live-Karte bleibt.
 - [ ] BX-019/T01: Stillstand 9,9/10/10,1 s, Drift/Tunnel/schlechte Genauigkeit, Wiederanfahren, manuelle Pause, temporäre/dauerhafte Deaktivierung und Reaktivierung. Autopause nach belastbaren 10 s; keine künstliche Strecke.
 - [ ] BX-019/T02: Display-Wachhalten im aktiven Cockpit, Hintergrund, Hoch-/Querformat, Fahrtende, deaktivierte Einstellung. Keine systemweite dauerhafte Wachhaltung.
 - [ ] BX-020/T01: Gespeicherte Zeitreferenz, gleiche Route schneller/langsamer, Pause, Kreuzung/Schleife, Gegenrichtung, GPS-Lücke und Ende, Indoor/D100/Video. Korrekte Vorzeichen, Ghost nur bei Vergleichbarkeit, keine Auswirkung auf Navigation oder Trainer.

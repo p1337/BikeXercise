@@ -73,7 +73,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var isManuallyStopped = false
     private let location = CLLocationManager()
     private let sessionEngine: RideSessionEngine
-    private let autoPause = AutoPauseController()
+    private let autoPause = GPSEvidenceAutoPause()
     private var gradeEstimator = RideGradeEstimator()
     private enum PendingAction { case newRide, explicitNewRide, recoveredRide }
     private var pendingActionAfterAuthorization: PendingAction?
@@ -130,13 +130,33 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             ? 2.5
             : defaults.double(forKey: "rideAutoPauseSpeedKmh")
         let delay = defaults.object(forKey: "rideAutoPauseDelaySeconds") == nil
-            ? 8
+            ? 10
             : defaults.double(forKey: "rideAutoPauseDelaySeconds")
         return AutoPauseConfiguration(
             enabled: enabled,
             pauseBelowKmh: min(max(speed, 1), 8),
             pauseDelaySeconds: min(max(delay, 3), 30)
         )
+    }
+
+    var isAutoPauseEnabledForRide: Bool {
+        autoPauseConfiguration.enabled && !autoPause.temporarilyDisabled
+    }
+
+    func changeAutoPause(enabled: Bool, temporarily: Bool = false) {
+        if !temporarily {
+            UserDefaults.standard.set(enabled, forKey: "rideAutoPauseEnabled")
+        }
+        let action = autoPause.setTemporarilyDisabled(!enabled && temporarily, at: Date(),
+                                                       configuration: autoPauseConfiguration)
+        if action == .resume && isPaused { resume() }
+        objectWillChange.send()
+    }
+
+    func autoPausePreferencesDidChange() {
+        let action = autoPause.configurationChanged(at: Date(), configuration: autoPauseConfiguration)
+        if action == .resume && isPaused { resume() }
+        objectWillChange.send()
     }
 
     var elapsedMilliseconds: Int64 {
@@ -524,8 +544,13 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         ensureAutomaticDailyRide(now: point.timestamp)
         guard active else { return }
         let autoPauseAction = autoPause.evaluate(
-            speedKmh: point.speed >= 0 ? point.speed * 3.6 : nil,
-            at: point.timestamp,
+            fix: AutoPauseFix(latitude: point.coordinate.latitude,
+                              longitude: point.coordinate.longitude,
+                              horizontalAccuracy: point.horizontalAccuracy,
+                              speedMetersPerSecond: point.speed,
+                              speedAccuracyMetersPerSecond: point.speedAccuracy,
+                              timestamp: point.timestamp),
+            now: Date(),
             configuration: autoPauseConfiguration
         )
         switch autoPauseAction {
@@ -805,7 +830,7 @@ struct MainView: View {
     @State private var mapActionError: String?
     @State private var confirmingRouteClear = false
     @State private var rideScreenIsVisible = false
-    @AppStorage("rideKeepDisplayAwake") private var rideKeepDisplayAwake = false
+    @AppStorage("rideKeepDisplayAwake") private var rideKeepDisplayAwake = true
     @AppStorage("rideRoutingProfile") private var rideRoutingProfileRaw = BicycleRoutingProfile.preferCycleways.rawValue
     @AppStorage("valhallaEndpoint") private var valhallaEndpoint = ValhallaEndpointPolicy.publicTestEndpoint
 
@@ -2466,6 +2491,20 @@ private struct RideDashboard: View {
             }
             .disabled(!(ride.active || ride.recoveryAvailable))
 
+            if ride.isAutoPauseEnabledForRide {
+                Button("Autopause für diese Fahrt deaktivieren") {
+                    ride.changeAutoPause(enabled: false, temporarily: true)
+                }
+                .disabled(!ride.active)
+                Button("Autopause dauerhaft deaktivieren") {
+                    ride.changeAutoPause(enabled: false)
+                }
+            } else {
+                Button("Autopause aktivieren") {
+                    ride.changeAutoPause(enabled: true)
+                }
+            }
+
             Divider()
 
             Button(role: .destructive) {
@@ -2475,9 +2514,17 @@ private struct RideDashboard: View {
             }
             .disabled(!ride.hasRideData)
         } label: {
-            Image(systemName: rideControlIcon)
-                .font(.system(size: 19, weight: .black))
-                .frame(width: landscapeDocked ? 44 : 76, height: landscapeDocked ? 42 : 88)
+            VStack(spacing: 2) {
+                Image(systemName: rideControlIcon)
+                    .font(.system(size: ride.isAutoPaused ? 15 : 19, weight: .black))
+                if ride.isAutoPaused {
+                    Text("Autopause")
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+                .frame(width: landscapeDocked ? (ride.isAutoPaused ? 68 : 44) : 76, height: landscapeDocked ? 42 : 88)
                 .modifier(RideGlyphContrast())
                 .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
                 .contentShape(Rectangle())
@@ -3486,11 +3533,11 @@ struct SettingsView: View {
     @AppStorage("outdoorRecordingMode") private var outdoorRecordingMode = OutdoorRecordingMode.automatic.rawValue
     @AppStorage("rideAutoPauseEnabled") private var rideAutoPauseEnabled = true
     @AppStorage("rideAutoPauseSpeedKmh") private var rideAutoPauseSpeedKmh = 2.5
-    @AppStorage("rideAutoPauseDelaySeconds") private var rideAutoPauseDelaySeconds = 8.0
+    @AppStorage("rideAutoPauseDelaySeconds") private var rideAutoPauseDelaySeconds = 10.0
     @AppStorage("rideMusicControlsEnabled") private var rideMusicControlsEnabled = false
     @AppStorage("rideCockpitFieldCount") private var rideCockpitFieldCount = 6
     @AppStorage("rideCockpitTextSizeV2") private var rideCockpitTextSizeRaw = "large"
-    @AppStorage("rideKeepDisplayAwake") private var rideKeepDisplayAwake = false
+    @AppStorage("rideKeepDisplayAwake") private var rideKeepDisplayAwake = true
 
     private let zoomPresets: [(String, Double)] = [
         ("Nah", 500),
@@ -3662,6 +3709,7 @@ struct SettingsView: View {
                 }
                 .onChange(of: outdoorRecordingMode) { _, _ in ride.recordingModeDidChange() }
                 Toggle("Auto-Pause", isOn: $rideAutoPauseEnabled)
+                    .onChange(of: rideAutoPauseEnabled) { _, _ in ride.autoPausePreferencesDidChange() }
                 if rideAutoPauseEnabled {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent(
@@ -3669,10 +3717,12 @@ struct SettingsView: View {
                             value: String(format: "%.1f km/h", rideAutoPauseSpeedKmh)
                         )
                         RideGlassSlider(value: $rideAutoPauseSpeedKmh, in: 1...8, step: 0.5)
+                            .onChange(of: rideAutoPauseSpeedKmh) { _, _ in ride.autoPausePreferencesDidChange() }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Verzögerung", value: "\(Int(rideAutoPauseDelaySeconds)) s")
                         RideGlassSlider(value: $rideAutoPauseDelaySeconds, in: 3...30, step: 1)
+                            .onChange(of: rideAutoPauseDelaySeconds) { _, _ in ride.autoPausePreferencesDidChange() }
                     }
                     Text("Stoppt die Fahrzeit erst nach anhaltendem Stillstand. Bewegung setzt die automatische Tagesfahrt selbstständig fort.")
                         .font(.caption)

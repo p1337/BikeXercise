@@ -14,6 +14,8 @@ Stand: 08.12.2026. Kostenfreie Dokumentation, keine Schutzrechtsanmeldung und ke
 
 Diese Git-Nachweise sind Indizien für den dokumentierten Entwicklungsstand; Commit-Zeitstempel allein beweisen weder tatsächliche Erstveröffentlichung noch Urheberschaft oder Priorität. Originaldateien, eigenständige menschliche Entwurfsentscheidungen, Bearbeitungen, Testprotokolle und tatsächliche Veröffentlichungsnachweise zusätzlich lokal und vertraulich aufbewahren. Keine vertraulichen Erfindungsdetails neu in dieses öffentliche Repository einstellen.
 
+08.12.2026: Ergänzung BX-019 – eigener GPS-Evidenzfilter, bestehender Aufzeichnungscontroller und synthetische Tests; keine zusätzliche Drittanbieterbibliothek, Lizenz oder vertrauliche Zukunftsforschung eingebracht. Bestehende Lizenzhinweise bleiben unverändert.
+
 ## Bestehende Rechte und Grenzen
 
 - Urheberrecht entsteht für schutzfähige menschliche schöpferische Leistungen ohne Registrierung. Ideen und Funktionsprinzipien sind dadurch nicht monopolisiert. Bei KI-Unterstützung ist der menschliche schöpferische Beitrag zu dokumentieren. Keine pauschale Behauptung exklusiver Rechte am gesamten KI-/Drittcode.

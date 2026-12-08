@@ -60,6 +60,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 ## P0 · BX-018 – Automatische oder manuelle Outdoor-Aufzeichnung [~]
 
+[Build 345](https://github.com/p1337/BikeXercise/actions/runs/48053613744) bestätigt regulären Recording-Policy-Test, signiertes Archiv, OTA-Verifikation und erfolgreichen Pages-Job. Geräteabnahme bleibt offen.
+
 08.12.2026: Code-Teilstand: persistenter Moduswahl-Picker (Bestand standardmäßig automatisch), integrierte Entscheidungspolitik im bestehenden RideTracker, ausdrücklicher Start einschließlich Standortfreigabe, Wiederherstellung auf ausdrückliche Aktion im manuellen Modus, Tageswechsel-/Stopp-Sperre, bestehende LocationModePolicy für Live-Position ohne Recording. Kein neues paralleles Aufzeichnungssystem. 46 Assertions des isolierten vorbereiteten Entscheidungskerns lokal wiederholt bestanden; regulärer CI-Test ergänzt. Gesamte SwiftUI-/iOS-Integration, Wechsel während aktiver Aufzeichnung, signierter Build und Geräteabnahme noch offen.
 
 **Nutzeranforderung 08.12.2026:** Aufzeichnungsmodus in den Optionen dauerhaft zwischen automatisch und manuell umschalten. Bestehende Navigation, Standortanzeige, Kamera, Sensoren und App-Grunddesign bleiben erhalten.
@@ -69,7 +71,9 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Manueller Stopp hat Vorrang vor automatischem Start, auch bei GPS-Updates, App-Wechsel, Relaunch und Tageswechsel gemäß gewähltem Modus. Vorhandene Aufzeichnungen und GPX-/Videoverknüpfungen erhalten.
 - [ ] Tests: beide Modi, Standortberechtigung, Start/Stop, Wechsel während aktiver Fahrt, Wiederherstellung, Tageswechsel, Navigation ohne Recording. iPhone-Abnahme ohne ungewollte Aufzeichnungen.
 
-## P0 · BX-019 – AutoPause, GPS-Stillstand und Display-Wachhalten [ ]
+## P0 · BX-019 – AutoPause, GPS-Stillstand und Display-Wachhalten [~]
+
+08.12.2026: GPS-Evidenzfilter vor dem bestehenden AutoPauseController, 10-s-Default (explizit gespeicherte Werte erhalten), temporäre/persistente Deaktivierung und Reaktivierung im bestehenden Fahrtmenü, Textlabel und Display-Default bei aktiver Fahrt in Code integriert. Der vorbereitete identische Entscheidungsalgorithmus (53 Assertions) lokal erneut bestanden; neue und bestehende AutoPause- sowie Display-Policy-Tests im regulären CI aktiviert. Signierter Build, GPS-Drift/Distanz im Gesamtsystem, Persistenz temporärer Ausnahme bei Recovery, Display ohne laufende Aufnahme/Indoor und iPhone-Abnahme offen. Keine vollständige Fertigmeldung.
 
 **Nutzeranforderung 08.12.2026:** Nach 10 Sekunden ohne relevante Bewegung automatisch pausieren. GPS-Ungenauigkeit berücksichtigen. Bei aktiver automatischer Pause den Fahrt-/Pause-/Stop-Knopf sichtbar mit „Autopause“ beschriften; beim Antippen direkt im bestehenden Kontextmenü temporär oder dauerhaft deaktivieren und wieder aktivieren. Display während der Fahrt standardmäßig eingeschaltet lassen, solange die Fahrt/Standortverfolgung im Vordergrund aktiv ist.
 
@@ -103,6 +107,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 ## P0 · BX-005 – Wattbasierte Fahrphysik [~]
 
+[Build 346](https://github.com/p1337/BikeXercise/actions/runs/48056786901) bestätigt den Test der wattbasierten Beschleunigung/des Ausrollens, signiertes Archiv, OTA-Verifikation und Pages-Job. Teilimplementierung auf 4a3912b; vollständige Modellanforderungen, echte Sensorwerte und D100-Abnahme bleiben zu prüfen.
+
 **Erneute Nutzerreklamation 08.12.2026, 13:03:** Beschleunigung über Watt funktioniert weder in Freie Fahrt noch in GPX-Streckenfahrt. Codeprüfung Build 345: `demoSpeed` und `trainerSpeedFactor` steuern weiterhin direkt km/h, kein Leistungsgeschwindigkeitsmodell. Sofortige Implementierungspriorität: gemeinsame SI-Physik für alle Indoor-Modi einschließlich Real Video, Demo-Watt +/- und Wischgeste (0 W zulässig), tatsächliche frische Trainer-/Leistungsmessung ohne künstlichen Tempo-Multiplikator, kontinuierliche Beschleunigung/Abbremsung und sichtbares Wattfeld. Steigung aus tatsächlich vorhandenen Höhenwerten, sonst gekennzeichneter Ebenen-Fallback; keine erfundene Höhenmessung. Vergleichstest für 100/250 W in freier und geführter Fahrt, Pause/Ausrollen, Controller und Gerätetest. Keine Fertigmeldung nur aufgrund eines grünen Builds.
 
 - [ ] ROUVY, Incyclist, Bluetooth SIG FTMS und D100-Herstellerangaben recherchieren und mit Quellen/Datum dokumentieren; eigene Modellannahmen von belegten Funktionen trennen.
@@ -135,6 +141,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 
 
 ## P0 · BX-016 – Beta-Webstore im iOS-App-Store-Stil [~]
+
+[Build 346](https://github.com/p1337/BikeXercise/actions/runs/48056786901) hat Code auf 4a3912b signiert und den Pages-Job abgeschlossen; unabhängiger Abruf, Darstellung und tatsächliche Installationszustände am iPhone bleiben offen.
 
 **Erneute Nutzerreklamation 08.12.2026, 13:03:** Die Seite soll wie die Produktdetailseite einer App im iOS App Store aussehen, nicht wie eine mittig platzierte Landingpage. Installieren/Aktualisieren oben direkt beim Icon/Titel, blau und sofort erreichbar. App-Icon, Titel, Beta/Entwicklerinfo, Versions-/Builddaten, echte vorhandene Screenshots, Beschreibung und Versionsinformationen darunter. Keine erfundenen Bewertungen/Installationszustände, kein Apple-Logo oder Behauptung eines offiziellen App Stores. Beide vorhandenen HTML-Dateien und der tatsächliche Pages-Release konsistent aktualisieren; bisherige geprüfte OTA-Pipeline erhalten. Veröffentlichung und tatsächlich abrufbare Seite prüfen.
 
