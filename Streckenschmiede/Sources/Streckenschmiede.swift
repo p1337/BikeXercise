@@ -150,12 +150,14 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         let action = autoPause.setTemporarilyDisabled(!enabled && temporarily, at: Date(),
                                                        configuration: autoPauseConfiguration)
         if action == .resume && isPaused { resume() }
+        updateAutoPauseSampling()
         objectWillChange.send()
     }
 
     func autoPausePreferencesDidChange() {
         let action = autoPause.configurationChanged(at: Date(), configuration: autoPauseConfiguration)
         if action == .resume && isPaused { resume() }
+        updateAutoPauseSampling()
         objectWillChange.send()
     }
 
@@ -344,7 +346,18 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func startLocationUpdates() { updateLocationMode() }
 
+    private func updateAutoPauseSampling() {
+        let sampling = AutoPauseSamplingPolicy.sampling(
+            autoPauseEnabled: isAutoPauseEnabledForRide,
+            recording: isRecording,
+            autoPaused: isAutoPaused
+        )
+        // A nonzero distance filter may suppress stationary fixes entirely.
+        location.distanceFilter = sampling == .continuous ? kCLDistanceFilterNone : 5
+    }
+
     private func updateLocationMode() {
+        updateAutoPauseSampling()
         let allowed = location.authorizationStatus == .authorizedWhenInUse
             || location.authorizationStatus == .authorizedAlways
         let mode = LocationModePolicy.mode(
