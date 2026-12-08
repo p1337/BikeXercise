@@ -1,5 +1,7 @@
 # BikeXercise
 
+[Schutzrechte und Lizenzhinweise](IP_AND_LICENSES.md) · [App-Store-Freigabecheck](APP_STORE_READINESS.md)
+
 **[iPhone installieren](https://p1337.github.io/BikeXercise/)** · Signierte Ad-hoc-Version.
 
 Native Fahrrad-App für iPhone, später optional tvOS. Kostenlos nutzbare Lösungen, keine Abos.

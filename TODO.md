@@ -111,6 +111,21 @@ Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und
 - [ ] Tatsächliche bezahlte Downloads, In-App-Käufe oder zahlungspflichtige Abos anhand autorisierter Verkaufs-/Zahlungsberichte nachweisen; Testkäufe, Gratisdownloads, Probeabos ohne Zahlung und vollständig erstattete Zahlungen ausschließen. Bei ersten bestätigten Einnahmen Robert erinnern und BX-011 (Schutzrechte) wirtschaftlich neu bewerten, aber nicht automatisch aktivieren.
 - [ ] Monetarisierungsmodell, Preise und Umsetzung erst nach ausdrücklicher Entscheidung des Projektinhabers. Stündliche Entwicklungsprüfung darf dieses zurückgestellte Ticket nicht zur Programmierung auswählen.
 
+## P1 · BX-013 – Kostenfreie Schutzmaßnahmen und Lizenzinventar [~]
+
+- [x] Datierten Herkunfts-/Lizenznachweis mit tatsächlichen Git-Referenzen anlegen: [IP_AND_LICENSES.md](IP_AND_LICENSES.md). Keine Schutzrechtsanmeldung.
+- [x] GPL-Bestand und Drittanbieterhinweise identifiziert; vorhandene Rechte nicht überschreiben.
+- [ ] Kostenfreie Markenähnlichkeitsrecherche (DPMA, EUIPO, USPTO/WIPO und tatsächliche Nutzung); keine Marke als eingetragen bezeichnen.
+- [ ] Menschliche Entwurfsbeiträge und Erstveröffentlichungen privat belegen, Designvoraussetzungen/Fristen prüfen; keine neuen Erfindungsdetails veröffentlichen.
+- [ ] Lizenzinventar und Rechtekette für iOS-App/Assets/Abhängigkeiten vollständig aufklären; App-Store-Verträglichkeit und kommerzielle Freigabe prüfen. Keine proprietäre Relizenzierung ohne Rechtsgrundlage.
+- [ ] Keine Ausgaben ohne Freigabe; BX-011 bleibt zurückgestellt.
+
+## P1 · BX-014 – App-Store-Mindestanforderungen und Freigabe [~]
+
+- [x] Offizielle Apple-Mindestanforderungen und vorhandenen Repository-Stand recherchiert: [APP_STORE_READINESS.md](APP_STORE_READINESS.md).
+- [ ] Alle dortigen Prüfpunkte in einzelnen überprüfbaren Arbeitsschritten umsetzen, insbesondere Datenschutz-URL und In-App-Link, PrivacyInfo.xcprivacy, Rechte-/Lizenzinventar, Geräte-/Demo-Abnahme, Metadaten, Support und SDK-/Distribution-Prüfung.
+- [ ] Reale App-Store-Connect-Einreichung erst nach Freigabe des Inhabers. Nicht für laufende Ad-hoc-OTA-Tests die Signierung umstellen. Keine neuen Ausgaben, keine Preise oder Abos ohne ausdrückliche Freigabe.
+
 ## Arbeitsprotokoll und Reihenfolge
 
 08.12.2026: Jüngste Anforderungen BX-001–009 erfasst. BX-001-Code auf cd36710, Build 335 bei Erfassung noch nicht bestätigt. BX-002–007 sowie BX-009 bleiben bis zur jeweiligen Abnahme offen. Priorität: Navigation/Feedback, Bibliothek/Health (Blocker isolieren), Physik/Trainer/Datenfelder und Profilbearbeitung. BX-008 bei jedem Release. Neue Nutzerwünsche nicht verlieren; bei externen Blockern unabhängige Aufgaben weiterbearbeiten.

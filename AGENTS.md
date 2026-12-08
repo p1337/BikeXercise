@@ -12,3 +12,6 @@ Gilt repositoryweit. [TODO.md](TODO.md) ist die gemeinsame Aufgaben- und Abnahme
 
 ## Release-Definition
 Passende Tests ausgeführt; Code und Aufgabenstatus committed; tatsächliche Signatur und erforderliche Entitlements, OTA-Manifest, IPA-URL, Release-Version und Pages-Deployment geprüft. Geräteabhängige Funktionen erst nach bestätigtem Gerätetest abschließen. Aktualisierte Aufgabenliste nicht allein als fertige Implementierung ausgeben.
+
+## Schutzrechte und App-Store-Freigabe
+Vor öffentlicher Veröffentlichung neuer potenziell patentfähiger Konzepte BX-011 beachten. Keine vertraulichen Erfindungsdetails ins öffentliche Repository übernehmen. Lizenzrechte, Hinweise und Herkunftsnachweise erhalten; [IP_AND_LICENSES.md](IP_AND_LICENSES.md) bei Änderungen aktualisieren. Die [App-Store-Freigabecheckliste](APP_STORE_READINESS.md) ist für eine öffentliche App-Store-Einreichung zusätzlich verbindlich. Keine pauschalen Rechts-/Datenschutzbehauptungen, keine kostenpflichtigen Aktionen und keine Einreichung ohne ausdrückliche Freigabe.
