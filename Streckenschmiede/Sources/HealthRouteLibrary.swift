@@ -5,12 +5,17 @@ import CoreLocation
 
 @MainActor
 final class HealthRouteLibrary: ObservableObject {
+    static let shared = HealthRouteLibrary()
+    private static let automaticSyncKey = "healthAutomaticSyncEnabledV1"
+    @Published private(set) var automaticSyncEnabled = UserDefaults.standard.bool(forKey: HealthRouteLibrary.automaticSyncKey)
     @Published var workouts: [HKWorkout] = []
     @Published var busy = false
     @Published var message = ""
     private let store = HKHealthStore()
 
-    func refresh() async {
+    // Authorization is explicit once; subsequent automatic refreshes never prompt.
+    func refresh(requestAuthorization: Bool = false) async {
+        guard automaticSyncEnabled || requestAuthorization else { return }
         guard !busy else { return }
         guard HKHealthStore.isHealthDataAvailable() else {
             message = "Apple Health ist nicht verfügbar."; return
@@ -22,7 +27,12 @@ final class HealthRouteLibrary: ObservableObject {
             for identifier in quantityIdentifiers {
                 if let type = HKObjectType.quantityType(forIdentifier: identifier) { types.insert(type) }
             }
-            try await store.requestAuthorization(toShare: [], read: types)
+            if requestAuthorization {
+                try await store.requestAuthorization(toShare: [], read: types)
+                // A successful request is not proof of read access. HealthKit hides read denial.
+                automaticSyncEnabled = true
+                UserDefaults.standard.set(true, forKey: Self.automaticSyncKey)
+            }
             let predicate = HKQuery.predicateForWorkouts(with: .cycling)
             let result: [HKWorkout] = try await withCheckedThrowingContinuation { continuation in
                 let query = HKSampleQuery(sampleType: HKObjectType.workoutType(), predicate: predicate,
@@ -63,6 +73,7 @@ final class HealthRouteLibrary: ObservableObject {
                     imported += 1
                 } catch { failures += 1 }
             }
+            NotificationCenter.default.post(name: .bikeXerciseHealthImported, object: nil)
             message = result.isEmpty ? "Keine sichtbaren Radtrainings. Gespeicherte Fahrten bleiben erhalten." :
                 "\(imported) Fahrten lokal gespeichert" + (failures > 0 ? " · \(failures) Speicherfehler" : "")
         } catch { message = error.localizedDescription }
@@ -139,6 +150,10 @@ final class HealthRouteLibrary: ObservableObject {
     }
 }
 
+extension Notification.Name {
+    static let bikeXerciseHealthImported = Notification.Name("BikeXercise.HealthImported")
+}
+
 private final class HealthLocationCollector {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<[CLLocation], Error>?
@@ -155,7 +170,7 @@ private final class HealthLocationCollector {
 
 struct HealthRouteLibraryView: View {
     @ObservedObject var sensors: SensorHub
-    @StateObject private var library = HealthRouteLibrary()
+    @ObservedObject private var library = HealthRouteLibrary.shared
     @State private var selectedURL: URL?
     @State private var importing = false
     @State private var errorMessage = ""
@@ -164,9 +179,14 @@ struct HealthRouteLibraryView: View {
     var body: some View {
         List {
             Section {
-                Button { Task { await library.refresh() } } label: {
-                    Label("Apple Health synchronisieren", systemImage: "heart.text.square")
-                }.disabled(library.busy || importing)
+                if !library.automaticSyncEnabled {
+                    Button { Task { await library.refresh(requestAuthorization: true) } } label: {
+                        Label("Apple Health verbinden", systemImage: "heart.text.square")
+                    }.disabled(library.busy || importing)
+                } else {
+                    Label("Automatischer Health-Import aktiviert", systemImage: "heart.text.square")
+                    Button("Erneut versuchen") { Task { await library.refresh() } }.disabled(library.busy || importing)
+                }
                 if library.busy || importing { ProgressView() }
                 if !library.message.isEmpty { Text(library.message).font(.caption) }
                 if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.orange) }
@@ -192,6 +212,7 @@ struct HealthRouteLibraryView: View {
             }
             if let selectedURL { ShareLink(item: selectedURL) { Label("GPX teilen", systemImage: "square.and.arrow.up") } }
         }
+        .task { await library.refresh() }
         .navigationTitle("Apple Health")
         .navigationDestination(isPresented: $showRide) {
             if let selectedURL { IndoorWorldView(mode: .route, sensors: sensors, initialRouteURL: selectedURL) }

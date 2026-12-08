@@ -24,7 +24,7 @@ struct UnifiedRideLibrary: View {
     @State private var pendingDelete: UnifiedRideItem?
     @State private var loaded = false
     #if HEALTHKIT_ENABLED
-    @StateObject private var health = HealthRouteLibrary()
+    @ObservedObject private var health = HealthRouteLibrary.shared
     #endif
 
     private var allItems: [UnifiedRideItem] {
@@ -73,16 +73,23 @@ struct UnifiedRideLibrary: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 #if HEALTHKIT_ENABLED
-                Button {
-                    Task { await health.refresh(); reloadStored(); await indexRoutes() }
-                } label: {
+                if !health.automaticSyncEnabled {
+                    Button {
+                        Task { await health.refresh(requestAuthorization: true) }
+                    } label: {
+                        Label("Apple Health verbinden", systemImage: "heart.text.square")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(RideGlassButtonStyle()).tint(.orange).disabled(health.busy)
+                } else {
                     HStack {
-                        if health.busy { ProgressView() }
-                        Label("Apple Health synchronisieren", systemImage: "heart.text.square")
+                        Label("Automatischer Health-Import aktiviert", systemImage: "heart.text.square")
                         Spacer(minLength: 0)
-                    }.frame(maxWidth: .infinity, minHeight: 44)
+                        if health.busy { ProgressView() }
+                        Button("Erneut versuchen") { Task { await health.refresh() } }
+                            .font(.caption).disabled(health.busy)
+                    }.font(.caption)
                 }
-                .buttonStyle(RideGlassButtonStyle()).tint(.orange).disabled(health.busy)
                 if !health.message.isEmpty {
                     Text(health.message).font(.caption).foregroundStyle(.secondary)
                 }
@@ -95,7 +102,7 @@ struct UnifiedRideLibrary: View {
                 }
                 if loaded && items.isEmpty {
                     ContentUnavailableView("Noch keine Fahrten", systemImage: "map",
-                        description: Text("Fahrten aufzeichnen, Apple Health synchronisieren oder eine GPX-Datei importieren."))
+                        description: Text("Fahrten aufzeichnen, Apple Health einmal verbinden oder eine GPX-Datei importieren."))
                 }
                 ForEach(items) { item in
                     UnifiedRideCard(ride: ride, sensors: sensors, item: item,
@@ -150,6 +157,9 @@ struct UnifiedRideLibrary: View {
             if let activeRoute { savePlan(activeRoute) }
             await reloadVideos()
             await indexRoutes()
+            #if HEALTHKIT_ENABLED
+            await health.refresh()
+            #endif
         }
         .onAppear { reloadStored() }
         .refreshable {
@@ -157,6 +167,12 @@ struct UnifiedRideLibrary: View {
             await reloadVideos()
             await indexRoutes()
         }
+        #if HEALTHKIT_ENABLED
+        .onReceive(NotificationCenter.default.publisher(for: .bikeXerciseHealthImported)) { _ in
+            reloadStored()
+            Task { await indexRoutes() }
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .bikeXerciseVideoSaved)) { _ in
             Task { await reloadVideos() }
         }

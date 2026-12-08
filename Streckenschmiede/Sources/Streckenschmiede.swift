@@ -10,6 +10,7 @@ import UIKit
 @MainActor
 struct StreckenschmiedeApp: App {
     @State private var showsLaunchMark = true
+    @Environment(\.scenePhase) private var healthScenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -36,6 +37,12 @@ struct StreckenschmiedeApp: App {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     showsLaunchMark = false
                 }
+                #if HEALTHKIT_ENABLED
+                .task { await HealthRouteLibrary.shared.refresh() }
+                .onChange(of: healthScenePhase) { _, phase in
+                    if phase == .active { Task { await HealthRouteLibrary.shared.refresh() } }
+                }
+                #endif
         }
     }
 }
