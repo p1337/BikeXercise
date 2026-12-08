@@ -32,6 +32,14 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 
 ## P0 · BX-004 – HealthKit Import und Export [!]
 
+**Ergänzung Robert 08.12.2026 10:46 MEZ (P0, BX-004/BX-021):** Automatischer bidirektionaler HealthKit-Abgleich nach einmaliger ausdrücklicher iOS-Freigabe; kein manueller Synchronisationsknopf als Voraussetzung. App-Start/Vordergrund sowie HealthKit ObserverQuery und Background Delivery soweit berechtigt und von iOS zugelassen; persistenter inkrementeller Import (Anchor), sichere Wiederholung, SQLite, UUID/Sync-ID-Deduplizierung, keine Löschschleife. Automatischer Export geeigneter abgeschlossener eigener Radfahrten (Maximaltempo strikt unter 70 km/h, keine Demo/Auto/Testfahrten), auch nach Tageswechsel/Wiederherstellung und rückwirkend nach Freigabe. Workout- und Routenteilfehler getrennt wiederholen. Keine erfundenen Daten, keine Cloud-Übertragung. Einmalige Verbindungsaktion und optionaler Diagnose-/Retry-Knopf zulässig. Keine Profil-/Signaturänderung ohne separate Freigabe.
+
+- [ ] Automatischer initialer Import nach Autorisierung, App-Start/Vordergrund, lokale Aktualisierung ohne manuellen Sync; Test mit Neustart und neuer Health-Fahrt.
+- [ ] HealthKit ObserverQuery/Background Delivery, tatsächliches signiertes Entitlement und persistenter Anchor; iOS-Ausführungsgrenzen, Fehler-/Retry-Verhalten prüfen.
+- [ ] Automatischer Export mit Schreibfreigabe, persistenter ID/Status, Teilfehlern und Echo-Deduplizierung; keine Duplikate, Demo oder unzulässigen Fahrten.
+- [ ] Geräteabnahme: einmal verbinden, externe Fahrt ohne Knopf importieren, eigene Fahrt ohne Knopf exportieren, Neustart/Offline/fehlende Freigabe und doppelte Synchronisierung prüfen.
+
+
 Blocker: HealthKit-Entitlement im aktuell verwendeten Profil und in der tatsächlichen signierten IPA prüfen; gegebenenfalls Apple Developer HealthKit aktivieren, Ad-hoc-Profil mit vorhandenen WLAN-Berechtigungen erneuern. Bundle-ID bleibt de.p1337.LoRaLab. Marco separat nach UDID ergänzen.
 
 - [ ] HealthKit-Featureflag, Lese-/Schreib-Usage-Descriptions, signiertes Entitlement und Nutzerfreigabe. Ohne Freigabe keine behaupteten Exporte.
