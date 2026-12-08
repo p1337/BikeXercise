@@ -48,6 +48,8 @@ Signaturnachweis: Build 342 prüfte die Basis-HealthKit-Berechtigung im bestehen
 
 Export-Sicherheitsbefund 08.12.2026: `writeDailyGPX` erzeugt auch Archivzeilen für laufende Fahrten (Bibliothek und manueller GPX-Export). `RideArchiveEntry` enthält keine eindeutige Abschluss- oder Aktivitätsherkunft. Nicht alle vorhandenen Archivzeilen blind als echte abgeschlossene Radfahrten zu Apple Health schreiben. Persistente Abschluss- und Herkunftsnachweise ergänzen; unklare Altdaten nicht automatisch als Radfahrt einstufen. Lokaler separater Kandidaten-Regelkern: 24/24 neue Assertions, bestehender Export-Regelkern erneut 37/37. Noch nicht integriert oder in CI getestet.
 
+[Build 344](https://github.com/p1337/BikeXercise/actions/runs/48043892093): CI bestätigt Syntax, Health-Import-Regeln, RideSession-Recovery, RideArchive-Tests, signierte IPA, OTA-Verifikation und erfolgreichen Pages-Job. Andere Regressionen teilweise übersprungen; unabhängiger Abruf und Gerätetest offen.
+
 Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im RideArchiveEntry (Alt-/Zwischenstände bleiben nil), Schutz vor Überschreiben abgeschlossener Archivzeilen durch Zwischenstände, Recovery von finished/finishing ohne erneute Fahrt oder zusätzliche Zeit und Blockade neuer Aufzeichnung bei fehlgeschlagenem Archivieren. Tests für die neuen Zustände in normalen CI-Build integriert. Aktivitätsherkunft, HealthKit-Export, Geräteabnahme und Build-Nachweis noch offen.
 
 - [ ] HealthKit-Featureflag, Lese-/Schreib-Usage-Descriptions, signiertes Entitlement und Nutzerfreigabe. Ohne Freigabe keine behaupteten Exporte.
@@ -56,7 +58,9 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] GPS-Zeitstempel, tatsächliche Distanz, Fahrtzeit, Route und vorhandene unterstützte Sensorwerte übertragen; keine erfundenen Daten. In Apple Health/Fitness nachweisen und Karten in BX-003 integrieren.
 - [ ] Grenztests 69,9 / 70,0 / 70,1 km/h, fehlende Werte, verweigerte Freigabe, doppelte Exporte, GPS-Lücken und Gerätetest.
 
-## P0 · BX-018 – Automatische oder manuelle Outdoor-Aufzeichnung [ ]
+## P0 · BX-018 – Automatische oder manuelle Outdoor-Aufzeichnung [~]
+
+08.12.2026: Code-Teilstand: persistenter Moduswahl-Picker (Bestand standardmäßig automatisch), integrierte Entscheidungspolitik im bestehenden RideTracker, ausdrücklicher Start einschließlich Standortfreigabe, Wiederherstellung auf ausdrückliche Aktion im manuellen Modus, Tageswechsel-/Stopp-Sperre, bestehende LocationModePolicy für Live-Position ohne Recording. Kein neues paralleles Aufzeichnungssystem. 46 Assertions des isolierten vorbereiteten Entscheidungskerns lokal wiederholt bestanden; regulärer CI-Test ergänzt. Gesamte SwiftUI-/iOS-Integration, Wechsel während aktiver Aufzeichnung, signierter Build und Geräteabnahme noch offen.
 
 **Nutzeranforderung 08.12.2026:** Aufzeichnungsmodus in den Optionen dauerhaft zwischen automatisch und manuell umschalten. Bestehende Navigation, Standortanzeige, Kamera, Sensoren und App-Grunddesign bleiben erhalten.
 

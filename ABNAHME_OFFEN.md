@@ -30,8 +30,10 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 ## Neu ab Build 343 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
 - [ ] BX-004/T04: Einmal verbinden, App geöffnet lassen, neue Health-Radfahrt und verspätet verfügbare GPS-Route synchronisieren. Neue Fahrt und Route erscheinen ohne Sync-Knopf; mehrfach öffnen, keine Duplikate. Relaunch mit gespeichertem Anchor und abgebrochenem/fehlgeschlagenem Import testen. Lokal archivierte Daten bei Löschung in Health erhalten. Hintergrundzustellung bei suspendierter App ist hier NICHT implementiert.
 
+## Neu ab Build 344 – CI/Deployment bestätigt, tatsächliche Installation vorausgesetzt
+- [ ] BX-004/T07: Build 344 installieren, echte Fahrt stoppen/speichern, App sofort neu öffnen, dann nächste Fahrt beginnen. Abschlusszeit und GPX müssen erhalten bleiben, keine Wiederaufnahme des alten abgeschlossenen Tracks, kein neuer Track bei fehlgeschlagener Archivierung. Speicherfehler nur in kontrollierter Testumgebung automatisiert prüfen; keine echten Fahrten absichtlich gefährden.
+
 ## Noch nicht als neue Funktion testbereit
-- [ ] BX-004/T07: Nach geeignetem neuem Build echte Fahrt stoppen/speichern, App sofort neu öffnen, dann nächste Fahrt beginnen. Abschlusszeit und GPX müssen erhalten bleiben, keine Wiederaufnahme des alten abgeschlossenen Tracks, kein neuer Track bei fehlgeschlagener Archivierung. Speicherfehler in kontrollierter Testumgebung automatisiert prüfen; keine echten Fahrten absichtlich gefährden.
 - [ ] BX-002/T02: Graphbestätigte Sackgasse auf geführter Zielroute, fehlende/verspätete Antwort, erneute Annäherung, importierte GPX-Spitzkehre. Genau eine kontrollierte Notwende, Ziel bleibt, kein Netzfehler-bedingter U-Turn.
 - [ ] BX-003/T01: Gemischte lokale/Health-Fahrtenliste mit Karte, Video, mehreren Clips/fehlender Datei, GPX/Real Video. Direkte Auswahl, stabile deduplizierte IDs, keine erfundenen Karten.
 - [ ] BX-004/T01: Freigegebene echte Fahrt automatisch exportieren; 69,9/70,0/70,1 km/h, Demo/Auto/Test, nicht abgeschlossene Fahrt, verweigerte Rechte, GPS-Lücke und Retry. Nur zulässige echte abgeschlossene Fahrt einmal übertragen.

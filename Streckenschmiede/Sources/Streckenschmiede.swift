@@ -75,7 +75,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let sessionEngine: RideSessionEngine
     private let autoPause = AutoPauseController()
     private var gradeEstimator = RideGradeEstimator()
-    private enum PendingAction { case newRide, recoveredRide }
+    private enum PendingAction { case newRide, explicitNewRide, recoveredRide }
     private var pendingActionAfterAuthorization: PendingAction?
     private var elapsedTimer: Timer?
     private var applicationIsActive = true
@@ -92,6 +92,33 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         points > 0
             || distance > 0
             || rideHistory.contains(where: { $0.rideID == rideID })
+    }
+
+    var recordingMode: OutdoorRecordingMode {
+        OutdoorRecordingMode(rawValue: UserDefaults.standard.string(forKey: "outdoorRecordingMode") ?? "") ?? .automatic
+    }
+
+    private func recordingContext(now: Date) -> OutdoorRecordingContext {
+        let phase: OutdoorRecordingPhase
+        if sessionEngine.hasPendingArchive { phase = .pendingArchive }
+        else if recoveryAvailable { phase = .recovery }
+        else if isRecording { phase = .active }
+        else if isPaused { phase = .paused }
+        else { phase = .idle }
+        let allowed = location.authorizationStatus == .authorizedWhenInUse || location.authorizationStatus == .authorizedAlways
+        return OutdoorRecordingContext(
+            mode: recordingMode, phase: phase,
+            authorized: allowed && CLLocationManager.locationServicesEnabled(),
+            startedAt: startedAt,
+            manuallyStoppedAt: UserDefaults.standard.object(forKey: Self.manualStopDateKey) as? Date,
+            now: now
+        )
+    }
+
+    func recordingModeDidChange() {
+        objectWillChange.send()
+        // Keep the existing session; do not start or finish on a settings tap.
+        updateLocationMode()
     }
 
     private var autoPauseConfiguration: AutoPauseConfiguration {
@@ -148,7 +175,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         if location.authorizationStatus == .notDetermined {
-            pendingActionAfterAuthorization = .newRide
+            if pendingActionAfterAuthorization == nil { pendingActionAfterAuthorization = .newRide }
             status = "Standortfreigabe wird angefordert"
             location.requestWhenInUseAuthorization()
             return
@@ -172,8 +199,29 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func start() {
-        setManualStop(false, now: Date())
-        activateDailyTracking()
+        let now = Date()
+        if sessionEngine.hasPendingArchive, !finishSession(now: now) { return }
+        guard CLLocationManager.locationServicesEnabled() else {
+            status = "Ortungsdienste am iPhone einschalten"
+            return
+        }
+        switch OutdoorRecordingPolicy.decide(.explicitStart, recordingContext(now: now)) {
+        case .requireRecoveryDecision:
+            status = "Vorherige Fahrt fortsetzen oder speichern"
+        case .requireAuthorization:
+            if location.authorizationStatus == .notDetermined {
+                pendingActionAfterAuthorization = .explicitNewRide
+                status = "Standortfreigabe wird angefordert"
+                location.requestWhenInUseAuthorization()
+            } else {
+                status = "Standortzugriff in Einstellungen erlauben"
+            }
+        case .start:
+            setManualStop(false, now: now)
+            beginRecording(now: now)
+        default:
+            break
+        }
     }
 
     private func beginRecording(now: Date = Date()) {
@@ -311,8 +359,12 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             if manager.authorizationStatus == .notDetermined { return }
             self.pendingActionAfterAuthorization = nil
             if allowed {
-                _ = pendingActionAfterAuthorization
-                ensureAutomaticDailyRide(now: Date())
+                switch pendingActionAfterAuthorization {
+                case .newRide: ensureAutomaticDailyRide(now: Date())
+                case .explicitNewRide: start()
+                case .recoveredRide: resumeRecoveredRide()
+                }
+                updateLocationMode()
             } else {
                 status = "Standortzugriff verweigert"
             }
@@ -367,8 +419,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         elapsedTimer = nil
         sessionEngine.clearPersistedSession()
         resetDisplayedRideState()
-        setManualStop(false, now: Date())
-        activateDailyTracking()
+        start()
         if active {
             status = "Route auf 0 gesetzt · neue Fahrt läuft"
         }
@@ -591,22 +642,20 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func ensureAutomaticDailyRide(now: Date) {
         if sessionEngine.hasPendingArchive, !finishSession(now: now) { return }
-        if isManuallyStopped,
-           let stoppedAt = UserDefaults.standard.object(
-                forKey: Self.manualStopDateKey
-           ) as? Date,
-           !Calendar.autoupdatingCurrent.isDate(stoppedAt, inSameDayAs: now) {
-            setManualStop(false, now: now)
-        }
-        guard !isManuallyStopped else { return }
-        if DailyRidePolicy.requiresRollover(startedAt: startedAt, now: now),
-           active || recoveryAvailable {
+        let context = recordingContext(now: now)
+        switch OutdoorRecordingPolicy.decide(.automaticTick, context) {
+        case .archive:
             guard finishSession(now: now) else { return }
-        }
-        if recoveryAvailable {
-            beginRecoveredRecording(now: now)
-        } else if !active {
+            setManualStop(false, now: now)
             beginRecording(now: now)
+        case .start:
+            setManualStop(false, now: now)
+            beginRecording(now: now)
+        case .resumeRecovery:
+            setManualStop(false, now: now)
+            beginRecoveredRecording(now: now)
+        default:
+            break
         }
     }
 
@@ -673,7 +722,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func restoreManualStop(now: Date) {
         let defaults = UserDefaults.standard
         guard let stoppedAt = defaults.object(forKey: Self.manualStopDateKey) as? Date,
-              Calendar.autoupdatingCurrent.isDate(stoppedAt, inSameDayAs: now) else {
+              (recordingMode == .manual || stoppedAt > now || Calendar.autoupdatingCurrent.isDate(stoppedAt, inSameDayAs: now)) else {
             setManualStop(false, now: now)
             return
         }
@@ -2406,7 +2455,7 @@ private struct RideDashboard: View {
         Menu {
             Button(action: toggleRidePause) {
                 Label(
-                    ride.isRecording ? "Pausieren" : "Fortsetzen / neue Fahrt",
+                    ride.isRecording ? "Pausieren" : (ride.isPaused || ride.recoveryAvailable ? "Fortsetzen" : "Fahrt starten"),
                     systemImage: ride.isRecording ? "pause.fill" : "play.fill"
                 )
             }
@@ -2450,7 +2499,7 @@ private struct RideDashboard: View {
         if ride.isPaused { return "Manuell pausiert" }
         if ride.recoveryAvailable { return "Unterbrochene Fahrt gefunden" }
         if ride.isRecording { return "Tagesaufzeichnung läuft" }
-        return "Tagesaufzeichnung wird automatisch aktiviert"
+        return ride.recordingMode == .manual ? "Bereit für manuelle Aufzeichnung" : "Tagesaufzeichnung wird automatisch aktiviert"
     }
 
     private func toggleRidePause() {
@@ -2461,10 +2510,8 @@ private struct RideDashboard: View {
             ride.resume()
         } else if ride.recoveryAvailable {
             ride.resumeRecoveredRide()
-        } else if ride.isManuallyStopped {
-            ride.start()
         } else {
-            ride.activateDailyTracking()
+            ride.start()
         }
     }
 
@@ -3436,6 +3483,7 @@ struct SettingsView: View {
     @AppStorage("navigationSpokenGuidanceEnabled") private var spokenGuidanceEnabled = false
     @AppStorage("navigationSpeechVolume") private var navigationSpeechVolume = 0.8
     @AppStorage("navigationSpeechDucksOtherAudio") private var navigationSpeechDucksOtherAudio = false
+    @AppStorage("outdoorRecordingMode") private var outdoorRecordingMode = OutdoorRecordingMode.automatic.rawValue
     @AppStorage("rideAutoPauseEnabled") private var rideAutoPauseEnabled = true
     @AppStorage("rideAutoPauseSpeedKmh") private var rideAutoPauseSpeedKmh = 2.5
     @AppStorage("rideAutoPauseDelaySeconds") private var rideAutoPauseDelaySeconds = 8.0
@@ -3608,6 +3656,11 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Aufzeichnung") {
+                Picker("Aufzeichnungsmodus", selection: $outdoorRecordingMode) {
+                    Text("Automatisch").tag(OutdoorRecordingMode.automatic.rawValue)
+                    Text("Manuell").tag(OutdoorRecordingMode.manual.rawValue)
+                }
+                .onChange(of: outdoorRecordingMode) { _, _ in ride.recordingModeDidChange() }
                 Toggle("Auto-Pause", isOn: $rideAutoPauseEnabled)
                 if rideAutoPauseEnabled {
                     VStack(alignment: .leading, spacing: 8) {
@@ -3625,7 +3678,9 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("Die Fahrt wird ohne großen Startknopf automatisch fortgeführt und lokal gesichert.")
+                Text(outdoorRecordingMode == OutdoorRecordingMode.manual.rawValue
+                     ? "Nur Fahrt starten beginnt eine neue Aufzeichnung. Navigation und Live-Position bleiben verfügbar. Laufende Fahrten bleiben beim Moduswechsel erhalten."
+                     : "Die Tagesfahrt wird automatisch fortgeführt und lokal gesichert. Nach einem manuellen Stopp startet sie frühestens am nächsten Tag erneut.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
