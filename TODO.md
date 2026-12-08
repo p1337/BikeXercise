@@ -18,6 +18,8 @@ Stand: [cd36710](https://github.com/p1337/BikeXercise/commit/cd36710ee4d571da9e1
 
 ## P0 · BX-002 – Ungewollte Rückwärtsfahrt / Sackgassen [ ]
 
+**P0 Reklamation Robert:** Streckenlinie verschwindet weiterhin unter Karte/Terrain. Native Overlay-Ebene, Aktualisierungsflackern und 3D-Tiefenverdeckung getrennt prüfen; stabile Überlagerung oberhalb Labels, neue Linie vor Entfernen alter Linie installieren, freie Fahrt nicht je 5 m neu zeichnen. Flache Straßenansicht als zuverlässiger geometrischer Rückfall; keine Fassaden-Screen-Space-Linie. iPhone-Tests an Bergen, Gebäuden, Zoom, Wiederaufnahme und Routenwechsel.
+
 [Build 351](https://github.com/p1337/BikeXercise/actions/runs/48081205320), HEAD 797c9eb: nach den Korrekturen 349/350 ist Signatur/OTA/Pages laut CI erfolgreich. Letzter Commit ergänzt OSM-Regeln/Tests. Neue Straßenstart-/3D-Abnahmen T03/T04 in ABNAHME_OFFEN.md; frühere Reklamationen sind nicht durch CI abgenommen.
 
 08.12.2026 – Folgekorrektur: OSM-Zugangshierarchie bicycle > vehicle > access im bestehenden Graph-Decoder; explizite Radfreigaben erhalten, allgemeine Fahrzeugverbote und zweckgebundene Sperren beachten. Isolierter Swift-Regelkern lokal 15/15 Assertions bestanden; Graph-Regressionen für nächstgelegenen gesperrten Weg, Einbahnrichtung und Rad-Gegenrichtung ergänzt. Regulärer iOS-CI, Signatur, Deployment und Gerätetest offen. Zeitabhängige und komplexe OSM-Zugangsregeln bleiben offen. Referenz: https://wiki.openstreetmap.org/wiki/Key:access.
@@ -122,6 +124,8 @@ Code-Teilstand nach Build 343: optionaler persistenter Abschlusszeitpunkt im Rid
 - [ ] Tests: alter Datenbestand, Migration/Neustart/Offline, doppelter Health-Import, identische/ähnliche/umgekehrte Strecken, mehrere Videos, nachträglich verfügbare Daten, fehlende Werte, abgebrochenes Training, Demo, Zähler, keine neue Indoor-GPX-Datei, Wetter-Zeit-/Zeitzonen-/Fehlerfälle und Berechtigungen. Signierter Build und echte Geräteabnahme.
 
 ## P0 · BX-005 – Wattbasierte Fahrphysik [~]
+
+**P0 Reklamation Robert:** Geschwindigkeit steigt nicht über 46 km/h. Kein künstliches 46-km/h-Limit; physikalisches Gleichgewicht anhand Watt, Steigung, Masse, Crr und CdA nachweisen. 500/750/1000 W und Gefälle testen; Modellparameter und maximale Geschwindigkeit unterscheiden, keine erfundenen Sensorwatt oder künstlichen Geschwindigkeitsmultiplikator. Bei unveränderter Leistung ist Gleichgewicht normal, bei höherer Leistung muss neues Gleichgewicht erreicht werden.
 
 Code-Teilstand: zentrale 64-pt Demo-Watt-Einblendung, 750 ms Haltezeit + 250 ms Fade, erneuerbarer Task, Touch-/Controller-/VoiceOver-Wattaktionen mit gemeinsamem Haptikpfad; Wischschritte mit Einblendung. SwiftUI-Build und Geräteabnahme noch offen.
 
