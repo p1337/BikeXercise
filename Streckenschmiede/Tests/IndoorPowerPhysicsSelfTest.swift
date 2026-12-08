@@ -48,6 +48,22 @@ struct IndoorPowerPhysicsSelfTest {
         let gap = ramp.filter { $0.meters < 50 || $0.meters > 130 }
         precondition(IndoorGradeProfile.grade(at: 90, samples: gap) == nil)
         precondition(IndoorGradeProfile.grade(at: 100, samples: []) == nil)
+        typealias O = IndoorGradeProfile.Observation
+        let observations = [O(meters: 0, elevation: 100), O(meters: 30, elevation: 101.5), O(meters: 60, elevation: 103), O(meters: 90, elevation: nil), O(meters: 120, elevation: 106), O(meters: 150, elevation: 107.5)]
+        for x in [15.0, 45, 135] {
+            precondition(abs((IndoorGradeProfile.grade(at: x, observations: observations) ?? -1) - 0.05) < 0.000001)
+        }
+        for x in [75.0, 90, 105] {
+            precondition(IndoorGradeProfile.grade(at: x, observations: observations) == nil)
+        }
+        precondition(IndoorGradeProfile.grade(at: 15, observations: []) == nil)
+        precondition(IndoorGradeProfile.grade(at: .nan, observations: observations) == nil)
+        precondition(IndoorGradeProfile.grade(at: 15, observations: Array(observations.reversed())) == nil)
+        precondition(IndoorGradeProfile.grade(at: 30, observations: [O(meters: 0, elevation: 100), O(meters: 30, elevation: 101), O(meters: 30, elevation: 200), O(meters: 60, elevation: 103)]) == nil)
+        precondition(IndoorGradeProfile.grade(at: 30, observations: [O(meters: 0, elevation: 100), O(meters: 30, elevation: .nan), O(meters: 60, elevation: 103)]) == nil)
+        precondition(IndoorGradeProfile.grade(at: 35, observations: [O(meters: 0, elevation: 100), O(meters: 70, elevation: 103)]) == nil)
+        precondition(IndoorGradeProfile.grade(at: 30, observations: [O(meters: 0, elevation: 100), O(meters: 30, elevation: nil), O(meters: 30, elevation: 101.5), O(meters: 60, elevation: 103)]) == nil)
+        print("13/13 explicit elevation-gap assertions passed")
         let hill = ramp.map { s in
             Sample(meters: s.meters, elevation: 400 + max(0, min(80, s.meters - 40)) * 0.08 - max(0, s.meters - 120) * 0.05)
         }

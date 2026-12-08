@@ -219,11 +219,20 @@ struct IndoorWorldView: View {
 
     private func installPhysicsElevations(_ samples: [GPXPoint]) {
         var values: [String: Double] = [:]
+        var ambiguous: Set<String> = []
         for point in samples {
-            if let elevation = point.elevationMeters, elevation.isFinite,
-               (-1000...10000).contains(elevation) {
-                values[elevationKey(latitude: point.latitude, longitude: point.longitude)] = elevation
+            guard point.latitude.isFinite, point.longitude.isFinite,
+                  (-90...90).contains(point.latitude), (-180...180).contains(point.longitude) else { continue }
+            let key = elevationKey(latitude: point.latitude, longitude: point.longitude)
+            guard !ambiguous.contains(key) else { continue }
+            guard let elevation = point.elevationMeters, elevation.isFinite,
+                  (-1000...10000).contains(elevation),
+                  values[key].map({ $0 == elevation }) ?? true else {
+                ambiguous.insert(key)
+                values.removeValue(forKey: key)
+                continue
             }
+            values[key] = elevation
         }
         physicsElevations = values
         routeGrade = nil
@@ -239,12 +248,12 @@ struct IndoorWorldView: View {
         var right = index
         while left > 0 && routeDistances[left] > center - 90 { left -= 1 }
         while right + 1 < points.count && routeDistances[right] < center + 90 { right += 1 }
-        let samples = (left...right).compactMap { i -> IndoorGradeProfile.Sample? in
+        let observations = (left...right).map { i -> IndoorGradeProfile.Observation in
             let point = points[i]
-            guard let elevation = physicsElevations[elevationKey(latitude: point.latitude, longitude: point.longitude)] else { return nil }
+            let elevation = physicsElevations[elevationKey(latitude: point.latitude, longitude: point.longitude)]
             return .init(meters: routeDistances[i], elevation: elevation)
         }
-        return IndoorGradeProfile.grade(at: center, samples: samples)
+        return IndoorGradeProfile.grade(at: center, observations: observations)
     }
 
     private func advancePowerPhysics(now: Date, dt: Double) {
@@ -900,6 +909,8 @@ struct IndoorWorldView: View {
     private func invalidateRoute() {
         guard mode == .free else { return }
         if !fullscreen { stopLocalRoadTasks() }
+        physicsElevations = [:]
+        routeGrade = nil
         routeReady = false
         traveledRoadHistory = []
         points = []

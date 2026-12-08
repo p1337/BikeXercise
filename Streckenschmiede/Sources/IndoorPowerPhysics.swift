@@ -48,6 +48,48 @@ enum IndoorGradeProfile {
         let elevation: Double
     }
 
+    struct Observation {
+        let meters: Double
+        let elevation: Double?
+    }
+
+    /// Explicitly absent heights separate observed sections, even when
+    /// the remaining points would be close enough for interpolation.
+    static func grade(at position: Double, observations: [Observation]) -> Double? {
+        guard position.isFinite else { return nil }
+        var sections: [[Sample]] = []
+        var current: [Sample] = []
+        var previousDistance = -Double.infinity
+        for observation in observations {
+            let distance = observation.meters
+            guard distance.isFinite, distance >= previousDistance else { return nil }
+            previousDistance = distance
+            guard let elevation = observation.elevation, elevation.isFinite,
+                  (-1000...10000).contains(elevation) else {
+                if distance == position { return nil }
+                if !current.isEmpty { sections.append(current); current = [] }
+                continue
+            }
+            if let last = current.last {
+                if distance == last.meters {
+                    guard elevation == last.elevation else { return nil }
+                    continue
+                }
+                if distance - last.meters > 60 {
+                    sections.append(current); current = []
+                }
+            }
+            current.append(Sample(meters: distance, elevation: elevation))
+        }
+        if !current.isEmpty { sections.append(current) }
+        let candidates = sections.filter { section in
+            guard let first = section.first, let last = section.last else { return false }
+            return position >= first.meters && position <= last.meters
+        }
+        guard candidates.count == 1 else { return nil }
+        return grade(at: position, samples: candidates[0])
+    }
+
     static func grade(at position: Double, samples: [Sample],
                       windowMeters: Double = 60) -> Double? {
         guard position.isFinite, windowMeters.isFinite, windowMeters >= 20,
