@@ -48,6 +48,7 @@ struct IndoorFlightMap: UIViewRepresentable {
     let freeRide: Bool
     let signalPaths: [[CLLocationCoordinate2D]]
     let controlsTopFraction: Double?
+    var landscapeAnchorFraction: CGPoint? = nil
     var resumeRevision: Int = 0
     var streetView = false
 
@@ -626,6 +627,13 @@ struct IndoorFlightMap: UIViewRepresentable {
 
         private func lockedPoint(on map: MKMapView) -> CGPoint {
             let height = Double(map.bounds.height)
+            // Measure the actual free corridor; only the target changes.
+            // The existing bounded camera feedback continues to use the real rider annotation.
+            if map.bounds.width > map.bounds.height, let anchor = parent.landscapeAnchorFraction,
+               anchor.x.isFinite, anchor.y.isFinite, (0...1).contains(anchor.x), (0...1).contains(anchor.y) {
+                return CGPoint(x: map.bounds.minX + anchor.x * map.bounds.width,
+                               y: map.bounds.minY + anchor.y * map.bounds.height)
+            }
             let controlsTop = parent.controlsTopFraction.map { $0 * height }
             return CGPoint(x: map.bounds.midX, y: CGFloat(MapCameraPolicy.controlLockedRiderY(
                 viewHeight: height, controlsTop: controlsTop, markerRadius: 21)))

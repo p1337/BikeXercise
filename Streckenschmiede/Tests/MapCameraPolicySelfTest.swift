@@ -15,6 +15,46 @@ private func mapCameraApproximatelyEqual(_ left: Double, _ right: Double) -> Boo
 @main
 enum MapCameraPolicySelfTest {
     static func main() {
+
+        // BX-024: the measured landscape corridor, not the full bottom HStack.
+        for w in stride(from: 400.0, through: 1400, by: 25) {
+            for h in stride(from: 240.0, through: 390, by: 30) {
+                let s = CGRect(x: 37, y: 19, width: w, height: h)
+                let width = LandscapeAnchor.compactMinimapWidth(width: w, height: h, normal: w / 2)
+                mapCameraExpect(width == w / 4, "half the old landscape minimap width")
+                let l = CGRect(x: s.minX + 10, y: s.maxY - 120, width: width, height: 110)
+                for rw in [120.0, 160, 200] {
+                    let r = CGRect(x: s.maxX - rw - 10, y: s.maxY - 140, width: rw, height: 130)
+                    let a = LandscapeAnchor.landscapeRiderAnchor(surface: s, minimap: l, controls: r)
+                    let gap = r.minX - l.maxX
+                    if gap < 58 {
+                        mapCameraExpect(a == nil, "narrow corridor falls back to original anchor")
+                    } else {
+                        mapCameraExpect(a != nil, "valid landscape corridor")
+                        if let a {
+                            let x = s.minX + a.x * w
+                            mapCameraExpect(abs((x - l.maxX) - (r.minX - x)) < 1e-8, "equal edge distances")
+                            mapCameraExpect(abs(a.y - 0.65) < 1e-8, "lower visible anchor")
+                            mapCameraExpect(x - l.maxX >= 29 - 1e-8, "rotated marker fits")
+                        }
+                    }
+                }
+            }
+        }
+        let portraitSurface = CGRect(x: 0, y: 0, width: 390, height: 844)
+        mapCameraExpect(LandscapeAnchor.compactMinimapWidth(width: 390, height: 844, normal: 195) == 195,
+                        "portrait minimap remains unchanged")
+        mapCameraExpect(LandscapeAnchor.landscapeRiderAnchor(surface: portraitSurface, minimap: portraitSurface, controls: portraitSurface) == nil,
+                        "portrait uses existing camera target")
+        let landscapeSurface = CGRect(x: 0, y: 0, width: 844, height: 390)
+        mapCameraExpect(LandscapeAnchor.landscapeRiderAnchor(surface: landscapeSurface, minimap: .zero, controls: landscapeSurface) == nil,
+                        "missing layout falls back")
+        mapCameraExpect(LandscapeAnchor.landscapeRiderAnchor(surface: landscapeSurface, minimap: landscapeSurface, controls: landscapeSurface) == nil,
+                        "overlap falls back")
+        mapCameraExpect(LandscapeAnchor.landscapeRiderAnchor(surface: landscapeSurface,
+            minimap: CGRect(x: 0, y: 0, width: 100, height: 10), controls: CGRect(x: 700, y: 260, width: 140, height: 130)) == nil,
+                        "stale top layout falls back")
+
         // App switches must not create simulated distance or a world flyover.
         mapCameraExpect(IndoorResumePolicy.simulationStep(elapsed: 2.5) == 0,
             "suspension is not simulated distance")

@@ -191,6 +191,8 @@ struct IndoorWorldView: View {
     @State private var fullscreen = false
     @State private var flightSurfaceFrame = CGRect.zero
     @State private var flightControlsFrame = CGRect.zero
+    @State private var flightMinimapFrame = CGRect.zero
+    @State private var flightRightControlsFrame = CGRect.zero
     @State private var pendingTurn: Double?
     @State private var originalGuidedPath: [CLLocationCoordinate2D] = []
     @State private var originalProgressIndex = 0
@@ -1118,7 +1120,9 @@ struct IndoorWorldView: View {
     }
     private var fullscreenRide: some View {
             GeometryReader { geo in
-                let minimapWidth = CGFloat(OSMRequestPolicy.minimapWidth(screenWidth: Double(geo.size.width)))
+                let minimapWidth = CGFloat(LandscapeAnchor.compactMinimapWidth(
+                    width: Double(geo.size.width), height: Double(geo.size.height),
+                    normal: OSMRequestPolicy.minimapWidth(screenWidth: Double(geo.size.width))))
                 ZStack(alignment: .topLeading) {
                     GeometryReader { surface in
                         rideSurface
@@ -1260,6 +1264,9 @@ struct IndoorWorldView: View {
                                 .frame(width: minimapWidth, alignment: .leading)
                                 .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                    flightMinimapFrame = $0
+                                }
                             }
                             Spacer(minLength: 0)
                             VStack(spacing: 4) {
@@ -1267,6 +1274,9 @@ struct IndoorWorldView: View {
                                 else { speedControlButtons }
                             }.buttonStyle(RideGlassButtonStyle()).tint(.orange)
                                 .fixedSize(horizontal: true, vertical: false)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                    flightRightControlsFrame = $0
+                                }
                         }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                             flightControlsFrame = $0
@@ -1403,9 +1413,16 @@ struct IndoorWorldView: View {
                         freeRide: mode == .free && !guided,
                         signalPaths: signalPaths,
                         controlsTopFraction: flightControlsTopFraction,
+                        landscapeAnchorFraction: flightLandscapeAnchorFraction,
                         resumeRevision: cameraResumeRevision,
                         streetView: flatStreetView)
             .allowsHitTesting(false)
+    }
+
+    private var flightLandscapeAnchorFraction: CGPoint? {
+        guard (riderPosition ?? current) != nil else { return nil }
+        return LandscapeAnchor.landscapeRiderAnchor(surface: flightSurfaceFrame,
+            minimap: flightMinimapFrame, controls: flightRightControlsFrame)
     }
 
     private var flightControlsTopFraction: Double? {

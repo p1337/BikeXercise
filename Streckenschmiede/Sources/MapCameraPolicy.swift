@@ -561,3 +561,32 @@ struct IndoorCameraSaturationPolicy {
         return (distance ?? requested, pitch)
     }
 }
+
+
+enum LandscapeAnchor {
+    static func compactMinimapWidth(width: Double, height: Double, normal: Double) -> Double {
+        guard width.isFinite, height.isFinite, normal.isFinite, width > height, height > 0 else { return normal }
+        return min(normal, max(100, normal * 0.5))
+    }
+
+    static func landscapeRiderAnchor(surface: CGRect, minimap: CGRect, controls: CGRect,
+                                     markerRadius: CGFloat = 21) -> CGPoint? {
+        func valid(_ r: CGRect) -> Bool {
+            !r.isNull && !r.isInfinite && !r.isEmpty &&
+            [r.minX, r.minY, r.maxX, r.maxY].allSatisfy { $0.isFinite }
+        }
+        guard valid(surface), surface.width > surface.height,
+              valid(minimap), valid(controls), markerRadius.isFinite, markerRadius >= 0 else { return nil }
+        let left = surface.intersection(minimap), right = surface.intersection(controls)
+        guard valid(left), valid(right), left.midX < right.midX,
+              left.maxY > surface.midY, right.maxY > surface.midY else { return nil }
+        let gap = right.minX - left.maxX
+        // The entire rotated marker must fit, including a small visual clearance.
+        guard gap >= 2 * (markerRadius + 8), surface.height >= 2 * markerRadius else { return nil }
+        let x = left.maxX + gap / 2
+        let y = min(surface.maxY - markerRadius,
+                    max(surface.minY + markerRadius, surface.minY + 0.65 * surface.height))
+        return CGPoint(x: (x - surface.minX) / surface.width,
+                       y: (y - surface.minY) / surface.height)
+    }
+}
