@@ -517,6 +517,13 @@ struct IndoorCameraSaturationPolicy {
     private var stableTime = 0.0
     private var pressureTime = 0.0
 
+    // A native map configuration change invalidates projection evidence,
+    // not the scalar zoom/pitch assistance carried into the next projection.
+    mutating func invalidateProjectionEvidence() {
+        stableTime = 0
+        pressureTime = 0
+    }
+
     mutating func step(nominal: Double, flat: Bool, errorFraction: Double?,
                        offsetFraction: Double, seconds: Double) -> (distance: Double, pitch: Double) {
         let requested = min(12_000, max(60, nominal.isFinite ? nominal : 112))
@@ -535,12 +542,17 @@ struct IndoorCameraSaturationPolicy {
         }
         if pressureTime >= 0.25 {
             zoomScale = min(3, zoomScale * exp(0.45 * dt))
-            if !flat { pitch = max(20, pitch - 15 * dt) }
         } else if stableTime >= 2 {
             zoomScale = max(1, zoomScale * exp(-0.15 * dt))
-            if !flat { pitch = min(55, pitch + 4 * dt) }
         }
         if flat { pitch = 0 }
+        else {
+            // Return from flat mode at a finite rate; the 20° pressure floor
+            // is a target, never a hard lower clamp on the current state.
+            if pitch < 20 { pitch = min(20, pitch + 15 * dt) }
+            else if pressureTime >= 0.25 { pitch = max(20, pitch - 15 * dt) }
+            else if stableTime >= 2 { pitch = min(55, pitch + 4 * dt) }
+        }
         let target = min(12_000, requested * zoomScale)
         let oldLog = log(distance ?? requested)
         let targetLog = log(target)

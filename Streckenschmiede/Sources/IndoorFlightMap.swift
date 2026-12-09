@@ -231,7 +231,7 @@ struct IndoorFlightMap: UIViewRepresentable {
 
         private func key(_ meters: Double) -> Int64 { Int64((meters * 1000).rounded()) }
 
-        func invalidateTracking() {
+        func invalidateTracking(preservingCameraAssistance: Bool = false) {
             // Do not mutate the rider coordinate or simulation geometry.
             needsReanchor = true
             lastPose = nil
@@ -241,7 +241,11 @@ struct IndoorFlightMap: UIViewRepresentable {
             groundScreenVelocity = .zero
             appliedFollowDistance = nil
             appliedFollowPitch = nil
-            saturation = IndoorCameraSaturationPolicy()
+            if preservingCameraAssistance {
+                saturation.invalidateProjectionEvidence()
+            } else {
+                saturation = IndoorCameraSaturationPolicy()
+            }
             projectionSettlesAt = 0
             lastSampleAlong = -Double.infinity
         }
@@ -256,13 +260,14 @@ struct IndoorFlightMap: UIViewRepresentable {
             guard UIApplication.shared.applicationState == .active,
                   surface.window != nil, map.bounds.width > 0, map.bounds.height > 0 else { return }
             if installedStreetView != parent.streetView {
+                let changingExistingMode = installedStreetView != nil
                 installedStreetView = parent.streetView
                 map.preferredConfiguration = MKImageryMapConfiguration(
                     elevationStyle: parent.streetView ? .flat : .realistic)
                 // Reinstall on configuration changes: MapKit may rebuild its
                 // overlay renderer when switching between flat and 3D terrain.
                 nativeAlong = -.infinity
-                invalidateTracking()
+                invalidateTracking(preservingCameraAssistance: changingExistingMode)
             }
             if parent.streetView {
                 synchronizeNativeRoute(on: map)

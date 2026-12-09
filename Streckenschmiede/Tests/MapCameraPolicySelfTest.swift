@@ -407,6 +407,57 @@ enum MapCameraPolicySelfTest {
             mapCameraExpect(abs(a.distance - 112) < 0.001 && a.pitch == 55, "invalid projection")
             print("BX-024 effective camera policy: 8000 assertions passed")
         }
+        // BX-024: retain scalar assistance only on a native map mode change.
+        // Invalidation of native tracking itself is still mandatory.
+        do {
+            for dt in [1.0/120, 1.0/60, 1.0/30, 0.1] {
+                for nominal in [60.0, 112, 1000, 12000] {
+                    for pressure in [true, false] {
+                        var c = IndoorCameraSaturationPolicy()
+                        for _ in 0..<Int(6/dt) {
+                            _ = c.step(nominal: nominal, flat: true, errorFraction: 0.3,
+                                       offsetFraction: 0.9, seconds: dt)
+                        }
+                        let prior = c.distance!
+                        mapCameraExpect(c.pitch == 0, "flat remains flat")
+                        c.invalidateProjectionEvidence()
+                        for _ in 0..<8 {
+                            let a = c.step(nominal: nominal, flat: false, errorFraction: nil,
+                                           offsetFraction: 0, seconds: 0)
+                            mapCameraExpect(a.pitch == 0 && abs(a.distance-prior)<1e-8,
+                                            "mode change and settling preserve scalar assistance")
+                        }
+                        var previous = c.step(nominal: nominal, flat: false,
+                            errorFraction: pressure ? 0.3 : 0, offsetFraction: pressure ? 0.9 : 0, seconds: 0)
+                        for _ in 0..<Int(25/dt) {
+                            let next = c.step(nominal: nominal, flat: false,
+                                errorFraction: pressure ? 0.3 : 0, offsetFraction: pressure ? 0.9 : 0, seconds: dt)
+                            mapCameraExpect(next.pitch >= 0 && next.pitch <= 55, "pitch bounds")
+                            mapCameraExpect(abs(next.pitch-previous.pitch) <= 15*dt+1e-8, "finite pitch slew")
+                            mapCameraExpect(abs(log(next.distance/previous.distance)) <= 0.75*dt+1e-8, "finite zoom slew")
+                            mapCameraExpect(next.distance >= 60 && next.distance <= 12000, "zoom bounds")
+                            previous = next
+                        }
+                        mapCameraExpect(abs(previous.pitch-(pressure ? 20 : 55))<1e-7, "converges")
+                        c.invalidateProjectionEvidence()
+                        let flat = c.step(nominal: nominal, flat: true, errorFraction: nil,
+                                          offsetFraction: 0, seconds: 0)
+                        mapCameraExpect(flat.pitch == 0 && abs(flat.distance-previous.distance)<1e-8, "explicit flat mode")
+                        c = IndoorCameraSaturationPolicy()
+                        let fullReset = c.step(nominal: nominal, flat: false, errorFraction: nil,
+                                               offsetFraction: 0, seconds: 0)
+                        mapCameraExpect(fullReset.pitch == 55 && abs(fullReset.distance-nominal)<1e-8, "full reset stays full")
+                    }
+                }
+            }
+            var p = IndoorCameraSaturationPolicy()
+            _ = p.step(nominal: 112, flat: true, errorFraction: 0.4, offsetFraction: 1, seconds: 0.1)
+            _ = p.step(nominal: 112, flat: true, errorFraction: 0.4, offsetFraction: 1, seconds: 0.1)
+            p.invalidateProjectionEvidence()
+            let first = p.step(nominal: 112, flat: false, errorFraction: 0.4, offsetFraction: 1, seconds: 0.1)
+            mapCameraExpect(abs(first.distance-112)<1e-8, "no old pressure evidence")
+            print("BX-024 camera mode transition regression passed")
+        }
         print("Map camera policy self-test passed")
     }
 }
