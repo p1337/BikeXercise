@@ -303,7 +303,12 @@ struct IndoorWorldView: View {
                 guard !Task.isCancelled, roadElevationTaskID == window.id,
                       fullscreen, running, scenePhase == .active,
                       endpoint == localValhallaEndpoint else { return }
-                if !roadElevation.install(data, for: window) {
+                switch roadElevation.installOutcome(data, for: window) {
+                case .installed:
+                    roadElevationPolicy.installedCoverage()
+                case .noCoverage:
+                    roadElevationPolicy.noCoverage(at: ProcessInfo.processInfo.systemUptime)
+                case .rejected:
                     roadElevationPolicy.failed(at: ProcessInfo.processInfo.systemUptime)
                 }
             } catch {

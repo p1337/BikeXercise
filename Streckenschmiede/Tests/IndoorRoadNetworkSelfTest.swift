@@ -426,17 +426,19 @@ enum IndoorRoadNetworkSelfTest {
         // BX-026: decoded OSM split-way ring, directed bicycle access,
         // full exit path and completion beyond the circle.
         func circleGraph(reverse: Bool = false, missing: Bool = false,
-                         prohibitedLeft: Bool = false) throws -> IndoorRoadNetwork {
+                         prohibitedLeft: Bool = false,
+                         shortIncoming: Bool = false) throws -> IndoorRoadNetwork {
             let positions: [Int: [String: Double]] = [
                 1:["lat":48.0000,"lon":9.0000], 2:["lat":48.0001,"lon":9.00015],
                 3:["lat":48.0002,"lon":9.0000], 4:["lat":48.0001,"lon":8.99985],
                 11:["lat":47.9997,"lon":9.0000], 12:["lat":48.0001,"lon":9.0005],
-                13:["lat":48.0005,"lon":9.0000], 14:["lat":48.0001,"lon":8.9995]]
+                13:["lat":48.0005,"lon":9.0000], 14:["lat":48.0001,"lon":8.9995],
+                15:["lat":47.9999892,"lon":9.0000]]
             func way(_ id: Int, _ nodes: [Int], _ tags: [String: String]) -> [String: Any] {
                 ["id":id, "nodes":nodes, "geometry":nodes.map { positions[$0]! }, "tags":tags]
             }
             let ring = ["highway":"residential", "junction":"roundabout", "oneway":reverse ? "-1" : "yes"]
-            var ways = [way(10,[1,2,3],ring), way(11,[11,1],["highway":"residential"]),
+            var ways = [way(10,[1,2,3],ring), way(11,shortIncoming ? [11,15,1] : [11,1],["highway":"residential"]),
                         way(12,[2,12],["highway":"residential"]), way(13,[3,13],["highway":"residential"]),
                         way(14,[4,14],["highway":"residential","bicycle":prohibitedLeft ? "no" : "yes"])]
             if !missing { ways.append(way(15,[3,4,1],ring)) }
@@ -473,6 +475,19 @@ enum IndoorRoadNetworkSelfTest {
             CLLocationCoordinate2D(latitude:48.0002, longitude:9.0000),
             CLLocationCoordinate2D(latitude:48.0001, longitude:8.99985),
             CLLocationCoordinate2D(latitude:48.0001, longitude:8.9995)]
+        let shortApproach = try circleGraph(shortIncoming:true)
+        let shortJunctions = shortApproach.junctions(on: approachRoute, approachHeading:0)
+        expect(shortJunctions.filter { $0.isRoundabout }.map { $0.id } == [1],
+               "short final OSM edge still proves outside entry")
+        expect(shortJunctions.first(where: { $0.isRoundabout })?.branches[.left]?.roundabout?.nodeIDs == [1,2,3,4,14],
+               "short entry keeps complete selected arc")
+        let shortInside = shortApproach.junctions(on:Array(approachRoute.dropFirst(2)), approachHeading:-45)
+        expect(!shortInside.contains { [Int64(2),3,4].contains($0.id) },
+               "short-entry fix never opens internal ring decisions")
+        let shortIncomplete = try circleGraph(missing:true,shortIncoming:true)
+        expect(shortIncomplete.junctions(on:approachRoute,approachHeading:0).contains {
+            $0.id == 1 && $0.isRoundabout && $0.allBranches.isEmpty
+        }, "short entry on incomplete graph stays unconfirmed")
         let ringJunctions = circle.junctions(on: approachRoute, approachHeading: 0)
         expect(ringJunctions.filter { $0.isRoundabout }.map { $0.id } == [1],
                "only directed outside entry becomes a ring junction")

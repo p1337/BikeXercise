@@ -948,12 +948,8 @@ struct IndoorRoadNetwork {
             if (outgoing[id] ?? []).contains(where: { $0.roundabout }) ||
                 incomingEdges.contains(where: { $0.1 }) {
                 guard ahead >= 0.5, position.error <= 0.75 else { continue }
-                let nearBefore = point(at: ahead - min(3, ahead))
-                let q = local(nearBefore, relativeTo: junction)
                 let m = local(matched, relativeTo: junction)
-                let travel = (m.0 - q.0, m.1 - q.1)
-                let travelLength = hypot(travel.0, travel.1)
-                guard travelLength >= 0.5, hypot(m.0, m.1) <= 0.75 else { continue }
+                guard hypot(m.0, m.1) <= 0.75 else { continue }
                 var matchedIncoming: [Int64: Bool] = [:]
                 var ambiguous = false
                 for (neighbor, ring) in incomingEdges {
@@ -961,6 +957,13 @@ struct IndoorRoadNetwork {
                     let p = local(origin, relativeTo: junction)
                     let length = hypot(p.0, p.1)
                     guard length >= 0.3 else { continue }
+                    // Measure on this directed edge, including short final OSM segments.
+                    let probe = min(3, ahead, length)
+                    guard probe >= 0.5 else { continue }
+                    let q = local(point(at: ahead - probe), relativeTo: junction)
+                    let travel = (m.0 - q.0, m.1 - q.1)
+                    let travelLength = hypot(travel.0, travel.1)
+                    guard travelLength >= 0.5 else { continue }
                     let ux = p.0 / length, uy = p.1 / length
                     let projection = q.0 * ux + q.1 * uy
                     let lateral = abs(q.0 * uy - q.1 * ux)

@@ -125,7 +125,8 @@ struct RoadElevationWindowState {
     mutating func cancelPending() { pending = nil }
 
     /// At most one active request; 30 m spacing and 1.8 km forward window.
-    /// A returned null is cached as unavailable; it must not trigger 30 Hz retries.
+    /// Individual nulls in a partially covered reply are cached. An entirely
+    /// empty window remains retryable under the session request backoff.
     mutating func nextWindow(at position: Double) -> RoadElevationWindow? {
         guard pending == nil, position.isFinite, let total = distances.last,
               position >= 0, position <= total else { return nil }
@@ -142,15 +143,22 @@ struct RoadElevationWindowState {
         let id=UUID();pending=id
         return .init(revision:revision,id:id,stations:stations)
     }
+    enum InstallOutcome: Equatable { case installed, noCoverage, rejected }
     @discardableResult
     mutating func install(_ data: Data, for request: RoadElevationWindow) -> Bool {
-        guard request.revision == revision, pending == request.id else { return false }
+        installOutcome(data, for: request) == .installed
+    }
+    mutating func installOutcome(_ data: Data, for request: RoadElevationWindow) -> InstallOutcome {
+        guard request.revision == revision, pending == request.id else { return .rejected }
         pending = nil
-        guard let heights = request.decode(data) else { return false }
+        guard let heights = request.decode(data) else { return .rejected }
+        // A valid 200 response may contain only nulls during DEM unavailability.
+        // Keep those stations retryable, without removing existing known heights.
+        guard heights.contains(where: { $0 != nil }) else { return .noCoverage }
         for (station, height) in zip(request.stations,heights) {
             values[station.meters] = height.map(Height.known) ?? .unavailable
         }
-        return true
+        return .installed
     }
     mutating func fail(_ request: RoadElevationWindow) {
         if request.revision == revision && pending == request.id { pending = nil }
@@ -173,6 +181,7 @@ struct RoadElevationWindowState {
 struct RoadElevationRequestPolicy {
     private(set) var nextAllowed: Double = 0
     private(set) var disabled = false
+    private(set) var consecutiveEmptyWindows = 0
     func canRequest(at uptime: Double) -> Bool {
         uptime.isFinite && uptime >= nextAllowed && !disabled
     }
@@ -189,7 +198,17 @@ struct RoadElevationRequestPolicy {
         let delay = status == 429 ? max(300, retryAfter.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0) : 90
         nextAllowed = max(nextAllowed, uptime + delay)
     }
-    mutating func resetProvider() { disabled = false } // retain time limit
+    mutating func noCoverage(at uptime: Double) {
+        guard uptime.isFinite else { return }
+        consecutiveEmptyWindows = min(4, consecutiveEmptyWindows + 1)
+        let delay = [300.0,600.0,1200.0,1800.0][consecutiveEmptyWindows-1]
+        nextAllowed = max(nextAllowed, uptime + delay)
+    }
+    mutating func installedCoverage() { consecutiveEmptyWindows = 0 }
+    mutating func resetProvider() {
+        disabled = false
+        consecutiveEmptyWindows = 0 // retain time limit
+    }
 }
 
 /// Keep the request on the configured HTTPS routing server and path prefix.

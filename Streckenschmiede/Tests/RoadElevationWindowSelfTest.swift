@@ -113,6 +113,45 @@ struct RoadElevationWindowSelfTest {
         expect(grade(rolling,3000)==nil,"unknown height is nil")
         expect(grade(state,170)==nil,"branch has no stale grade")
         expect(grade(rolling,1799) != nil,"known boundary before missing section")
+        var empty=RoadElevationWindowState(), emptyPolicy=RoadElevationRequestPolicy()
+        expect(empty.replace(points:[p(0),p(0.001)],distances:[0,80]),"empty recovery route")
+        let e1=empty.nextWindow(at:0)!
+        let nils=[Double?](repeating:nil,count:e1.stations.count)
+        expect(emptyPolicy.reserve(at:100),"initial coverage request")
+        expect(empty.installOutcome(reply(e1,heights:nils),for:e1) == .noCoverage,"all-null reply stays retryable")
+        emptyPolicy.noCoverage(at:100)
+        expect(empty.needsCoverage(at:0),"empty reply not permanently cached")
+        expect(empty.observations(at:40).allSatisfy{$0.elevation == nil},"no fabricated height")
+        expect(!emptyPolicy.canRequest(at:399.9) && emptyPolicy.reserve(at:400),"five minute retry")
+        let e2=empty.nextWindow(at:0)!
+        expect(empty.installOutcome(reply(e2,heights:nils),for:e2) == .noCoverage,"second empty")
+        emptyPolicy.noCoverage(at:400)
+        expect(!emptyPolicy.canRequest(at:999) && emptyPolicy.reserve(at:1000),"ten minute retry")
+        let e3=empty.nextWindow(at:0)!
+        var mixed=e3.stations.map{Optional(100+$0.meters*0.05)}; mixed[1]=nil
+        expect(empty.installOutcome(reply(e3,heights:mixed),for:e3) == .installed,"recovered DEM")
+        emptyPolicy.installedCoverage()
+        expect(emptyPolicy.consecutiveEmptyWindows == 0 && !empty.needsCoverage(at:0),"partial null cached, backoff reset")
+        expect(empty.observations(at:30).first(where:{$0.meters==30})?.elevation == nil,"gap stays unknown")
+        expect(empty.replace(points:[p(0),p(0.001),p(0.002)],distances:[0,80,150]),"extend recovered route")
+        let e4=empty.nextWindow(at:80)!
+        expect(empty.installOutcome(reply(e4,heights:Array(repeating:nil,count:e4.stations.count)),for:e4) == .noCoverage,"empty tail retryable")
+        expect(empty.observations(at:60).contains{$0.meters==60 && $0.elevation==103},"existing valid height retained")
+        let e5=empty.nextWindow(at:80)!
+        expect(empty.installOutcome(reply(e5,id:UUID()),for:e5) == .rejected,"wrong echo remains rejected")
+        let e6=empty.nextWindow(at:80)!
+        expect(empty.replace(points:[p(0),p(0.003)],distances:[0,180]),"diverge before response")
+        expect(empty.installOutcome(reply(e6,heights:Array(repeating:nil,count:e6.stations.count)),for:e6) == .rejected,"stale empty rejected")
+        for (index,delay) in [300.0,600,1200,1800,1800].enumerated() {
+            let time=10000+Double(index)*2000
+            emptyPolicy.noCoverage(at:time)
+            expect(emptyPolicy.nextAllowed==time+delay,"bounded empty retry delay")
+        }
+        emptyPolicy.failed(at:30000,status:429,retryAfter:7200)
+        emptyPolicy.noCoverage(at:30001)
+        expect(emptyPolicy.nextAllowed==37200,"empty reply does not shorten server throttle")
+        emptyPolicy.resetProvider()
+        expect(emptyPolicy.consecutiveEmptyWindows==0 && !emptyPolicy.canRequest(at:37199),"reset retains throttle")
         var throttle=RoadElevationRequestPolicy()
         expect(throttle.reserve(at:100),"first request")
         expect(!throttle.reserve(at:129.9),"no early repeated request")
