@@ -147,6 +147,88 @@ struct BikeSensorConfiguration: Codable, Equatable {
     }
 }
 
+/// One virtual chainring and a cassette ordered from the lightest to the
+/// heaviest gear. The reference cassette is a model, never a measurement of
+/// an existing bicycle. Stored custom teeth survive changes to the simple
+/// gear count even while the standard progression is selected.
+struct BikeGearing: Codable, Equatable {
+    static let gearCountRange = 2...64
+    static let chainringTeethRange = 10...100
+    static let sprocketTeethRange = 8...100
+    static let referenceChainringTeeth = 40
+    static let referenceSprocketTeeth = [48, 40, 34, 28, 24, 21, 18, 15, 13, 11]
+    static let standard = BikeGearing()
+
+    var gearCount: Int
+    var usesCustomToothCounts: Bool
+    var chainringTeeth: Int
+    var sprocketTeeth: [Int]
+
+    init(gearCount: Int = 10, usesCustomToothCounts: Bool = false,
+         chainringTeeth: Int = BikeGearing.referenceChainringTeeth,
+         sprocketTeeth: [Int] = BikeGearing.referenceSprocketTeeth) {
+        self.gearCount = gearCount
+        self.usesCustomToothCounts = usesCustomToothCounts
+        self.chainringTeeth = chainringTeeth
+        self.sprocketTeeth = sprocketTeeth
+    }
+
+    var validationMessage: String? {
+        guard Self.gearCountRange.contains(gearCount) else {
+            return "Bitte zwischen 2 und 64 Gängen wählen."
+        }
+        guard Self.chainringTeethRange.contains(chainringTeeth) else {
+            return "Kettenblatt: Bitte eine ganze Zähnezahl zwischen 10 und 100 eingeben."
+        }
+        guard Self.gearCountRange.contains(sprocketTeeth.count) else {
+            return "Die eigene Kassette benötigt 2 bis 64 Ritzel."
+        }
+        for (index, teeth) in sprocketTeeth.enumerated() {
+            guard Self.sprocketTeethRange.contains(teeth) else {
+                return "Ritzel \(index + 1): Bitte eine ganze Zähnezahl zwischen 8 und 100 eingeben."
+            }
+            if index > 0, sprocketTeeth[index - 1] <= teeth {
+                return "Ritzel \(index + 1) muss weniger Zähne als Ritzel \(index) haben. Gang 1 beginnt mit dem größten Ritzel."
+            }
+        }
+        guard !usesCustomToothCounts || sprocketTeeth.count == gearCount else {
+            return "Die eigene Kassette hat \(sprocketTeeth.count) Ritzel, gewählt sind \(gearCount) Gänge. Bitte die Anzahl abgleichen."
+        }
+        return nil
+    }
+
+    var isValid: Bool { validationMessage == nil }
+
+    /// Simple count changes deliberately select the standard progression;
+    /// they never resize, overwrite or invent the saved custom tooth list.
+    @discardableResult
+    mutating func selectGearCount(_ count: Int) -> Bool {
+        guard Self.gearCountRange.contains(count) else { return false }
+        if count != gearCount {
+            gearCount = count
+            usesCustomToothCounts = false
+        }
+        return true
+    }
+
+    var resolvedRatios: [Double] {
+        guard isValid else { return Self.standard.resolvedRatios }
+        if usesCustomToothCounts {
+            return sprocketTeeth.map { Double(chainringTeeth) / Double($0) }
+        }
+        let reference = Self.referenceSprocketTeeth.map {
+            Double(Self.referenceChainringTeeth) / Double($0)
+        }
+        if gearCount == reference.count { return reference }
+        let low = reference[0], high = reference[reference.count - 1]
+        // Other counts are an explicit mathematical standard progression,
+        // not an invented physical cassette with rounded tooth counts.
+        return (0..<gearCount).map {
+            low * pow(high / low, Double($0) / Double(gearCount - 1))
+        }
+    }
+}
+
 struct BikeProfile: Codable, Equatable, Identifiable {
     static let minimumWheelDiameterMillimeters = 250.0
     static let maximumWheelDiameterMillimeters = 900.0
@@ -164,6 +246,7 @@ struct BikeProfile: Codable, Equatable, Identifiable {
     // Optional values keep all existing v1 profiles decodable.
     var setupNotes: String?
     var bikeWeightKilograms: Double?
+    var gearing: BikeGearing?
     let createdAt: Date
     var updatedAt: Date
 
@@ -176,6 +259,7 @@ struct BikeProfile: Codable, Equatable, Identifiable {
         sensorConfiguration: BikeSensorConfiguration? = nil,
         setupNotes: String? = nil,
         bikeWeightKilograms: Double? = nil,
+        gearing: BikeGearing? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -187,6 +271,7 @@ struct BikeProfile: Codable, Equatable, Identifiable {
         self.sensorConfiguration = sensorConfiguration
         self.setupNotes = setupNotes
         self.bikeWeightKilograms = bikeWeightKilograms
+        self.gearing = gearing
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -207,6 +292,11 @@ struct BikeProfile: Codable, Equatable, Identifiable {
         wheelDiameterMillimeters / 25.4
     }
 
+    var effectiveGearing: BikeGearing {
+        guard let gearing, gearing.isValid else { return .standard }
+        return gearing
+    }
+
     var isValid: Bool {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !cleanName.isEmpty
@@ -218,6 +308,7 @@ struct BikeProfile: Codable, Equatable, Identifiable {
             && (sensorConfiguration?.isValid ?? true)
             && (setupNotes.map { $0.count <= 2000 } ?? true)
             && (bikeWeightKilograms.map { $0.isFinite && (2...100).contains($0) } ?? true)
+            && (gearing?.isValid ?? true)
             && createdAt.timeIntervalSince1970.isFinite
             && updatedAt.timeIntervalSince1970.isFinite
     }

@@ -358,6 +358,7 @@ enum ClickGearError: Error, Equatable {
     case rateLimited
     case boundary
     case staleAcknowledgement
+    case invalidEvidence
 }
 
 struct ClickGearConfiguration: Codable, Equatable, Sendable {
@@ -424,6 +425,7 @@ struct ClickGearIntent: Equatable, Sendable {
 
 enum ClickGearEvidence: String, Codable, Sendable {
     case trainerCoreAccepted
+    case softwareSelection
 }
 
 // This state machine only emits a gear intent. It has no BLE dependency and
@@ -431,6 +433,7 @@ enum ClickGearEvidence: String, Codable, Sendable {
 struct ClickGearEngine: Sendable {
     let configuration: ClickGearConfiguration
     private(set) var acceptedGear: Int?
+    private(set) var acceptedEvidence: ClickGearEvidence?
     private(set) var pending: ClickGearIntent?
     private var lastAcceptedAt: TimeInterval?
 
@@ -452,21 +455,41 @@ struct ClickGearEngine: Sendable {
     ) throws -> ClickGearIntent {
         guard trainerOwnerAvailable else { throw ClickGearError.noTrainerOwner }
         guard pending == nil else { throw ClickGearError.busy }
+        guard now.isFinite else { throw ClickGearError.invalidTiming }
         if let lastAcceptedAt, now - lastAcceptedAt < configuration.shiftInterval {
             throw ClickGearError.rateLimited
         }
+        let intent = try makeIntent(direction)
+        pending = intent
+        return intent
+    }
+
+    // A local gear preselection is not a trainer command or acknowledgement.
+    // Its caller owns input repeat timing; the physical command path above keeps
+    // its separate ownership, rate-limit and matching-acknowledgement checks.
+    mutating func selectSoftwareGear(
+        _ direction: ClickShiftDirection,
+        at now: TimeInterval
+    ) throws -> ClickGearIntent {
+        guard pending == nil else { throw ClickGearError.busy }
+        guard now.isFinite else { throw ClickGearError.invalidTiming }
+        let intent = try makeIntent(direction)
+        acceptedGear = intent.gear
+        acceptedEvidence = .softwareSelection
+        return intent
+    }
+
+    private func makeIntent(_ direction: ClickShiftDirection) throws -> ClickGearIntent {
         let gear = (acceptedGear ?? configuration.startGear) + direction.rawValue
         guard (1...configuration.count).contains(gear) else {
             throw ClickGearError.boundary
         }
-        let intent = ClickGearIntent(
+        return ClickGearIntent(
             id: UUID(),
             gear: gear,
             ratio: configuration.ratios[gear - 1],
             direction: direction
         )
-        pending = intent
-        return intent
     }
 
     mutating func acknowledge(
@@ -475,7 +498,10 @@ struct ClickGearEngine: Sendable {
         at now: TimeInterval
     ) throws {
         guard pending == intent else { throw ClickGearError.staleAcknowledgement }
+        guard evidence == .trainerCoreAccepted else { throw ClickGearError.invalidEvidence }
+        guard now.isFinite else { throw ClickGearError.invalidTiming }
         acceptedGear = intent.gear
+        acceptedEvidence = evidence
         lastAcceptedAt = now
         pending = nil
     }

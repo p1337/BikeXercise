@@ -168,6 +168,12 @@ struct IndoorWorldView: View {
     @State private var speedDragHapticValue: Int?
     @State private var powerHUDWatts: Int? = nil
     @State private var powerHUDRevision = 0
+    @State private var gearControl: IndoorGearControl?
+    @State private var gearHUD: String?
+    @State private var gearHUDRevision = 0
+    @State private var gearDragOffset: CGFloat = 0
+    @State private var gearDragDirection: ClickShiftDirection?
+    @GestureState private var gearDragActive = false
     @State private var chaseDistance = 28.0
     @State private var cameraHeading: Double?
     @State private var cameraAngularVelocity = 0.0
@@ -472,6 +478,7 @@ struct IndoorWorldView: View {
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
                     let rider = try? RiderProfileStore.load()
                     let bike = try? BikeProfileStore.load()
+                    configureGearSelection(bike?.activeProfile?.effectiveGearing ?? .standard)
                     let resolution = bike.flatMap { store in
                         rider?.resolvedMass(bikeWeight: store.activeProfile?.bikeWeightKilograms)
                     }
@@ -516,6 +523,8 @@ struct IndoorWorldView: View {
         }
         .navigationTitle(mode.rawValue)
         .fullScreenCover(isPresented: $fullscreen, onDismiss: {
+            cancelGearInputs()
+            gearHUD = nil
             cancelRoadElevationTask()
             running = false
             powerHUDWatts = nil
@@ -558,6 +567,10 @@ struct IndoorWorldView: View {
         }
         .onReceive(tick) { _ in
             let now = Date()
+            if fullscreen, running, !demo, scenePhase == .active,
+               let step = gearControl?.poll(at: ProcessInfo.processInfo.systemUptime) {
+                showGearFeedback(step)
+            }
             advance(now: now)
             recordLibraryTraining(now: now)
         }
@@ -567,7 +580,11 @@ struct IndoorWorldView: View {
             syncRoadElevationGeometry()
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { cancelRoadElevationTask(); return }
+            guard phase == .active else {
+                cancelRoadElevationTask()
+                cancelGearInputs()
+                return
+            }
             // A scene transition resets presentation, never the active ride.
             lastTickUptime = ProcessInfo.processInfo.systemUptime
             if fullscreen, mode != .video {
@@ -580,26 +597,21 @@ struct IndoorWorldView: View {
                 cameraResumeRevision &+= 1
             }
         }
-        .onReceive(sensors.indoorClickEvents) { button in
-            guard fullscreen else { return }
-            if mode == .video {
-                switch button {
-                case .minus: pressDemo(.minus)
-                case .plus: pressDemo(.plus)
-                default: break
-                }
-                return
-            }
-            switch button {
-            case .left, .z: pressDemo(.left)
-            case .right, .a: pressDemo(.right)
-            case .up: pressDemo(.straight)
-            case .down: pressDemo(.uTurn)
-            case .y: pressDemo(.zoomIn)
-            case .b: pressDemo(.zoomOut)
-            case .minus: pressDemo(.minus)
-            case .plus: pressDemo(.plus)
-            }
+        .onReceive(sensors.indoorClickInputs) { input in
+            handleIndoorClick(input)
+        }
+        .onReceive(sensors.indoorClickInvalidations) { _ in cancelGearInputs() }
+        .onChange(of: sensors.trainerDeviceID) { _, _ in cancelGearInputs() }
+        .onChange(of: running) { _, active in
+            if !active { cancelGearInputs() }
+        }
+        .onChange(of: demo) { _, _ in
+            cancelGearInputs()
+            powerHUDWatts = nil
+            gearHUD = nil
+        }
+        .onChange(of: gearDragActive) { _, active in
+            if !active { releaseGearDrag() }
         }
         .onChange(of: visualMode) { _, _ in
             resetPanoramaBuffer()
@@ -609,6 +621,7 @@ struct IndoorWorldView: View {
             positionPicker.cancel()
             routeQueryDebounce?.cancel()
             if !fullscreen {
+                cancelGearInputs()
                 finishLibraryTraining()
                 stopLocalRoadTasks()
                 running = false
@@ -1221,6 +1234,27 @@ struct IndoorWorldView: View {
                     do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
                     guard !Task.isCancelled else { return }
                     withAnimation(.easeOut(duration: 0.25)) { powerHUDWatts = nil }
+                }
+                .overlay {
+                    if let gearHUD, !demo {
+                        VStack(spacing: 4) {
+                            Text(gearHUD).font(.title2.bold())
+                            Text("Gang \(gearControl?.selectedGear ?? 1)/\(gearControl?.count ?? 10) · Vorwahl")
+                                .font(.subheadline.monospacedDigit())
+                        }
+                        .foregroundStyle(.white)
+                        .padding(18)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 20))
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .task(id: gearHUDRevision) {
+                    guard gearHUD != nil else { return }
+                    do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { gearHUD = nil }
                 }
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
@@ -2421,19 +2455,84 @@ struct IndoorWorldView: View {
         }
     }
 
-    private func activateManualPower() {
-        guard !demo else { return }
-        // End the measured training before switching to virtual watts.
-        finishLibraryTraining()
-        if let watts = currentPowerWatts, watts.isFinite {
-            demoWatts = min(1000, max(0, (watts / 25).rounded() * 25))
+    private func configureGearSelection(_ gearing: BikeGearing) {
+        cancelGearInputs()
+        gearControl = try? IndoorGearControl(ratios: gearing.resolvedRatios,
+            selectedGear: max(1, (gearing.gearCount + 1) / 2))
+        gearHUD = nil
+    }
+
+    private func cancelGearInputs() {
+        gearControl?.cancelAll()
+        gearDragDirection = nil
+        gearDragOffset = 0
+    }
+
+    private func showGearFeedback(_ step: IndoorGearControl.Step) {
+        let count = step.sequenceSteps
+        let direction = step.direction == .down ? "runter" : "hoch"
+        withAnimation(.easeOut(duration: 0.08)) {
+            gearHUD = "\(count) \(count == 1 ? "Gang" : "Gänge") \(direction)"
         }
-        demo = true
-        currentPowerWatts = demoWatts
+        gearHUDRevision &+= 1
+        RideHaptics.speedStep(increasing: step.direction == .up)
+    }
+
+    private func handleIndoorClick(_ input: IndoorClickInput) {
+        guard fullscreen, scenePhase == .active else { return }
+        let conflicting = input.pressed.contains(.minus) && input.pressed.contains(.plus)
+        if conflicting, !demo { cancelGearInputs() }
+        for event in input.events {
+            if event.button == .minus || event.button == .plus {
+                if demo {
+                    if event.phase == .down { powerButton(event.button == .plus ? .plus : .minus) }
+                } else if running, !conflicting {
+                    let source = "click:\(input.controllerID):\(input.sessionID):\(event.button.rawValue)"
+                    switch event.phase {
+                    case .down:
+                        if let step = gearControl?.handle(source: source,
+                            direction: event.button == .minus ? .down : .up, at: input.uptime) {
+                            showGearFeedback(step)
+                        }
+                    case .up:
+                        _ = gearControl?.handle(source: source, direction: nil, at: input.uptime)
+                    case .longPress: break // Generated on release, never another shift.
+                    }
+                }
+                continue
+            }
+            guard event.phase == .down, mode != .video else { continue }
+            switch event.button {
+            case .left, .z: pressDemo(.left)
+            case .right, .a: pressDemo(.right)
+            case .up: pressDemo(.straight)
+            case .down: pressDemo(.uTurn)
+            case .y: pressDemo(.zoomIn)
+            case .b: pressDemo(.zoomOut)
+            case .minus, .plus: break
+            }
+        }
+    }
+
+    private func shiftGearOnce(_ direction: ClickShiftDirection) {
+        guard fullscreen, running, !demo, scenePhase == .active else { return }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if let step = gearControl?.handle(source: "screen-step", direction: direction, at: uptime) {
+            showGearFeedback(step)
+        }
+        _ = gearControl?.handle(source: "screen-step", direction: nil, at: uptime)
+    }
+
+    private func releaseGearDrag() {
+        _ = gearControl?.handle(source: "screen-drag", direction: nil,
+                                at: ProcessInfo.processInfo.systemUptime)
+        gearDragDirection = nil
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) { gearDragOffset = 0 }
     }
 
     private func changeRidePower(by delta: Double) {
-        activateManualPower()
+        // A watt adjustment must never implicitly end a measured ride.
+        guard demo else { return }
         demoWatts = min(1000, max(0, demoWatts + delta))
         currentPowerWatts = demoWatts
     }
@@ -2446,12 +2545,16 @@ struct IndoorWorldView: View {
     }
 
     private func powerButton(_ key: DemoKey) {
-        let wasManual = demo
+        guard key == .minus || key == .plus else { return }
+        guard demo else {
+            shiftGearOnce(key == .minus ? .down : .up)
+            return
+        }
         let old = demoWatts
         changeRidePower(by: key == .plus ? 25 : -25)
         showPowerHUD()
         RideHaptics.speedStep(increasing: key == .plus)
-        if !wasManual || old != demoWatts {
+        if old != demoWatts {
             flashControl(key, completed: true)
         }
     }
@@ -2474,27 +2577,16 @@ struct IndoorWorldView: View {
     }
 
     private func pressDemo(_ key: DemoKey) {
-        // A single immediate input haptic for every non-power action,
-        // including boundaries and rejected turns. Power has its own haptic.
-        if key != .minus && key != .plus || detourSide != nil { RideHaptics.tap() }
+        // Plus/minus belong to power (demo) or gears (measured ride), even
+        // while choosing a detour. Its explicit confirm/cancel buttons remain.
+        if key == .minus || key == .plus { powerButton(key); return }
+        RideHaptics.tap()
         switch key {
         case .left: signalTurn(-90)
         case .right: signalTurn(90)
         case .straight: signalTurn(0)
         case .uTurn: manualUTurn()
-        case .minus:
-            if detourSide != nil { cancelDetourSelection() }
-            else {
-                powerButton(.minus)
-            }
-            return
-        case .plus:
-            if detourSide != nil {
-                if !detourLoading, detourChoices.indices.contains(detourSelection) { confirmDetourSelection() }
-            } else {
-                powerButton(.plus)
-            }
-            return
+        case .minus, .plus: return
         case .zoomIn:
             let old = chaseDistance
             chaseDistance = max(12, chaseDistance * 0.8)
@@ -2562,9 +2654,8 @@ struct IndoorWorldView: View {
                     if abs(event.translation.width) > 5 || abs(event.translation.height) > 10 {
                         speedDragMoved = true
                     }
-                    guard speedDragMoved, let origin = speedDragOrigin else { return }
+                    guard demo, speedDragMoved, let origin = speedDragOrigin else { return }
                     speedDragOffset = min(22, max(-22, event.translation.width * 0.22))
-                    activateManualPower()
                     demoWatts = min(1000, max(0, origin + (Double(event.translation.width) / 12).rounded() * 25))
                     currentPowerWatts = demoWatts
                     let next = Int(demoWatts.rounded())
@@ -2584,7 +2675,7 @@ struct IndoorWorldView: View {
                     }
                 })
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(demo ? "Geschwindigkeit, Demo-Watt, Pause und Weiter" : "Geschwindigkeit, Pause und Weiter")
+            .accessibilityLabel(demo ? "Geschwindigkeit, Demo-Watt, Pause und Weiter" : "Geschwindigkeit, Gangvorwahl, Pause und Weiter")
             .accessibilityValue(String(format: "%.0f km/h, %@", speed, running ? "Fahrt läuft" : "Pausiert"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { RideHaptics.tap(); toggleRidePlayback() }
@@ -2597,11 +2688,68 @@ struct IndoorWorldView: View {
             }
     }
 
-    private var speedControlButtons: some View {
-        HStack(spacing: 12) {
-            demoKey(.minus, symbol: "tortoise.fill", label: "25 Watt weniger", powerOnly: true)
-            demoKey(.plus, symbol: "hare.fill", label: "25 Watt mehr", powerOnly: true)
+    @ViewBuilder private var speedControlButtons: some View {
+        if demo {
+            HStack(spacing: 12) {
+                demoKey(.minus, symbol: "tortoise.fill", label: "25 Watt weniger", powerOnly: true)
+                demoKey(.plus, symbol: "hare.fill", label: "25 Watt mehr", powerOnly: true)
+            }
+        } else {
+            cassetteControl
         }
+    }
+
+    private var cassetteControl: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 12) {
+                Image(systemName: "chevron.left").font(.caption.bold())
+                HStack(spacing: 6) {
+                    Image(systemName: "gearshape.fill").font(.title2)
+                    Text("\(gearControl?.selectedGear ?? 1)/\(gearControl?.count ?? 10)")
+                        .font(.headline.monospacedDigit())
+                }.offset(x: gearDragOffset)
+                Image(systemName: "chevron.right").font(.caption.bold())
+            }
+            .foregroundStyle(.orange)
+            .frame(width: 156, height: 48)
+            .modifier(RideGlyphContrast())
+            .modifier(RideClearGlass(shape: Capsule(), interactive: true))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($gearDragActive) { _, active, _ in active = true }
+                .onChanged { event in
+                    guard running, !demo, scenePhase == .active else { return }
+                    let x = event.translation.width
+                    gearDragOffset = min(20, max(-20, x * 0.4))
+                    let direction: ClickShiftDirection?
+                    if x < -14 { direction = .down }
+                    else if x > 14 { direction = .up }
+                    else if abs(x) < 8 { direction = nil }
+                    else { direction = gearDragDirection }
+                    guard direction != gearDragDirection else { return }
+                    gearDragDirection = direction
+                    if let step = gearControl?.handle(source: "screen-drag", direction: direction,
+                        at: ProcessInfo.processInfo.systemUptime) {
+                        showGearFeedback(step)
+                    }
+                }
+                .onEnded { _ in releaseGearDrag() })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Gangvorwahl")
+            .accessibilityValue("Gang \(gearControl?.selectedGear ?? 1) von \(gearControl?.count ?? 10)")
+            .accessibilityHint("Links leichter, rechts schwerer. Der Trainerwiderstand ist noch nicht gekoppelt.")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: shiftGearOnce(.up)
+                case .decrement: shiftGearOnce(.down)
+                @unknown default: break
+                }
+            }
+            Text("Vorwahl · Trainerlast nicht gekoppelt")
+                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.8))
+                .frame(width: 156).multilineTextAlignment(.center)
+        }
+        .opacity(running ? 1 : 0.55)
     }
 
     private var demoControls: some View {

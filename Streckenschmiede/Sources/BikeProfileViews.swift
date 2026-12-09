@@ -346,6 +346,13 @@ private struct BikeProfileEditorView: View {
     @State private var wheelDiameterMillimeters: Double
     @State private var setupNotes: String
     @State private var bikeWeightText: String
+    @AppStorage("bikeConfigurationProSettings") private var proSettings = false
+    @State private var gearCount: Int
+    @State private var usesCustomToothCounts: Bool
+    @State private var chainringTeethText: String
+    @State private var sprocketTeethTexts: [String]
+    @State private var gearingEdited = false
+    @State private var gearingNotice: String?
     @State private var photoJPEG: Data?
     @State private var photoSelection: PhotosPickerItem?
     @State private var showingCamera = false
@@ -360,6 +367,11 @@ private struct BikeProfileEditorView: View {
         existingProfile = profile
         _setupNotes = State(initialValue: profile?.setupNotes ?? "")
         _bikeWeightText = State(initialValue: profile?.bikeWeightKilograms.map { String(format: "%.1f", $0) } ?? "")
+        let gearing = profile?.effectiveGearing ?? .standard
+        _gearCount = State(initialValue: gearing.gearCount)
+        _usesCustomToothCounts = State(initialValue: gearing.usesCustomToothCounts)
+        _chainringTeethText = State(initialValue: String(gearing.chainringTeeth))
+        _sprocketTeethTexts = State(initialValue: gearing.sprocketTeeth.map { String($0) })
         let initialKind = profile?.kind ?? .gravel
         _name = State(initialValue: profile?.name ?? "")
         _kind = State(initialValue: initialKind)
@@ -461,6 +473,8 @@ private struct BikeProfileEditorView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+
+            gearingSection
 
             Section("Radgröße – warum und wie messen?") {
                 Text("Für einen Rad-Geschwindigkeitssensor benötigt BikeXercise die Strecke pro Radumdrehung. Daraus berechnet die App Tempo und Distanz. Die Zollangabe oder das ETRTO-Maß auf dem Reifen allein ist nicht der tatsächliche Abrollumfang.")
@@ -643,6 +657,150 @@ private struct BikeProfileEditorView: View {
             .tint(abs(wheelDiameterMillimeters - value) < 0.5 ? .orange : .secondary)
     }
 
+    private var gearingSection: some View {
+        Section("Virtuelle Schaltung") {
+            Stepper("\(gearCount) Gänge", value: Binding(
+                get: { gearCount },
+                set: { count in
+                    guard count != gearCount else { return }
+                    gearCount = count
+                    usesCustomToothCounts = false
+                    gearingEdited = true
+                    gearingNotice = "Standardabstufung für \(count) Gänge aktiv. Deine eigene Kassette mit \(sprocketTeethTexts.count) Ritzeln bleibt in den Pro Einstellungen erhalten."
+                }
+            ), in: BikeGearing.gearCountRange)
+            .accessibilityLabel("Anzahl virtueller Gänge")
+
+            LabeledContent("Abstufung", value: usesCustomToothCounts
+                ? "Eigene Kassette"
+                : (gearCount == 10 ? "10-Gang-Referenz" : "Standardabstufung"))
+            if !usesCustomToothCounts {
+                Text(gearCount == 10
+                    ? "Vorbelegte Referenzabstufung. Deine tatsächlichen Zähnezahlen kannst du in den Pro Einstellungen eintragen."
+                    : "Gleichmäßig abgestufte virtuelle Übersetzungen. Dafür werden keine tatsächlichen Ritzelzähne angenommen.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let gearingNotice {
+                Text(gearingNotice).font(.caption).foregroundStyle(.orange)
+            }
+
+            Toggle("Pro Einstellungen", isOn: $proSettings)
+            if proSettings {
+                proGearingRows
+            }
+        }
+    }
+
+    private var proGearingRows: some View {
+        Group {
+            Toggle("Eigene Ritzelzähne verwenden", isOn: Binding(
+                get: { usesCustomToothCounts },
+                set: { enabled in
+                    usesCustomToothCounts = enabled
+                    if enabled { gearCount = sprocketTeethTexts.count }
+                    gearingEdited = true
+                    gearingNotice = enabled
+                        ? "Eigene Kassette mit \(gearCount) Gängen aktiv."
+                        : "Standardabstufung aktiv. Deine eigenen Zähnezahlen bleiben gespeichert."
+                }
+            ))
+            Text("Ritzel-Konfigurator")
+                .font(.subheadline.bold())
+            Text("Gang 1 ist der leichteste Gang mit dem größten Ritzel. Mit jeder höheren Gangnummer wird das Ritzel kleiner. Vorbelegt ist die 40-Zähne-/10-Gang-Referenz; passe sie an dein Fahrrad an. Pro Einstellungen auszublenden verändert deine Werte und die gewählte Abstufung nicht.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("Kettenblatt vorne")
+                Spacer()
+                TextField("Zähne", text: Binding(
+                    get: { chainringTeethText },
+                    set: { chainringTeethText = $0; gearingEdited = true }
+                ))
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 72)
+                .accessibilityLabel("Zähne am vorderen Kettenblatt")
+                Text("Zähne").foregroundStyle(.secondary)
+            }
+            LabeledContent("Eigene Kassette", value: "\(sprocketTeethTexts.count) Ritzel" +
+                (usesCustomToothCounts ? "" : " · inaktiv"))
+            ForEach(sprocketTeethTexts.indices, id: \.self) { index in
+                sprocketRow(index)
+            }
+            if sprocketTeethTexts.count < BikeGearing.gearCountRange.upperBound {
+                Button {
+                    sprocketTeethTexts.append("")
+                    if usesCustomToothCounts { gearCount = sprocketTeethTexts.count }
+                    gearingEdited = true
+                } label: {
+                    Label("Ritzel hinzufügen", systemImage: "plus.circle")
+                }
+            }
+            if let error = gearingDraftError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Text("Kettenblatt: 10–100 Zähne. Ritzel: 8–100 Zähne, ohne doppelte Werte und vom größten zum kleinsten. Die Übersetzung je Gang ist Kettenblatt ÷ Ritzel.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func sprocketRow(_ index: Int) -> some View {
+        HStack {
+            Text("Gang \(index + 1)" + (index == 0 ? " · leicht" :
+                (index == sprocketTeethTexts.count - 1 ? " · schwer" : "")))
+            Spacer()
+            TextField("Zähne", text: Binding(
+                get: { sprocketTeethTexts.indices.contains(index) ? sprocketTeethTexts[index] : "" },
+                set: { value in
+                    guard sprocketTeethTexts.indices.contains(index) else { return }
+                    sprocketTeethTexts[index] = value
+                    gearingEdited = true
+                }
+            ))
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 60)
+            .accessibilityLabel("Ritzel für Gang \(index + 1), Zähne")
+            Text("Zähne").foregroundStyle(.secondary)
+            if sprocketTeethTexts.count > BikeGearing.gearCountRange.lowerBound {
+                Button(role: .destructive) {
+                    guard sprocketTeethTexts.indices.contains(index) else { return }
+                    sprocketTeethTexts.remove(at: index)
+                    if usesCustomToothCounts { gearCount = sprocketTeethTexts.count }
+                    gearingEdited = true
+                } label: {
+                    Image(systemName: "minus.circle")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Ritzel für Gang \(index + 1) entfernen")
+            }
+        }
+    }
+
+    private var gearingDraftError: String? {
+        do { _ = try makeGearingDraft(); return nil }
+        catch { return error.localizedDescription }
+    }
+
+    private func makeGearingDraft() throws -> BikeGearing {
+        guard let chainring = Int(chainringTeethText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw BikeProfileStore.profileError("Kettenblatt: Bitte eine ganze Zähnezahl zwischen 10 und 100 eingeben.")
+        }
+        let sprockets = try sprocketTeethTexts.enumerated().map { index, text -> Int in
+            guard let teeth = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw BikeProfileStore.profileError("Ritzel \(index + 1): Bitte eine ganze Zähnezahl zwischen 8 und 100 eingeben.")
+            }
+            return teeth
+        }
+        let gearing = BikeGearing(gearCount: gearCount, usesCustomToothCounts: usesCustomToothCounts,
+            chainringTeeth: chainring, sprocketTeeth: sprockets)
+        if let message = gearing.validationMessage {
+            throw BikeProfileStore.profileError(message)
+        }
+        return gearing
+    }
+
     private func save() {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()
@@ -681,6 +839,16 @@ private struct BikeProfileEditorView: View {
         profile.photoJPEG = photoJPEG
         profile.setupNotes = notes.isEmpty ? nil : notes
         profile.bikeWeightKilograms = weight
+        // Merely opening the editor or hiding Pro Settings must not persist
+        // assumed gearing or replace a concurrently saved configuration.
+        if gearingEdited {
+            do { profile.gearing = try makeGearingDraft() }
+            catch {
+                proSettings = true
+                validationMessage = error.localizedDescription
+                return
+            }
+        }
         profile.updatedAt = now
         guard profile.isValid else {
             validationMessage = "Bitte einen Namen und einen Radumfang zwischen 785 und 2827 mm eingeben."

@@ -1,5 +1,12 @@
 # BikeXercise – Changelog
 
+## Gangvorwahl und Ritzel-Konfigurator
+
+- Click Plus/Minus verändern in Demo weiterhin die Leistung um 25 Watt. In einer realen Indoor-Fahrt wählen sie den leichteren/schwereren virtuellen Gang; die Fahrt bleibt im realen Modus und die Aufzeichnung läuft weiter. Auch Wischen auf der Geschwindigkeitsanzeige wechselt nicht mehr unbeabsichtigt in Demo.
+- Kassettenanzeige unten rechts mit Gangnummer, links/rechts je ein Schritt und weiteren einzelnen Schritten beim Halten. Loslassen, Pause, Hintergrund und Verbindungswechsel beenden Wiederholungen; kurzes Feedback nennt Anzahl und Endgang. Die Anzeige heißt ausdrücklich „Vorwahl“: Die Kopplung an den physischen Trainerwiderstand ist noch offen.
+- Fahrradkonfiguration mit einfacher Ganganzahl. Ausschließlich unter „Pro Einstellungen“ lassen sich Kettenblatt und die Zähne jedes Ritzels eintragen. Eigene Zähne bleiben beim Ausblenden des Pro-Bereichs und beim Wechsel zur Standardabstufung erhalten. Ungültige, doppelte oder falsch sortierte Zahnwerte werden erklärt und nicht gespeichert.
+- Bestehende Fahrradprofile bleiben lesbar. Reale Messwerte und die wattbasierte Fahrphysik werden durch die Gangvorwahl nicht künstlich verändert. Reale D100-Lastkopplung und iPhone-/Click-Abnahme bleiben offen.
+
 ## BXRCS AppStore: eigener Name auf dem Homescreen
 
 - Browser-Titel BXRCS AppStore; vorgeschlagener Name beim Hinzufügen zum iOS-Homescreen BXRCS Store. Native App heißt weiterhin BikeXercise. Logo, Store-Adresse, Bundle-ID und statischer OTA-Installationslink bleiben unverändert.

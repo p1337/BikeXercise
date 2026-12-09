@@ -30,6 +30,14 @@ struct SensorDeviceSnapshot: Identifiable, Equatable {
     var isConnected: Bool { connectionState == "Verbunden" }
 }
 
+struct IndoorClickInput {
+    let controllerID: UUID
+    let sessionID: UUID
+    let events: [ClickButtonEvent]
+    let pressed: Set<ClickButton>
+    let uptime: TimeInterval
+}
+
 final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     @Published private(set) var status = "Bluetooth wird gestartet"
     @Published private(set) var devices: [SensorDeviceSnapshot] = []
@@ -96,7 +104,11 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var trainerTargetResistance: Double?
     @Published private(set) var trainerTargetPower: Int?
     @Published private(set) var trainerTargetGrade: Double?
-    let indoorClickEvents = PassthroughSubject<ClickButton, Never>()
+    // Keep release edges and the connection identity; down-only events cannot
+    // safely drive a held shifter. These events never send FTMS commands.
+    let indoorClickInputs = PassthroughSubject<IndoorClickInput, Never>()
+    let indoorClickInvalidations = PassthroughSubject<Void, Never>()
+    private var clickInputSessions: [UUID: UUID] = [:]
     @Published private(set) var clickStatus = "Keine Click-Controller verbunden"
 
     var wheelCircumferenceMeters = 2.105
@@ -167,6 +179,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard trainerRecovery.owner == nil, workoutTrainerOwnership.session == nil else { return }
         guard nextID == activeBikeProfileID || canSwitchBikeProfile else { return }
 
+        invalidateIndoorClickInputs()
         applyingBikeConfiguration = true
         defer { applyingBikeConfiguration = false }
         let previous = desiredConnections.union(reconnectIDs())
@@ -524,6 +537,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     // CoreBluetooth may invalidate peripherals without a usable disconnect callback.
     // Preserve the physical-stop incident and pairing preferences, never the old control channel.
     private func invalidateBluetoothTransport() {
+        invalidateIndoorClickInputs()
         trainerAuthorizationGeneration = UUID()
         if let id = trainerDeviceID { clearTrainerSelection(deviceID: id) }
         else { clearTrainerProcedure(); trainerHasControl = false; trainerIsRunning = false }
@@ -660,6 +674,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if trainerDeviceID == id, trainerIsRunning || trainerCommandInFlight {
             trainerControlStatus = "Zuerst den Trainer anhalten und laufende Befehle abwarten"
             return
+        }
+        if records[id]?.isClick == true || trainerDeviceID == id {
+            invalidateIndoorClickInputs()
         }
         desiredConnections.remove(id)
         if bikeBindings != nil {
@@ -943,6 +960,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard peripherals[peripheral.identifier] === peripheral, peripheral.state != .connected else { return }
         updateConnectionState(for: peripheral)
         let id = peripheral.identifier
+        if records[id]?.isClick == true || trainerDeviceID == id {
+            invalidateIndoorClickInputs()
+        }
         revolutionStates.removeValue(forKey: id)
         records[id]?.heartRateBpm = nil
         records[id]?.cadenceRpm = nil
@@ -1383,9 +1403,13 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 accepted = pressed
             }
             var tracker = clickTrackers[id] ?? ClickButtonTracker()
-            let events = tracker.update(accepted, at: ProcessInfo.processInfo.systemUptime)
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let events = tracker.update(accepted, at: uptime)
             clickTrackers[id] = tracker
-            for event in events where event.phase == .down { indoorClickEvents.send(event.button) }
+            let inputSession = clickInputSessions[id] ?? UUID()
+            clickInputSessions[id] = inputSession
+            indoorClickInputs.send(IndoorClickInput(controllerID: id, sessionID: inputSession,
+                events: events, pressed: accepted, uptime: uptime))
             if let event = events.last {
                 records[id]?.clickLastButton = "\(clickButtonName(event.button)) \(clickPhaseName(event.phase))"
                 records[id]?.clickIssue = nil
@@ -1464,7 +1488,15 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
     }
 
+    private func invalidateIndoorClickInputs() {
+        clickInputSessions.removeAll()
+        indoorClickInvalidations.send(())
+        // Resetting the tracker would manufacture a new down edge from a
+        // still-held button. Keep its edges until the real release arrives.
+    }
+
     private func failClick(_ id: UUID, _ message: String) {
+        invalidateIndoorClickInputs()
         var session = clickSessions[id] ?? ClickSessionMachine()
         session.fail(message)
         clickSessions[id] = session

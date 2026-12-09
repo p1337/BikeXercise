@@ -237,10 +237,13 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Tests/FTMSControlSelfTest.swift -o "$RUNNER_TEMP/ftms-control-tests"
           "$RUNNER_TEMP/ftms-control-tests"
       - name: Test reused Click V2 protocol and gear-intent core
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/ClickBridgeCore.swift Streckenschmiede/Tests/ClickBridgeCoreSelfTest.swift -o "$RUNNER_TEMP/clickbridge-core-tests"
           "$RUNNER_TEMP/clickbridge-core-tests"
+      - name: Test gear preselection, hold timing and cancellation
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/ClickBridgeCore.swift Streckenschmiede/Sources/IndoorGearControl.swift Streckenschmiede/Tests/IndoorGearControlSelfTest.swift -o "$RUNNER_TEMP/indoor-gear-tests"
+          "$RUNNER_TEMP/indoor-gear-tests"
       - name: Test camera sync payload integrity and privacy
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |

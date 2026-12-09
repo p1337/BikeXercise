@@ -166,8 +166,12 @@ enum BikeProfileSelfTest {
         var legacyJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(gravel)) as! [String: Any]
         legacyJSON.removeValue(forKey: "setupNotes")
         legacyJSON.removeValue(forKey: "bikeWeightKilograms")
+        legacyJSON.removeValue(forKey: "gearing")
         let legacyProfile = try JSONDecoder().decode(BikeProfile.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
         bikeExpect(legacyProfile == gravel, "legacy profiles without setup or weight decode")
+        bikeExpect(legacyProfile.gearing == nil && legacyProfile.effectiveGearing == .standard,
+                   "v1 profiles without gearing use a model without writing assumed personal data")
+        try testGearing(profiles: reloaded, storeURL: root.appendingPathComponent("gearing.json"))
         revised.bikeWeightKilograms = -1
         bikeExpect(!revised.isValid, "invalid weight rejected")
         revised.bikeWeightKilograms = nil
@@ -194,5 +198,107 @@ enum BikeProfileSelfTest {
         bikeExpect(!rider.isValid, "invalid rider weight")
         bikeExpect(rider.resolvedMass(bikeWeight: nil) == nil, "invalid rider mass does not resolve")
         print("Bike profile and complete edit self-test passed")
+    }
+
+    private static func testGearing(profiles: BikeProfileLibrary, storeURL: URL) throws {
+        let reference = BikeGearing.standard
+        bikeExpect(reference.isValid && reference.gearCount == 10 && !reference.usesCustomToothCounts,
+                   "default is an explicitly standard ten-gear model")
+        let expected = [48, 40, 34, 28, 24, 21, 18, 15, 13, 11].map { 40.0 / Double($0) }
+        bikeExpect(reference.resolvedRatios == expected, "reference uses actual uneven tooth jumps")
+        bikeExpect(abs(reference.resolvedRatios[0] - 40.0 / 48.0) < 1e-12 &&
+                   abs(reference.resolvedRatios[9] - 40.0 / 11.0) < 1e-12,
+                   "gear one is lightest and gear ten is heaviest")
+
+        for count in BikeGearing.gearCountRange {
+            let standard = BikeGearing(gearCount: count)
+            let ratios = standard.resolvedRatios
+            bikeExpect(standard.isValid && ratios.count == count, "standard count \(count)")
+            bikeExpect(ratios.allSatisfy { $0.isFinite && $0 > 0 } &&
+                       zip(ratios, ratios.dropFirst()).allSatisfy { $0.0 < $0.1 },
+                       "every standard progression strictly increases")
+            bikeExpect(abs(ratios[0] - expected[0]) < 1e-12 &&
+                       abs(ratios[ratios.count - 1] - expected[9]) < 1e-12,
+                       "standard count preserves the reference ratio range")
+            bikeExpect(standard.sprocketTeeth == reference.sprocketTeeth,
+                       "a new count never invents or rounds a physical tooth list")
+        }
+
+        let custom = BikeGearing(gearCount: 3, usesCustomToothCounts: true,
+                                chainringTeeth: 42, sprocketTeeth: [42, 21, 14])
+        bikeExpect(custom.isValid && custom.resolvedRatios == [1, 2, 3],
+                   "custom chainring and every sprocket determine the ratios")
+        var changed = custom
+        bikeExpect(changed.selectGearCount(12) && changed.gearCount == 12 && !changed.usesCustomToothCounts,
+                   "simple count change explicitly selects the standard progression")
+        bikeExpect(changed.sprocketTeeth == custom.sprocketTeeth && changed.chainringTeeth == 42,
+                   "simple count change retains all custom teeth")
+        let beforeInvalid = changed
+        bikeExpect(!changed.selectGearCount(65) && changed == beforeInvalid,
+                   "invalid simple count leaves the complete configuration untouched")
+        bikeExpect(changed.selectGearCount(3), "return to saved custom count")
+        changed.usesCustomToothCounts = true
+        bikeExpect(changed == custom && changed.resolvedRatios == [1, 2, 3],
+                   "saved own cassette can be reactivated after changing the simple count")
+        bikeExpect(changed.selectGearCount(3) && changed == custom,
+                   "selecting the same count does not disable custom teeth")
+
+        let invalid: [BikeGearing] = [
+            BikeGearing(gearCount: 1), BikeGearing(gearCount: 65),
+            BikeGearing(chainringTeeth: 0), BikeGearing(chainringTeeth: 101),
+            BikeGearing(sprocketTeeth: []), BikeGearing(sprocketTeeth: [48]),
+            BikeGearing(sprocketTeeth: [48, 0]), BikeGearing(sprocketTeeth: [48, -1]),
+            BikeGearing(sprocketTeeth: [101, 11]), BikeGearing(sprocketTeeth: [48, 48, 11]),
+            BikeGearing(sprocketTeeth: [11, 48]),
+            BikeGearing(gearCount: 4, usesCustomToothCounts: true,
+                        chainringTeeth: 42, sprocketTeeth: [42, 21, 14])
+        ]
+        for configuration in invalid {
+            bikeExpect(!configuration.isValid && configuration.validationMessage != nil,
+                       "invalid teeth/count/order have an explicit validation message")
+            bikeExpect(configuration.resolvedRatios == expected,
+                       "invalid transient gearing cannot divide by zero or produce unordered ratios")
+        }
+
+        var library = profiles
+        var first = library.profiles[0]
+        let original = first
+        first.gearing = custom
+        try library.upsert(first)
+        try BikeProfileStore.save(library, to: storeURL)
+        let encoded = try Data(contentsOf: storeURL)
+        let restored = try BikeProfileStore.load(from: storeURL)
+        bikeExpect(restored == library, "custom tooth configuration survives atomic profile persistence")
+        bikeExpect(restored.profiles.first(where: { $0.id == first.id })?.effectiveGearing == custom,
+                   "reopening the profile preserves the exact own cassette")
+        let otherID = library.profiles[1].id
+        try library.activate(otherID)
+        bikeExpect(library.activeProfile?.gearing == original.gearing,
+                   "switching bicycles does not copy another bicycle's tooth configuration")
+        try library.activate(first.id)
+        bikeExpect(library.activeProfile?.effectiveGearing == custom,
+                   "switching back restores the original bicycle's custom ratios")
+        first.gearing = beforeInvalid
+        try library.upsert(first)
+        try BikeProfileStore.save(library, to: storeURL)
+        let inactiveCustom = try BikeProfileStore.load(from: storeURL)
+        bikeExpect(inactiveCustom.activeProfile?.gearing == beforeInvalid,
+                   "inactive custom teeth survive saving a different standard gear count")
+        bikeExpect(inactiveCustom.activeProfile?.photoJPEG == original.photoJPEG &&
+                   inactiveCustom.activeProfile?.sensorConfiguration == original.sensorConfiguration &&
+                   inactiveCustom.activeProfile?.setupNotes == original.setupNotes &&
+                   inactiveCustom.activeProfile?.wheelDiameterMillimeters == original.wheelDiameterMillimeters,
+                   "transmission edits preserve photo, sensors, setup and measured wheel size")
+        let preserved = try Data(contentsOf: storeURL)
+        first.gearing = invalid[0]
+        do {
+            try library.upsert(first)
+            bikeExpect(false, "invalid gearing must not enter the profile library")
+        } catch { }
+        let afterRejected = try Data(contentsOf: storeURL)
+        bikeExpect(afterRejected == preserved,
+                   "rejected gearing cannot replace valid persisted profiles")
+        let envelope = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        bikeExpect(envelope["schemaVersion"] as? Int == 1, "optional gearing does not change the v1 envelope")
     }
 }
