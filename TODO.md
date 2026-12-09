@@ -55,6 +55,8 @@ Alle drei haben Vorrang vor anderen freigegebenen Entwicklungsaufgaben. Bei eine
 
 ## P0 · BX-024 – Fahrermarker zentrieren und Kamera stabilisieren [~]
 
+- **09.12.2026 04:42 – BX-024, unabhängiger Befund während Build 374:** Im tatsächlichen IndoorCameraSaturationPolicy setzt Flat-Modus pitch=0; bei Wechsel nach 3D unter bereits anhaltendem Sättigungsdruck erzwingt max(20,pitch-15*dt) sofort 20° (lokale Reproduktion: 0→20° in 50 ms). Kandidat behandelt 20° als Ziel statt hartem unteren Clamp und nähert sich nach Flat mit max. 15°/s, keine Änderung an Koordinaten, Zoom-/Offset-Grenzen, bestehenden 3D-Reduktionsraten oder explizitem Flat-Verhalten. 26.433/26.433 synthetische Swift-Assertions über 120/60/30/10 Hz, Null-Zeit, Druck/Entlastung, Pitch-/Zoom-Grenzen und erneuten Flat-Wechsel bestanden. Noch nicht in Renderer integriert. Nächster Schritt: tatsächlichen SaturationPolicy-Selftest erweitern, Flat→3D bei bereits bestehendem Druck und nativen MapKit-Wechsel gesondert prüfen; keine weitere CI während 374. Öffentlicher Store-Abruf weiterhin nicht erreichbar.
+
 **Herkunft:** Robert, Screenshots und Reklamation 08.12.2026 22:48; zuvor ohne eigene ID unter BX-002 angehängt. Eigenständige Regression, kein Ersatz für die älteren Routen-/Sackgassenaufgaben.
 
 - **Anforderung:** Fahrer in Kurven und an Steigungen horizontal mittig und vertikal knapp oberhalb der Bedienung halten. Kein Wackeln, Pendeln oder Verharren am seitlichen Rand bei ausgeschöpfter Kamerakorrektur.
@@ -66,6 +68,8 @@ Alle drei haben Vorrang vor anderen freigegebenen Entwicklungsaufgaben. Bei eine
 - **CI-Nachweis:** [Commit 23e2114](https://github.com/p1337/BikeXercise/commit/23e2114402fe082625a713e3a75217bdd3260e0f), [Build 367](https://github.com/p1337/BikeXercise/actions/runs/48179897614): Watt-/Kamera-Regressionen, signiertes Archiv, IPA-Export und Signatur/OTA-Paketprüfung erfolgreich. Workflow abgeschlossen (success); unabhängiger öffentlicher Direktabruf in diesem Lauf nicht bestätigt. Keine Nutzerabnahme.
 
 ## P0 · BX-025 – Reale Streckenhöhen und dynamische Fahrphysik ohne feste Geschwindigkeiten [~]
+
+- **09.12.2026 – gemeinsamer [Implementierungscommit 8273702](https://github.com/p1337/BikeXercise/commit/82737022bed7ea56aa9a94211728e8c52d71d4b7), [Build 374](https://github.com/p1337/BikeXercise/actions/runs/48223097256):** CI gestartet, Swift-Syntax erfolgreich; integrierte Selftests und signiertes Paket/Deployment beim Abgleich noch ausstehend. Kein zusätzlicher App-Build währenddessen.
 
 - **09.12.2026 04:42 – BX-025: Build 373 abgeschlossen, CI-Syntax/Höhen/Junction, signierte Archivierung, IPA/OTA-Paketprüfung und Pages erfolgreich; unabhängiger öffentlicher Direktabruf nicht bestätigt. All-null-Höhenantworten im tatsächlichen RoadElevationWindowState und IndoorWorldView als noCoverage behandelt: fehlende Stationen bleiben retrybar, alte gültige Werte und einzelne Lücken bleiben erhalten; 5/10/20/30-min-Backoff, serverseitige längere Wartezeit nicht verkürzt, kein neuer Provider. 28/28 lokale Swift-Assertions des isolierten Kerns erneut bestanden; regulärer Selftest ergänzt, CI/Hardware ausstehend. Keine FTMS-Änderung.**
 
@@ -98,6 +102,8 @@ Alle drei haben Vorrang vor anderen freigegebenen Entwicklungsaufgaben. Bei eine
 - **09.12.2026 01:37 – BX-025 Bewegungsgrenze:** `IndoorPowerPhysics.constrainTravel` hält die tatsächlich bis zur horizontalen Grenze zurückgelegte Straßenstrecke fest und setzt beim Erreichen/Überschreiten des Haltepunkts bzw. Routenendes die nicht zurückgelegte kinetische Bewegung auf null. Auf freier Strecke keine zusätzliche Geschwindigkeitsbegrenzung. `advance` löst synchrone Routenänderungen vor dem Physikschritt auf, setzt bei Straßensuche/-Recovery den Zustand zurück und nutzt die gemeinsame Begrenzung. Lokaler Swift-Auszug des aktuellen Regelkerns: 608/608 Assertions einschließlich 600 blockierter Ticks, exaktem Ende, Steigung, kontinuierlichem Anfahren und unverändertem freien Tempo; gleicher Test in regulären IndoorPowerPhysicsSelfTest. iOS-CI und Geräteabnahme noch offen. Keine Änderung der FTMS-Last. Build 370 (fcdb45e) vollständig erfolgreich: Syntax, OSM-/Physik-/FTMS-Selftests, signiertes Archiv, OTA-Paketprüfung und Pages-Deployment. Öffentlicher Direktabruf nicht separat bestätigt. BX-026 Graph vorhanden, Fahrsteuerungs-Lock/Haptik noch nicht integriert; keine Nutzerabnahme.
 
 ## P0 · BX-026 – Kreisverkehrsausfahrt vor der Einfahrt wählen [~]
+
+- **09.12.2026 – gemeinsamer [Implementierungscommit 8273702](https://github.com/p1337/BikeXercise/commit/82737022bed7ea56aa9a94211728e8c52d71d4b7), [Build 374](https://github.com/p1337/BikeXercise/actions/runs/48223097256):** CI gestartet, Swift-Syntax erfolgreich; integrierte Selftests und signiertes Paket/Deployment beim Abgleich noch ausstehend. Kein zusätzlicher App-Build währenddessen.
 
 - **09.12.2026 04:42 – BX-026: kurzer gerichteter Eingang im tatsächlichen IndoorRoadNetwork.junctions auf min(3 m, verbleibende Annäherungsdistanz, Kantenlänge) begrenzt; Mindestprobe 0,5 m, bestehende Geometrie-/Richtungs-/Mehrdeutigkeitsprüfungen unverändert. Vier neue echte Decoder-Selftest-Prüfungen (1,2-m-Kante, vollständige Ausfahrt, interne Knoten, unvollständiger Ring). Isolierte 73/73 Swift-Assertions in diesem Lauf erneut bestanden; integrierter iOS-/CI-Nachweis und native Abnahme ausstehend.**
 
