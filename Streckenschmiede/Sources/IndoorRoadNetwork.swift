@@ -379,6 +379,7 @@ struct IndoorRoadNetwork {
         let coordinates: [CLLocationCoordinate2D]
         let direction: IndoorTurnDirection
         var entryNodeID: Int64? = nil
+        var roundabout: RoundaboutBranch? = nil
     }
     struct Junction {
         let id: Int64
@@ -388,9 +389,10 @@ struct IndoorRoadNetwork {
         let planned: IndoorTurnDirection?
         let branches: [IndoorTurnDirection: Branch]
         var alternatives: [Branch] = []
+        var isRoundabout: Bool = false
         var allBranches: [Branch] { alternatives.isEmpty ? Array(branches.values) : alternatives }
         var isT: Bool {
-            branches[.straight] == nil && branches[.left] != nil && branches[.right] != nil
+            !isRoundabout && branches[.straight] == nil && branches[.left] != nil && branches[.right] != nil
         }
     }
     private struct Edge {
@@ -891,7 +893,12 @@ struct IndoorRoadNetwork {
         // vertex or at the end of the currently loaded route.
         var positions: [Int64: (ahead: Double, error: Double)] = [:]
         let nearby = nodes.filter { id, p in
-            (neighbors[id]?.count ?? 0) >= 3 && distance(rider, p) <= maximumAhead + 15
+            let ringNode = (outgoing[id] ?? []).contains { $0.roundabout } ||
+                (neighbors[id] ?? []).contains { neighbor in
+                    (outgoing[neighbor] ?? []).contains { $0.to == id && $0.roundabout }
+                }
+            return ((neighbors[id]?.count ?? 0) >= 3 || ringNode) &&
+                distance(rider, p) <= maximumAhead + 15
         }
         for (id, junction) in nearby {
             let startError = distance(rider, junction)
@@ -931,6 +938,60 @@ struct IndoorRoadNetwork {
             let approach = ahead >= 5 && distance(before, matched) >= 3 ?
                 bearing(before, matched) : approachHeading
             let hasAfter = (distances.last ?? 0) > ahead + 4 && distance(matched, after) > 3
+            // Ring junctions must be classified from the actual incoming edge,
+            // not the first shared ring tangent. Ambiguous/internal nodes do
+            // not become ordinary junctions. Keep a proven entry even when
+            // the ring graph is incomplete and offers no exit.
+            let incomingEdges = (neighbors[id] ?? []).flatMap { neighbor in
+                (outgoing[neighbor] ?? []).filter { $0.to == id }.map { (neighbor, $0.roundabout) }
+            }
+            if (outgoing[id] ?? []).contains(where: { $0.roundabout }) ||
+                incomingEdges.contains(where: { $0.1 }) {
+                guard ahead >= 0.5, position.error <= 0.75 else { continue }
+                let nearBefore = point(at: ahead - min(3, ahead))
+                let q = local(nearBefore, relativeTo: junction)
+                let m = local(matched, relativeTo: junction)
+                let travel = (m.0 - q.0, m.1 - q.1)
+                let travelLength = hypot(travel.0, travel.1)
+                guard travelLength >= 0.5, hypot(m.0, m.1) <= 0.75 else { continue }
+                var matchedIncoming: [Int64: Bool] = [:]
+                var ambiguous = false
+                for (neighbor, ring) in incomingEdges {
+                    guard let origin = nodes[neighbor] else { continue }
+                    let p = local(origin, relativeTo: junction)
+                    let length = hypot(p.0, p.1)
+                    guard length >= 0.3 else { continue }
+                    let ux = p.0 / length, uy = p.1 / length
+                    let projection = q.0 * ux + q.1 * uy
+                    let lateral = abs(q.0 * uy - q.1 * ux)
+                    let alignment = (-ux * travel.0 - uy * travel.1) / travelLength
+                    guard projection >= 0.3, projection <= length + 0.15,
+                          lateral <= 0.75, alignment >= cos(25 * .pi / 180) else { continue }
+                    if let old = matchedIncoming[neighbor], old != ring { ambiguous = true }
+                    matchedIncoming[neighbor] = ring
+                }
+                guard !ambiguous, matchedIncoming.count == 1,
+                      let incoming = matchedIncoming.first, !incoming.value,
+                      let origin = nodes[incoming.key] else { continue }
+                let entryHeading = bearing(origin, junction)
+                let exits = roundaboutBranches(entry: id, incoming: incoming.key,
+                                               approachHeading: entryHeading)
+                func asBranch(_ exit: RoundaboutBranch) -> Branch {
+                    Branch(junction: junction, distanceAhead: ahead, coordinates: exit.coordinates,
+                           direction: exit.direction, entryNodeID: exit.exitNodeID, roundabout: exit)
+                }
+                var choices: [IndoorTurnDirection: Branch] = [:]
+                for direction in IndoorTurnDirection.allCases {
+                    if let exit = Self.selectRoundaboutBranch(direction, from: exits) {
+                        choices[direction] = asBranch(exit)
+                    }
+                }
+                result.append(Junction(id: id, coordinate: junction, distanceAhead: ahead,
+                    approachHeading: entryHeading, planned: nil, branches: choices,
+                    alternatives: exits.map(asBranch), isRoundabout: true))
+                if result.count >= 12 { break }
+                continue
+            }
             // Require a genuine directed incoming OSM edge. This excludes
             // most apparent intersections at disconnected bridges.
             let connectedApproach = (neighbors[id] ?? []).contains { neighbor in
@@ -1016,6 +1077,8 @@ struct IndoorRoadNetwork {
     func bufferedBranch(at junction: Junction, branch: Branch,
                         length: Double = 1_150) -> Branch? {
         guard branch.coordinates.count > 1 else { return nil }
+        // Never reconstruct a ring exit from its shared first edge.
+        if branch.roundabout != nil { return branch }
         let next = branch.coordinates[1]
         guard let edge = (outgoing[junction.id] ?? []).first(where: {
             guard let p = nodes[$0.to] else { return false }
@@ -1102,6 +1165,7 @@ struct IndoorRoadNetwork {
 struct IndoorTurnChoiceID: Equatable, Hashable {
     let junction: Int64
     let entry: Int64
+    var exitRingNode: Int64? = nil
 }
 
 enum IndoorTurnSelection {

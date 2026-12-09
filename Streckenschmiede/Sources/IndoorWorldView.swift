@@ -75,6 +75,11 @@ struct IndoorWorldView: View {
     @State private var lastPassedJunction: Int64?
     @State private var activeTurnJunction: Int64?
     @State private var activeTurnDistance: Double?
+    @State private var activeRoundabout = false
+    @State private var waitingRoundaboutID: Int64?
+    private var roundaboutLocked: Bool {
+        activeRoundabout && activeTurnDistance.map { flightRouteAlong >= $0 } == true
+    }
     private struct PreparedJunctionBranch {
         let coordinates: [CLLocationCoordinate2D]
         let reachesDestination: Bool
@@ -112,7 +117,8 @@ struct IndoorWorldView: View {
         let junction: IndoorRoadNetwork.Junction
         let branch: IndoorRoadNetwork.Branch
         var id: IndoorTurnChoiceID {
-            IndoorTurnChoiceID(junction: junction.id, entry: branch.entryNodeID ?? 0)
+            IndoorTurnChoiceID(junction: junction.id, entry: branch.entryNodeID ?? 0,
+                               exitRingNode: branch.roundabout?.exitRingNodeID)
         }
     }
     private struct BranchRecovery {
@@ -1505,6 +1511,7 @@ struct IndoorWorldView: View {
         turnCompletionDistance = nil; turnHoldDistance = nil
         turnReferenceHeading = nil
         lastPassedJunction = nil; activeTurnJunction = nil; activeTurnDistance = nil
+        activeRoundabout = false; waitingRoundaboutID = nil
         junctionWarning = false; signalPaths = []
         blinkDirection = 0; blinkUntil = .distantPast
     }
@@ -1691,7 +1698,8 @@ struct IndoorWorldView: View {
     /// its own routing strategy rather than silently using a normal route.
     private func preparedBranch(for branch: IndoorRoadNetwork.Branch,
                                 junctionID: Int64?) -> PreparedJunctionBranch? {
-        guard let junctionID, preparedJunctionID == junctionID,
+        guard branch.roundabout == nil,
+              let junctionID, preparedJunctionID == junctionID,
               let prepared = preparedJunctionBranches[branch.direction],
               prepared.coordinates.count > 1, branch.coordinates.count > 1,
               meterDistance(prepared.coordinates[0], branch.coordinates[0]) < 1,
@@ -1715,6 +1723,7 @@ struct IndoorWorldView: View {
     private func clearTurnSignal() {
         if let activeTurnJunction { lastPassedJunction = activeTurnJunction }
         activeTurnJunction = nil; activeTurnDistance = nil
+        activeRoundabout = false; waitingRoundaboutID = nil
         pendingTurn = nil; turnCompletionIndex = nil
         selectedTurnID = nil; straightRequested = false
         turnCompletionDistance = nil; turnHoldDistance = nil
@@ -1726,6 +1735,13 @@ struct IndoorWorldView: View {
 
     private func signalTurn(_ direction: Double, wide: Bool = false) {
         guard mode != .video, fullscreen, recoveryUntil == nil else { return }
+        guard !roundaboutLocked else {
+            message = "Kreisverkehr – gewählte Ausfahrt bleibt aktiv."
+            return
+        }
+        let previousRingID = activeRoundabout ? activeTurnJunction : waitingRoundaboutID
+        let previousRingHold = activeRoundabout ?
+            activeTurnDistance.map { max(flightRouteAlong, $0 - 1) } : turnHoldDistance
         automaticDeadEnds = []
         let input = IndoorTurnDirection(command: direction)
         flashControl(direction < -1 ? .left : direction > 1 ? .right : .straight)
@@ -1752,6 +1768,10 @@ struct IndoorWorldView: View {
             straightRequested = true
             pendingTurn = 0
             turnReferenceHeading = heading
+            if let previousRingID {
+                waitingRoundaboutID = previousRingID
+                turnHoldDistance = previousRingHold
+            }
             message = "Geradeaus gewählt."
             lastJunctionCheck = .distantPast
             if let p = riderPosition ?? current {
@@ -1763,7 +1783,8 @@ struct IndoorWorldView: View {
         straightRequested = false
         pendingTurn = input.command
         wantsWideTurn = false
-        turnHoldDistance = nil
+        turnHoldDistance = previousRingID == nil ? nil : previousRingHold
+        waitingRoundaboutID = previousRingID
         junctionWarning = false
         blinkDirection = input.command
         blinkUntil = Date().addingTimeInterval(2)
@@ -1788,6 +1809,8 @@ struct IndoorWorldView: View {
 
     private func isRejected(_ branch: IndoorRoadNetwork.Branch) -> Bool {
         guard branch.coordinates.count > 1 else { return true }
+        // Old rejected-branch keys describe the first ordinary edge only.
+        if branch.roundabout != nil { return false }
         return rejectedBranches.contains {
             meterDistance($0.junction, branch.junction) <= 12 &&
             abs(signedHeadingChange(bearing($0.junction, $0.first),
@@ -1808,7 +1831,8 @@ struct IndoorWorldView: View {
     /// Reversals replace only future geometry, never the saved ride goal,
     /// distance, elapsed time or the actual geographic rider position.
     private func performUTurn(confirmedReturn: [CLLocationCoordinate2D]?) {
-        guard fullscreen, mode != .video, let rider = riderPosition ?? current else { return }
+        guard fullscreen, mode != .video, !roundaboutLocked,
+              let rider = riderPosition ?? current else { return }
         let destination = activeRideDestination
         let reversedHeading = (heading + 180).truncatingRemainder(dividingBy: 360)
         let buffer = IndoorRouteCommitPolicy.guidedBufferMeters(speedKmh: speed)
@@ -1955,7 +1979,9 @@ struct IndoorWorldView: View {
                                          junctionID: Int64,
                                          future: [CLLocationCoordinate2D],
                                          along: Double) -> Bool {
-        guard IndoorRouteCommitPolicy.matchesDeparture(route: future,
+        // A shared 40 m prefix does not prove which ring exit is selected.
+        guard branch.roundabout == nil,
+              IndoorRouteCommitPolicy.matchesDeparture(route: future,
                 junctionAhead: branch.distanceAhead, branch: branch.coordinates),
               let total = routeDistances.last else { return false }
         let junctionDistance = along + branch.distanceAhead
@@ -1989,7 +2015,12 @@ struct IndoorWorldView: View {
         let upcoming = junctions.filter {
             $0.id != lastPassedJunction || $0.distanceAhead > 40
         }
-        let choices = upcoming.flatMap { junction in
+        // Do not select a later ordinary junction through the first ring.
+        let eligible: [IndoorRoadNetwork.Junction]
+        if let ringIndex = upcoming.firstIndex(where: { $0.isRoundabout }) {
+            eligible = Array(upcoming.prefix(through: ringIndex))
+        } else { eligible = upcoming }
+        let choices = eligible.flatMap { junction in
             junction.allBranches.filter { !isRejected($0) }.map {
                 TurnOption(junction: junction, branch: $0)
             }
@@ -1999,7 +2030,41 @@ struct IndoorWorldView: View {
         nearbyTurns = choices
         guard recoveryUntil == nil,
               turnCompletionIndex == nil, turnCompletionDistance == nil else { return }
-        if pendingTurn != nil, let network, let nextT = upcoming.first(where: { $0.isT }) {
+        let desired = pendingTurn.map { IndoorTurnDirection(command: $0) }
+        let firstRing = eligible.first(where: { $0.isRoundabout })
+        if let waitingRoundaboutID,
+           firstRing?.id != waitingRoundaboutID {
+            // Coverage loss or an ambiguous graph must not release an armed hold.
+            message = "Kreisverkehr – Einfahrt wird erneut geprüft."
+            return
+        }
+        if let ring = firstRing {
+            let earlierMatch = eligible.prefix(while: { !$0.isRoundabout }).contains { junction in
+                desired.map { direction in junction.allBranches.contains {
+                    $0.direction == direction && !isRejected($0)
+                }} ?? false
+            }
+            let explicitRing = desired != nil && (!earlierMatch || waitingRoundaboutID == ring.id)
+            let automaticRing = desired == nil && mode == .free && !guided &&
+                !hasRideDestination && !continuationPending && eligible.first?.id == ring.id
+            if explicitRing || automaticRing {
+                waitingRoundaboutID = ring.id
+                turnHoldDistance = along + max(0, ring.distanceAhead - 1)
+                let direction = desired ?? .straight
+                if let branch = ring.branches[direction],
+                   commitRoadBranch(branch, junctionID: ring.id, from: rider,
+                                    automaticStraight: automaticRing) {
+                    straightRequested = false
+                    selectedTurnID = nil
+                    message = ""
+                } else {
+                    signalPaths = []
+                    message = "Kreisverkehr – passende Ausfahrt nicht bestätigt. Richtung wählen."
+                }
+                return
+            }
+        }
+        if pendingTurn != nil, let network, let nextT = eligible.first(where: { $0.isT }) {
             prepareJunctionBranches(nextT, network: network)
         }
 
@@ -2075,7 +2140,7 @@ struct IndoorWorldView: View {
         junctionWarning = false
         signalPaths = []
         if mode == .free, !guided, !hasRideDestination, !continuationPending, let network {
-            for junction in upcoming {
+            for junction in eligible where !junction.isRoundabout {
                 guard junction.distanceAhead <= max(100, speed / 3.6 * 3),
                       let straight = junction.allBranches.first(where: { $0.direction == .straight }) else { continue }
                 if IndoorRouteCommitPolicy.matchesDeparture(route: future,
@@ -2162,7 +2227,7 @@ struct IndoorWorldView: View {
         let onwardReachesGoal = destination.map { goal in
             !continuationPending && onward.last.map { meterDistance($0, goal) <= 35 } == true
         } ?? false
-        branchRecovery = alreadyRoutedToGoal ? nil : BranchRecovery(
+        branchRecovery = alreadyRoutedToGoal || branch.roundabout != nil ? nil : BranchRecovery(
             junctionIndex: firstBranchIndex - 1, junction: branch.junction,
             first: branch.coordinates[1], onward: onward, junctionID: junctionID,
             onwardReachesGoal: onwardReachesGoal)
@@ -2185,7 +2250,18 @@ struct IndoorWorldView: View {
         points = path
         index = 0; carry = 0
         turnCompletionIndex = nil
-        turnCompletionDistance = junctionDistance + min(12, roadLength(chosenGeometry))
+        if branch.roundabout != nil, chosenGeometry.count >= 3 {
+            // Measure the exact installed arc and the first outside edge in
+            // the same distance basis as flightRouteAlong.
+            let ringDistance = roadLength(Array(chosenGeometry.dropLast()))
+            let outside = meterDistance(chosenGeometry[chosenGeometry.count - 2],
+                                        chosenGeometry[chosenGeometry.count - 1])
+            turnCompletionDistance = junctionDistance + ringDistance + min(12, outside)
+        } else {
+            turnCompletionDistance = junctionDistance + min(12, roadLength(chosenGeometry))
+        }
+        activeRoundabout = branch.roundabout != nil
+        waitingRoundaboutID = nil
         turnHoldDistance = nil
         activeTurnJunction = junctionID
         activeTurnDistance = junctionDistance
@@ -3084,7 +3160,7 @@ struct IndoorWorldView: View {
     }
 
     private func confirmDetourSelection() {
-        guard detourChoices.indices.contains(detourSelection), let p = riderPosition ?? current,
+        guard !roundaboutLocked, detourChoices.indices.contains(detourSelection), let p = riderPosition ?? current,
               let side = detourSide else { return }
         let choice = detourChoices[detourSelection]
         let reference = originalGuidedPath.isEmpty ? points : originalGuidedPath
@@ -3140,7 +3216,8 @@ struct IndoorWorldView: View {
 
     @discardableResult
     private func placeOnInitialRoad(at p: CLLocationCoordinate2D, allowRecovery: Bool = false) -> Bool {
-        guard fullscreen, mode == .free, !guided,
+        guard fullscreen, mode == .free, !guided, !activeRoundabout,
+              waitingRoundaboutID == nil,
               (allowRecovery || (points.count < 2 && accumulated < 1)),
               let network = localRoadNetwork,
               meterDistance(network.center, p) < network.coverageRadius - 20,
@@ -3201,6 +3278,7 @@ struct IndoorWorldView: View {
     /// during free riding, not an imported or destination route.
     private func checkRoadPlacement(at p: CLLocationCoordinate2D, now: Date) -> Bool {
         guard mode == .free, !guided, running, pendingTurn == nil, !continuationPending,
+              !activeRoundabout, waitingRoundaboutID == nil,
               now.timeIntervalSince(lastRoadPlacementCheck) >= 1.5 else { return false }
         lastRoadPlacementCheck = now
         guard let network = localRoadNetwork,

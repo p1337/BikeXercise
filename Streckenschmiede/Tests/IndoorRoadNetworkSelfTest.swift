@@ -467,6 +467,33 @@ enum IndoorRoadNetworkSelfTest {
         expect(IndoorRoadNetwork.selectRoundaboutBranch(.left,from:
             restrictedCircle.roundaboutBranches(entry:1,incoming:11,approachHeading:0)) == nil,
             "bicycle-prohibited exit never offered")
+        let approachRoute = [CLLocationCoordinate2D(latitude:47.9997, longitude:9.0000),
+            CLLocationCoordinate2D(latitude:48.0000, longitude:9.0000),
+            CLLocationCoordinate2D(latitude:48.0001, longitude:9.00015),
+            CLLocationCoordinate2D(latitude:48.0002, longitude:9.0000),
+            CLLocationCoordinate2D(latitude:48.0001, longitude:8.99985),
+            CLLocationCoordinate2D(latitude:48.0001, longitude:8.9995)]
+        let ringJunctions = circle.junctions(on: approachRoute, approachHeading: 0)
+        expect(ringJunctions.filter { $0.isRoundabout }.map { $0.id } == [1],
+               "only directed outside entry becomes a ring junction")
+        expect(!ringJunctions.contains { [Int64(2),3,4].contains($0.id) },
+               "internal ring nodes never become ordinary decisions")
+        if let entry = ringJunctions.first(where: { $0.isRoundabout }),
+           let leftBranch = entry.branches[.left],
+           let buffered = circle.bufferedBranch(at: entry, branch: leftBranch) {
+            expect(leftBranch.roundabout?.nodeIDs == [1,2,3,4,14], "junction offers complete left arc")
+            expect(buffered.roundabout?.nodeIDs == leftBranch.roundabout?.nodeIDs,
+                   "buffer never reconstructs selected ring exit")
+            expect(entry.branches[.right]?.entryNodeID != leftBranch.entryNodeID,
+                   "distinct exit choice identities")
+            expect(!entry.isT, "ring cannot enter ordinary T preload")
+        } else { expect(false, "ring entry and buffered exit available") }
+        let incompleteApproaches = incompleteCircle.junctions(on: approachRoute, approachHeading:0)
+        expect(incompleteApproaches.contains { $0.id == 1 && $0.isRoundabout && $0.allBranches.isEmpty },
+               "incomplete graph retains proven entry without invented exit")
+        let inside = circle.junctions(on: Array(approachRoute.dropFirst(2)), approachHeading: -45)
+        expect(!inside.contains { [Int64(2),3,4].contains($0.id) },
+               "starting inside ring does not create false exit decision")
         let eastEntry = circle.roundaboutBranches(entry:2,incoming:12,approachHeading:-90)
         expect(IndoorRoadNetwork.selectRoundaboutBranch(.straight,from:eastEntry)?.exitNodeID == 14,
                "exit relative to original approach")

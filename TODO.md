@@ -90,6 +90,8 @@ Alle drei haben Vorrang vor anderen freigegebenen Entwicklungsaufgaben. Bei eine
 
 ## P0 · BX-026 – Kreisverkehrsausfahrt vor der Einfahrt wählen [~]
 
+- **09.12.2026 – Adapterintegration:** Gerichtete Einfahrt anhand tatsächlicher letzter Routensegmente, konservative 0,75-m/25°-Evidenz, interne Ringknoten unterdrückt; bei belegter Einfahrt ohne vollständigen Ring keine erfundene Ausfahrt. Vollständige Exit-Geometrie und eindeutige Exit-ID in Junction/Branch, keine First-Edge-Preload/40-m-Bestätigung. Fahrcontroller übernimmt die gewählte Geometrie, hält bei fehlender Ausfahrt vor der Einfahrt, sperrt Umwahl ab Eintritt und berechnet Completion außerhalb des Rings; bestehende Haptik erst am Completion-Marker. Neue Decoder-Adapterregressionen in bestehender CI-Suite, CI und tatsächlicher iPhone-Controller noch ungeprüft. Konservative Toleranz kann versetzte/kurze Anfahrten unbestätigt lassen; native Routing-/Fortsetzungs- und Umwahlregressionen offen. Keine Nutzerabnahme, keine FTMS-Änderung.
+
 **Herkunft:** Robert, 08.12.2026 22:48; bisher zusammen mit Kamera unter BX-002 geführt. Eigener Auftrag mit eigener Abnahme.
 
 - **Anforderung:** Schon vor der Einfahrt rechts wählen = erste passende rechte Ausfahrt, geradeaus = Ausfahrt geradeaus relativ zur ursprünglichen Einfahrtrichtung, links = passende linke Ausfahrt nach Durchfahren des Kreisels. Erneutes Drücken erst im Kreisel darf nicht erforderlich sein.
