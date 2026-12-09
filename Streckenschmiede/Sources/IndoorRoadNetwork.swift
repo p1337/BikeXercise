@@ -396,6 +396,21 @@ struct IndoorRoadNetwork {
     private struct Edge {
         let to: Int64
         let way: Int64
+        let roundabout: Bool
+    }
+
+    /// Entire directed maneuver, not just the first (shared) ring edge.
+    /// The UI must retain the exit identity until crossing completionMeters.
+    struct RoundaboutBranch {
+        let entryNodeID: Int64
+        let exitRingNodeID: Int64
+        let exitNodeID: Int64
+        let nodeIDs: [Int64]
+        let direction: IndoorTurnDirection
+        let relativeBearing: Double
+        let coordinates: [CLLocationCoordinate2D]
+        let ringMeters: Double
+        let completionMeters: Double
     }
     private struct Geometry: Decodable {
         let lat: Double
@@ -592,11 +607,129 @@ struct IndoorRoadNetwork {
                 guard a != b else { continue }
                 neighbors[a, default: []].insert(b)
                 neighbors[b, default: []].insert(a)
-                if forward { outgoing[a, default: []].append(Edge(to: b, way: way.id)) }
-                if reverse { outgoing[b, default: []].append(Edge(to: a, way: way.id)) }
+                let isRoundabout = tags["junction"] == "roundabout"
+                if forward { outgoing[a, default: []].append(Edge(to: b, way: way.id, roundabout: isRoundabout)) }
+                if reverse { outgoing[b, default: []].append(Edge(to: a, way: way.id, roundabout: isRoundabout)) }
             }
         }
         return Self(center: center, coverageRadius: radius, roads: roads, mapRoads: mapRoads, nodes: nodes, outgoing: outgoing, neighbors: neighbors)
+    }
+
+    /// Resolve a ring only when the incoming directed road and a complete
+    /// directed cycle are known. Work on a small connected component, never
+    /// join separate ring fragments by coordinate proximity. No UI mutation.
+    func roundaboutBranches(entry: Int64, incoming: Int64,
+                            approachHeading: Double) -> [RoundaboutBranch] {
+        guard approachHeading.isFinite, let origin = nodes[entry],
+              (outgoing[incoming] ?? []).contains(where: { $0.to == entry && !$0.roundabout }),
+              !(outgoing[entry] ?? []).filter({ $0.roundabout }).isEmpty else { return [] }
+        var component: Set<Int64> = [entry]
+        var queue = [entry]
+        var cursor = 0
+        while cursor < queue.count {
+            let node = queue[cursor]
+            cursor += 1
+            for edge in outgoing[node] ?? [] where edge.roundabout {
+                if component.insert(edge.to).inserted {
+                    guard component.count <= 128 else { return [] }
+                    queue.append(edge.to)
+                }
+            }
+        }
+        guard component.count >= 3, !component.contains(incoming) else { return [] }
+        func projected(_ id: Int64) -> (Double, Double)? {
+            guard let p = nodes[id], CLLocationCoordinate2DIsValid(p) else { return nil }
+            let lon = (p.longitude - origin.longitude + 540)
+                .truncatingRemainder(dividingBy: 360) - 180
+            let x = lon * 111_320 * cos(origin.latitude * .pi / 180)
+            let y = (p.latitude - origin.latitude) * 111_320
+            guard x.isFinite, y.isFinite else { return nil }
+            return (x, y)
+        }
+        func ringNext(_ node: Int64, excluding previous: Int64? = nil) -> [Int64] {
+            Array(Set((outgoing[node] ?? []).filter {
+                $0.roundabout && $0.to != previous && $0.to != node
+            }.map(\.to))).sorted()
+        }
+        var result: [RoundaboutBranch] = []
+        for first in ringNext(entry) {
+            var path = [entry, first]
+            var seen: Set<Int64> = [entry, first]
+            var closed = false
+            while path.count <= 128 {
+                let current = path[path.count - 1]
+                let next = ringNext(current, excluding: path[path.count - 2])
+                guard next.count == 1, let successor = next.first else { break }
+                if successor == entry { closed = path.count >= 3; break }
+                guard seen.insert(successor).inserted else { break }
+                path.append(successor)
+            }
+            guard closed, seen == component else { continue }
+            let vertices = path.compactMap(projected)
+            guard vertices.count == path.count else { continue }
+            var area2 = 0.0, sumX = 0.0, sumY = 0.0
+            for i in vertices.indices {
+                let a = vertices[i], b = vertices[(i + 1) % vertices.count]
+                let cross = a.0 * b.1 - b.0 * a.1
+                area2 += cross
+                sumX += (a.0 + b.0) * cross
+                sumY += (a.1 + b.1) * cross
+            }
+            guard area2.isFinite, abs(area2) > 0.1 else { continue }
+            let centerX = sumX / (3 * area2), centerY = sumY / (3 * area2)
+            guard centerX.isFinite, centerY.isFinite else { continue }
+            var ringMeters = 0.0
+            for i in 1..<path.count {
+                guard let a = nodes[path[i - 1]], let b = nodes[path[i]] else { break }
+                let length = IndoorDeadEndRecovery.distance(a, b)
+                guard length.isFinite, length > 0.2 else { break }
+                ringMeters += length
+                let ringNode = path[i]
+                let exits = Set((outgoing[ringNode] ?? []).filter {
+                    !$0.roundabout && !component.contains($0.to) && $0.to != incoming
+                }.map(\.to))
+                for exit in exits.sorted() {
+                    guard let end = nodes[exit], let q = projected(exit) else { continue }
+                    let outside = IndoorDeadEndRecovery.distance(b, end)
+                    let radial = hypot(q.0 - centerX, q.1 - centerY)
+                    guard outside.isFinite, outside > 0.3, radial.isFinite, radial > 0.3 else { continue }
+                    let angle = atan2(q.0 - centerX, q.1 - centerY) * 180 / .pi
+                    let change = (angle - approachHeading + 180).truncatingRemainder(dividingBy: 360)
+                    let relative = (change < 0 ? change + 360 : change) - 180
+                    guard let direction = IndoorTurnDirection.classify(relative) else { continue }
+                    let ids = Array(path.prefix(i + 1)) + [exit]
+                    let coordinates = ids.compactMap { nodes[$0] }
+                    guard coordinates.count == ids.count else { continue }
+                    let branch = RoundaboutBranch(entryNodeID: entry, exitRingNodeID: ringNode,
+                        exitNodeID: exit, nodeIDs: ids, direction: direction,
+                        relativeBearing: relative, coordinates: coordinates,
+                        ringMeters: ringMeters, completionMeters: ringMeters + min(12, outside))
+                    if let existing = result.firstIndex(where: {
+                        $0.exitRingNodeID == ringNode && $0.exitNodeID == exit
+                    }) {
+                        if branch.ringMeters < result[existing].ringMeters { result[existing] = branch }
+                    } else { result.append(branch) }
+                }
+            }
+        }
+        return result.sorted {
+            if $0.ringMeters != $1.ringMeters { return $0.ringMeters < $1.ringMeters }
+            if $0.exitRingNodeID != $1.exitRingNodeID { return $0.exitRingNodeID < $1.exitRingNodeID }
+            return $0.exitNodeID < $1.exitNodeID
+        }
+    }
+
+    static func selectRoundaboutBranch(_ direction: IndoorTurnDirection,
+                                       from candidates: [RoundaboutBranch]) -> RoundaboutBranch? {
+        candidates.filter { $0.direction == direction }.min { a, b in
+            if direction == .right && a.ringMeters != b.ringMeters { return a.ringMeters < b.ringMeters }
+            let da = abs(a.relativeBearing - direction.command)
+            let db = abs(b.relativeBearing - direction.command)
+            if da != db { return da < db }
+            if a.ringMeters != b.ringMeters { return a.ringMeters < b.ringMeters }
+            if a.exitRingNodeID != b.exitRingNodeID { return a.exitRingNodeID < b.exitRingNodeID }
+            return a.exitNodeID < b.exitNodeID
+        }
     }
 
     private func local(_ p: CLLocationCoordinate2D, relativeTo origin: CLLocationCoordinate2D) -> (Double, Double) {

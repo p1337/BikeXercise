@@ -423,6 +423,53 @@ enum IndoorRoadNetworkSelfTest {
         }
         expect(OSMDownloadFailure.reason(URLError(.notConnectedToInternet)) == "Keine Internetverbindung",
                "offline diagnosis is not a blanket OSM outage")
+        // BX-026: decoded OSM split-way ring, directed bicycle access,
+        // full exit path and completion beyond the circle.
+        func circleGraph(reverse: Bool = false, missing: Bool = false,
+                         prohibitedLeft: Bool = false) throws -> IndoorRoadNetwork {
+            let positions: [Int: [String: Double]] = [
+                1:["lat":48.0000,"lon":9.0000], 2:["lat":48.0001,"lon":9.00015],
+                3:["lat":48.0002,"lon":9.0000], 4:["lat":48.0001,"lon":8.99985],
+                11:["lat":47.9997,"lon":9.0000], 12:["lat":48.0001,"lon":9.0005],
+                13:["lat":48.0005,"lon":9.0000], 14:["lat":48.0001,"lon":8.9995]]
+            func way(_ id: Int, _ nodes: [Int], _ tags: [String: String]) -> [String: Any] {
+                ["id":id, "nodes":nodes, "geometry":nodes.map { positions[$0]! }, "tags":tags]
+            }
+            let ring = ["highway":"residential", "junction":"roundabout", "oneway":reverse ? "-1" : "yes"]
+            var ways = [way(10,[1,2,3],ring), way(11,[11,1],["highway":"residential"]),
+                        way(12,[2,12],["highway":"residential"]), way(13,[3,13],["highway":"residential"]),
+                        way(14,[4,14],["highway":"residential","bicycle":prohibitedLeft ? "no" : "yes"])]
+            if !missing { ways.append(way(15,[3,4,1],ring)) }
+            return try IndoorRoadNetwork.decode(JSONSerialization.data(withJSONObject:["elements":ways]), center:origin)
+        }
+        let circle = try circleGraph()
+        let exits = circle.roundaboutBranches(entry:1, incoming:11, approachHeading:0)
+        let right = IndoorRoadNetwork.selectRoundaboutBranch(.right, from: exits)
+        let straight = IndoorRoadNetwork.selectRoundaboutBranch(.straight, from: exits)
+        let left = IndoorRoadNetwork.selectRoundaboutBranch(.left, from: exits)
+        expect(right?.nodeIDs == [1,2,12], "ring right keeps exact exit")
+        expect(straight?.nodeIDs == [1,2,3,13], "ring straight keeps full arc")
+        expect(left?.nodeIDs == [1,2,3,4,14], "ring left keeps full directed arc")
+        expect(exits.count == 3 && exits.allSatisfy {
+            $0.completionMeters > $0.ringMeters && Set($0.nodeIDs).count == $0.nodeIDs.count
+        }, "ring completion outside and no full lap")
+        expect(right?.exitRingNodeID == 2 && left?.exitRingNodeID == 4, "distinct exit identities")
+        expect(circle.roundaboutBranches(entry:2, incoming:1, approachHeading:0).isEmpty,
+               "ring interior cannot become a new entry")
+        let opposite = try circleGraph(reverse:true)
+        expect(IndoorRoadNetwork.selectRoundaboutBranch(.right,
+            from:opposite.roundaboutBranches(entry:1,incoming:11,approachHeading:0))?.nodeIDs == [1,4,3,2,12],
+            "reverse one-way ring uses legal directed arc")
+        let incompleteCircle = try circleGraph(missing:true)
+        expect(incompleteCircle.roundaboutBranches(entry:1,incoming:11,approachHeading:0).isEmpty,
+               "incomplete ring cannot prove exit")
+        let restrictedCircle = try circleGraph(prohibitedLeft:true)
+        expect(IndoorRoadNetwork.selectRoundaboutBranch(.left,from:
+            restrictedCircle.roundaboutBranches(entry:1,incoming:11,approachHeading:0)) == nil,
+            "bicycle-prohibited exit never offered")
+        let eastEntry = circle.roundaboutBranches(entry:2,incoming:12,approachHeading:-90)
+        expect(IndoorRoadNetwork.selectRoundaboutBranch(.straight,from:eastEntry)?.exitNodeID == 14,
+               "exit relative to original approach")
         print("Indoor road network, OSM request policy, HUD width and persistent cache self-test passed")
     }
 }
