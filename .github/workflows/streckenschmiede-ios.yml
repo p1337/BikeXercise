@@ -77,6 +77,10 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/RoadElevationWindowSelfTest.swift -o "$RUNNER_TEMP/road-elevation-tests"
           "$RUNNER_TEMP/road-elevation-tests"
+      - name: Test provider-scoped elevation backoff and endpoint normalization
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoadElevationProviderPolicySelfTest.swift -o "$RUNNER_TEMP/road-elevation-provider-tests"
+          "$RUNNER_TEMP/road-elevation-provider-tests"
       - name: Test monotonic shared Valhalla request gate
         run: |
           xcrun swiftc Streckenschmiede/Sources/ValhallaRequestGate.swift Streckenschmiede/Tests/ValhallaRequestGateSelfTest.swift -o "$RUNNER_TEMP/valhalla-gate-tests"

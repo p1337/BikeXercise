@@ -158,7 +158,8 @@ struct IndoorWorldView: View {
     @State private var routeGrade: Double? = nil
     @State private var physicsElevations: [String: Double] = [:]
     @State private var roadElevation = RoadElevationWindowState()
-    @State private var roadElevationPolicy = RoadElevationRequestPolicy()
+    @State private var roadElevationPolicy = RoadElevationProviderPolicy()
+    @State private var roadElevationSelectedEndpoint: String?
     @State private var roadElevationTask: Task<Void, Never>?
     @State private var roadElevationTaskID: UUID?
     @State private var lastPowerSample = Date.distantPast
@@ -254,11 +255,22 @@ struct IndoorWorldView: View {
         routeGrade = nil
     }
 
+    private func selectRoadElevationProvider(restart: Bool = false) {
+        let endpoint = localValhallaEndpoint
+        guard restart || roadElevationSelectedEndpoint != endpoint else { return }
+        roadElevationSelectedEndpoint = endpoint
+        let key = (try? ValhallaEndpointPolicy.routeURL(from: endpoint))
+            .flatMap { RoadElevationEndpoint.url(from: $0) }
+            .flatMap { RoadElevationProviderKey(heightURL: $0) }
+        roadElevationPolicy.select(key, at: ProcessInfo.processInfo.systemUptime, restart: restart)
+    }
+
     private func cancelRoadElevationTask() {
         roadElevationTaskID = nil
         roadElevationTask?.cancel()
         roadElevationTask = nil
         roadElevation.cancelPending()
+        roadElevationPolicy.cancelPending()
     }
 
     private func syncRoadElevationGeometry() {
@@ -284,12 +296,13 @@ struct IndoorWorldView: View {
     private func refreshRoadElevation() {
         guard mode == .free, fullscreen, running, scenePhase == .active,
               !routing, !roadRecoveryPending, roadElevationTask == nil else { return }
+        selectRoadElevationProvider()
         let uptime = ProcessInfo.processInfo.systemUptime
         let position = flightRouteAlong
         guard roadElevationPolicy.canRequest(at: uptime),
               roadElevation.needsCoverage(at: position, uptime: uptime),
               let window = roadElevation.nextWindow(at: position, uptime: uptime) else { return }
-        guard roadElevationPolicy.reserve(at: uptime) else {
+        guard let reservation = roadElevationPolicy.reserve(at: uptime) else {
             roadElevation.fail(window)
             return
         }
@@ -299,6 +312,7 @@ struct IndoorWorldView: View {
             defer {
                 if roadElevationTaskID == window.id {
                     roadElevation.fail(window)
+                    roadElevationPolicy.cancelPending()
                     roadElevationTaskID = nil
                     roadElevationTask = nil
                 }
@@ -308,24 +322,26 @@ struct IndoorWorldView: View {
                 let data = try await provider.elevationData(for: window)
                 guard !Task.isCancelled, roadElevationTaskID == window.id,
                       fullscreen, running, scenePhase == .active,
-                      endpoint == localValhallaEndpoint else { return }
-                switch roadElevation.installOutcome(data, for: window, uptime: ProcessInfo.processInfo.systemUptime) {
-                case .installed:
-                    roadElevationPolicy.installedCoverage()
-                case .noCoverage:
-                    roadElevationPolicy.noCoverage(at: ProcessInfo.processInfo.systemUptime)
-                case .retryDeferred:
-                    // Per-station cooldown already recorded. Retain the ordinary request spacing.
-                    break
-                case .rejected:
-                    roadElevationPolicy.failed(at: ProcessInfo.processInfo.systemUptime)
+                      endpoint == localValhallaEndpoint,
+                      roadElevationPolicy.isCurrent(reservation) else { return }
+                let receivedAt = ProcessInfo.processInfo.systemUptime
+                let outcome: RoadElevationProviderPolicy.Outcome
+                switch roadElevation.installOutcome(data, for: window, uptime: receivedAt) {
+                case .installed: outcome = .installed
+                case .noCoverage: outcome = .noCoverage
+                case .retryDeferred: outcome = .retryDeferred
+                case .rejected: outcome = .failed(status: nil, retryAfter: nil)
                 }
+                roadElevationPolicy.finish(reservation, outcome: outcome, at: receivedAt)
             } catch {
-                guard !Task.isCancelled, roadElevationTaskID == window.id else { return }
+                guard !Task.isCancelled, roadElevationTaskID == window.id,
+                      endpoint == localValhallaEndpoint,
+                      roadElevationPolicy.isCurrent(reservation) else { return }
                 let failure = error as NSError
                 let status = failure.domain == "BikeXercise.ElevationHTTP" ? failure.code : nil
                 let retry = failure.userInfo["retryAfter"] as? Double
-                roadElevationPolicy.failed(at: ProcessInfo.processInfo.systemUptime, status: status, retryAfter: retry)
+                roadElevationPolicy.finish(reservation, outcome: .failed(status: status, retryAfter: retry),
+                                           at: ProcessInfo.processInfo.systemUptime)
             }
         }
     }
@@ -475,7 +491,8 @@ struct IndoorWorldView: View {
                 Button {
                     addressFocus = nil
                     if mode == .free {
-                        roadElevationPolicy.resetProvider()
+                        cancelRoadElevationTask()
+                        selectRoadElevationProvider(restart: true)
                         syncRoadElevationGeometry()
                     }
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
@@ -579,7 +596,7 @@ struct IndoorWorldView: View {
         }
         .onChange(of: localValhallaEndpoint) { _, _ in
             resetRoadElevation()
-            roadElevationPolicy.resetProvider()
+            selectRoadElevationProvider(restart: true)
             syncRoadElevationGeometry()
         }
         .onChange(of: scenePhase) { _, phase in

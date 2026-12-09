@@ -236,9 +236,15 @@ enum RoadElevationEndpoint {
     static func url(from routeURL: URL) -> URL? {
         guard var c = URLComponents(url: routeURL, resolvingAgainstBaseURL: false),
               c.scheme?.lowercased() == "https", c.host?.isEmpty == false,
-              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
-              c.path.hasSuffix("/route") else { return nil }
-        c.path = String(c.path.dropLast(5)) + "height"
+              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else { return nil }
+        // Use the encoded path so reserved delimiters in a configured service
+        // prefix are not silently decoded. Accept a trailing slash and an
+        // equivalent encoded spelling of the final route segment.
+        var path = c.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        guard let separator = path.lastIndex(of: "/"),
+              String(path[path.index(after: separator)...]).removingPercentEncoding == "route" else { return nil }
+        c.percentEncodedPath = String(path[...separator]) + "height"
         return c.url
     }
 }
