@@ -53,7 +53,7 @@ struct RoadElevationWindowState {
     private(set) var revision = UUID()
     private var points: [RoadElevationCoordinate] = []
     private var distances: [Double] = []
-    private enum Height { case known(Double); case unavailable }
+    private enum Height { case known(Double); case unavailable(retryAt: Double, attempts: Int) }
     private var values: [Double: Height] = [:]
     private var pending: UUID?
 
@@ -107,58 +107,75 @@ struct RoadElevationWindowState {
         return .init(lat:a.lat+(b.lat-a.lat)*t, lon:(a.lon+lonDelta*t+540).truncatingRemainder(dividingBy:360)-180)
     }
 
-    /// Trigger only when missing stations approach the rider. A completed
-    /// request covers 1.8 km; do not make a new request at every 30 m step.
-    func needsCoverage(at position: Double) -> Bool {
-        guard pending == nil, position.isFinite, let total = distances.last,
+    private func eligible(_ station: Double, uptime: Double) -> Bool {
+        switch values[station] {
+        case nil: return true
+        case .known?: return false
+        case let .unavailable(retryAt, _)?: return uptime >= retryAt
+        }
+    }
+
+    func needsCoverage(at position: Double, uptime: Double = 0) -> Bool {
+        guard pending == nil, uptime.isFinite, uptime >= 0, position.isFinite, let total = distances.last,
               position >= 0, position <= total else { return false }
         let start = max(0, floor((position-90)/30)*30)
         let end = min(total, ceil((position+900)/30)*30)
         var d = start
         while d < end {
-            if values[d] == nil { return true }
+            if eligible(d, uptime: uptime) { return true }
             d += 30
         }
-        return values[end] == nil
+        if eligible(end, uptime: uptime) { return true }
+        // A previous exact endpoint may now be inside the extended route.
+        return values.keys.contains { $0 >= start && $0 <= end && eligible($0, uptime: uptime) }
     }
 
-    mutating func cancelPending() { pending = nil }
-
-    /// At most one active request; 30 m spacing and 1.8 km forward window.
-    /// Individual nulls in a partially covered reply are cached. An entirely
-    /// empty window remains retryable under the session request backoff.
-    mutating func nextWindow(at position: Double) -> RoadElevationWindow? {
-        guard pending == nil, position.isFinite, let total = distances.last,
+    /// Keep a partial null explicitly unknown, but retry it with a per-station cooldown.
+    /// Existing global provider throttling still applies at the call site.
+    mutating func nextWindow(at position: Double, uptime: Double = 0) -> RoadElevationWindow? {
+        guard pending == nil, uptime.isFinite, uptime >= 0, position.isFinite, let total = distances.last,
               position >= 0, position <= total else { return nil }
         let start = max(0, floor((position-90)/30)*30)
         let end = min(total, ceil((position+1800)/30)*30)
-        var stations: [RoadElevationStation] = []
-        var d=start
-        while d < end && stations.count < 120 {
-            if values[d] == nil, let p=coordinate(at:d) { stations.append(.init(meters:d,coordinate:p)) }
-            d += 30
+        var candidates = Set(values.keys.filter { $0 >= start && $0 <= end && eligible($0, uptime: uptime) })
+        var d = start
+        while d < end { if eligible(d, uptime: uptime) { candidates.insert(d) }; d += 30 }
+        if eligible(end, uptime: uptime) { candidates.insert(end) }
+        // Newly encountered grid stations are more useful than many old endpoint retries.
+        let ordered = candidates.sorted { a,b in
+            if (values[a] == nil) != (values[b] == nil) { return values[a] == nil }
+            return a < b
         }
-        if stations.count < 120, values[end] == nil, let p=coordinate(at:end) { stations.append(.init(meters:end,coordinate:p)) }
+        let stations = ordered.prefix(120).sorted().compactMap { d -> RoadElevationStation? in
+            guard let p = coordinate(at:d) else { return nil }
+            return .init(meters:d,coordinate:p)
+        }
         guard !stations.isEmpty else { return nil }
-        let id=UUID();pending=id
+        let id=UUID(); pending=id
         return .init(revision:revision,id:id,stations:stations)
     }
-    enum InstallOutcome: Equatable { case installed, noCoverage, rejected }
+    enum InstallOutcome: Equatable { case installed, noCoverage, retryDeferred, rejected }
     @discardableResult
-    mutating func install(_ data: Data, for request: RoadElevationWindow) -> Bool {
-        installOutcome(data, for: request) == .installed
+    mutating func install(_ data: Data, for request: RoadElevationWindow, uptime: Double = 0) -> Bool {
+        installOutcome(data, for: request, uptime: uptime) == .installed
     }
-    mutating func installOutcome(_ data: Data, for request: RoadElevationWindow) -> InstallOutcome {
+    mutating func installOutcome(_ data: Data, for request: RoadElevationWindow, uptime: Double = 0) -> InstallOutcome {
         guard request.revision == revision, pending == request.id else { return .rejected }
         pending = nil
-        guard let heights = request.decode(data) else { return .rejected }
-        // A valid 200 response may contain only nulls during DEM unavailability.
-        // Keep those stations retryable, without removing existing known heights.
-        guard heights.contains(where: { $0 != nil }) else { return .noCoverage }
+        guard uptime.isFinite, uptime >= 0, let heights = request.decode(data) else { return .rejected }
+        let hasCoverage = heights.contains { $0 != nil }
+        let hasFreshStation = request.stations.contains { values[$0.meters] == nil }
         for (station, height) in zip(request.stations,heights) {
-            values[station.meters] = height.map(Height.known) ?? .unavailable
+            if let height { values[station.meters] = .known(height); continue }
+            if case .known? = values[station.meters] { continue }
+            let attempts: Int
+            if case let .unavailable(_, prior)? = values[station.meters] { attempts = min(4,prior+1) }
+            else if hasCoverage { attempts = 1 }
+            else { continue } // preserve established global all-null retry behavior for new stations
+            let delay = [300.0,600.0,1200.0,1800.0][attempts-1]
+            values[station.meters] = .unavailable(retryAt: uptime+delay, attempts: attempts)
         }
-        return .installed
+        return hasCoverage ? .installed : (hasFreshStation ? .noCoverage : .retryDeferred)
     }
     mutating func fail(_ request: RoadElevationWindow) {
         if request.revision == revision && pending == request.id { pending = nil }

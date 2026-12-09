@@ -168,6 +168,55 @@ struct RoadElevationWindowSelfTest {
         expect(RoadElevationEndpoint.url(from:URL(string:"http://example.test/route")!)==nil,"HTTPS only")
         expect(RoadElevationEndpoint.url(from:URL(string:"https://example.test/route?x=1")!)==nil,"no query")
         expect(RoadElevationEndpoint.url(from:URL(string:"https://a:b@example.test/route")!)==nil,"no credentials")
+
+        // Retry only absent elevations, including former exact route endpoints.
+        do {
+            var partial = RoadElevationWindowState()
+            func partialReply(_ w: RoadElevationWindow, _ missing: Set<Double> = [30,145]) -> Data {
+                reply(w, heights: w.stations.map { missing.contains($0.meters) ? nil : 100+$0.meters*0.05 })
+            }
+            expect(partial.replace(points:[p(0),p(0.001)],distances:[0,145]),"partial initial")
+            let first=partial.nextWindow(at:0,uptime:100)!
+            expect(partial.install(partialReply(first),for:first,uptime:100),"partial mixed")
+            expect(!partial.needsCoverage(at:0,uptime:399.999),"partial cooldown")
+            expect(partial.nextWindow(at:0,uptime:399.999)==nil,"partial no early request")
+            expect(partial.observations(at:30).first{$0.meters==30}?.elevation==nil,"partial unknown")
+            expect(partial.replace(points:[p(0),p(0.001),p(0.002)],distances:[0,145,250]),"partial append")
+            let tail=partial.nextWindow(at:100,uptime:200)!
+            expect(tail.stations.map(\.meters)==[150,180,210,240,250],"new coverage not blocked")
+            expect(partial.install(partialReply(tail,[]),for:tail,uptime:200),"valid tail")
+            expect(!partial.needsCoverage(at:100,uptime:399.999),"old exact endpoint not due")
+            expect(partial.needsCoverage(at:100,uptime:400),"old missing due")
+            let retry=partial.nextWindow(at:100,uptime:400)!
+            expect(retry.stations.map(\.meters)==[30,145],"retry missing former endpoint")
+            expect(partial.nextWindow(at:100,uptime:400)==nil,"single pending")
+            expect(partial.installOutcome(partialReply(retry),for:retry,uptime:400) == .retryDeferred,"retry-only null deferred")
+            expect(!partial.needsCoverage(at:100,uptime:999.999),"second cooldown")
+            expect(partial.replace(points:[p(0),p(0.001),p(0.002),p(0.003)],distances:[0,145,250,300]),"extend after null")
+            var partialPolicy=RoadElevationRequestPolicy()
+            expect(partialPolicy.reserve(at:400),"reserve retry-only")
+            expect(!partialPolicy.canRequest(at:429.999) && partialPolicy.reserve(at:430),"normal request interval")
+            let fresh=partial.nextWindow(at:100,uptime:430)!
+            expect(fresh.stations.map(\.meters)==[270,300],"fresh not delayed")
+            expect(partial.install(partialReply(fresh,[]),for:fresh,uptime:430),"new geometry installed")
+            let again=partial.nextWindow(at:100,uptime:1000)!
+            expect(again.stations.map(\.meters)==[30,145],"second delay elapsed")
+            expect(partial.install(partialReply(again,[]),for:again,uptime:1000),"recovered missing")
+            expect(partial.observations(at:100).contains{$0.meters==145 && $0.elevation==107.25},"old endpoint recovered")
+            expect(partial.observations(at:30).contains{$0.meters==30 && $0.elevation==101.5},"grid recovered")
+            expect(partial.observations(at:60).contains{$0.meters==60 && $0.elevation==103},"known retained")
+            expect(!partial.needsCoverage(at:100,uptime:100000),"known not refetched")
+            expect(partial.nextWindow(at:100,uptime:.nan)==nil,"invalid time")
+            expect(partial.replace(points:[p(0),p(0.004)],distances:[0,250]),"partial branch")
+            let branch=partial.nextWindow(at:0,uptime:2000)!
+            expect(!partial.install(partialReply(again,[]),for:again,uptime:2000),"stale response")
+            expect(partial.install(partialReply(branch,[]),for:branch,uptime:2000),"new branch installs")
+            var freshState=RoadElevationWindowState()
+            expect(freshState.replace(points:[p(0),p(0.001)],distances:[0,60]),"empty fresh route")
+            let empty=freshState.nextWindow(at:0,uptime:100)!
+            expect(freshState.installOutcome(partialReply(empty,Set(empty.stations.map(\.meters))),for:empty,uptime:100) == .noCoverage,"fresh all null")
+            expect(freshState.needsCoverage(at:0,uptime:100),"global policy retains all-null retry")
+        }
         print("\(checks) assertions passed")
     }
 }

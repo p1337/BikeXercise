@@ -287,8 +287,8 @@ struct IndoorWorldView: View {
         let uptime = ProcessInfo.processInfo.systemUptime
         let position = flightRouteAlong
         guard roadElevationPolicy.canRequest(at: uptime),
-              roadElevation.needsCoverage(at: position),
-              let window = roadElevation.nextWindow(at: position) else { return }
+              roadElevation.needsCoverage(at: position, uptime: uptime),
+              let window = roadElevation.nextWindow(at: position, uptime: uptime) else { return }
         guard roadElevationPolicy.reserve(at: uptime) else {
             roadElevation.fail(window)
             return
@@ -309,11 +309,14 @@ struct IndoorWorldView: View {
                 guard !Task.isCancelled, roadElevationTaskID == window.id,
                       fullscreen, running, scenePhase == .active,
                       endpoint == localValhallaEndpoint else { return }
-                switch roadElevation.installOutcome(data, for: window) {
+                switch roadElevation.installOutcome(data, for: window, uptime: ProcessInfo.processInfo.systemUptime) {
                 case .installed:
                     roadElevationPolicy.installedCoverage()
                 case .noCoverage:
                     roadElevationPolicy.noCoverage(at: ProcessInfo.processInfo.systemUptime)
+                case .retryDeferred:
+                    // Per-station cooldown already recorded. Retain the ordinary request spacing.
+                    break
                 case .rejected:
                     roadElevationPolicy.failed(at: ProcessInfo.processInfo.systemUptime)
                 }
