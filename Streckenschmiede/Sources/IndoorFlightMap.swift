@@ -179,10 +179,7 @@ struct IndoorFlightMap: UIViewRepresentable {
         }
     }
 
-    struct ProjectedSample {
-        let meters: Double
-        let point: CGPoint?
-    }
+    typealias ProjectedSample = IndoorTerrainProjectedSample
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: IndoorFlightMap
@@ -196,6 +193,7 @@ struct IndoorFlightMap: UIViewRepresentable {
         private var installedStreetView: Bool?
         private var anchors: [Int64: TerrainAnchor] = [:]
         private var orderedAnchors: [TerrainAnchor] = []
+        private var sampledDistances: [Double] = []
         private var branchAnchors: [[TerrainAnchor]] = []
         private var branchSignature: Int?
         private var lastSampleAlong = -Double.infinity
@@ -361,7 +359,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             guard let route = parent.route, route.coordinates.count > 1,
                   route.distances.count == route.coordinates.count else {
                 if !orderedAnchors.isEmpty { map.removeAnnotations(orderedAnchors) }
-                anchors = [:]; orderedAnchors = []; installedRouteID = nil
+                anchors = [:]; orderedAnchors = []; sampledDistances = []; installedRouteID = nil
                 lastSampleAlong = -Double.infinity
                 return
             }
@@ -394,6 +392,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             if !removed.isEmpty { map.removeAnnotations(removed) }
             anchors = next
             orderedAnchors = next.values.sorted { $0.meters < $1.meters }
+            sampledDistances = distances
             installedRouteID = route.id
             lastSampleAlong = along
             lastSampleZoom = zoom
@@ -448,7 +447,9 @@ struct IndoorFlightMap: UIViewRepresentable {
 
         private func annotationPoint(_ annotation: MKAnnotation, on map: MKMapView) -> CGPoint? {
             guard let view = map.view(for: annotation), view.superview != nil,
-                  view.window != nil, !view.isHidden else { return nil }
+                  view.window != nil, !view.isHidden,
+                  let attachedAnnotation = view.annotation,
+                  (attachedAnnotation as AnyObject) === (annotation as AnyObject) else { return nil }
             let p = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: map)
             let extent = max(map.bounds.width, map.bounds.height)
             guard p.x.isFinite, p.y.isFinite, abs(p.x) < extent * 4, abs(p.y) < extent * 4 else { return nil }
@@ -647,8 +648,11 @@ struct IndoorFlightMap: UIViewRepresentable {
             }
             synchronizeAnchors(on: map, force: false)
             let markerPoint = parent.route == nil ? nil : marker.flatMap { annotationPoint($0, on: map) }
-            let samples = orderedAnchors.map {
-                ProjectedSample(meters: $0.meters, point: annotationPoint($0, on: map))
+            // Keep every sampled station, including unavailable or not-yet-laid-out
+            // annotations. Dropping holes here would fabricate connectivity.
+            let samples = sampledDistances.map { distance in
+                ProjectedSample(meters: distance,
+                                point: anchors[key(distance)].flatMap { annotationPoint($0, on: map) })
             }
             let branches = branchAnchors.map { path in path.map { annotationPoint($0, on: map) } }
             surface.ink.render(samples: samples, rider: markerPoint, along: parent.routeAlong,
@@ -735,6 +739,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             surface = nil
             anchors = [:]
             orderedAnchors = []
+            sampledDistances = []
             branchAnchors = []
             branchSignature = nil
             marker = nil
@@ -794,7 +799,7 @@ struct IndoorFlightMap: UIViewRepresentable {
                 projected.insert(ProjectedSample(meters: along, point: rider), at: insertion)
             }
             let ahead = CGMutablePath(), past = CGMutablePath()
-            var previous: (meters: Double, point: CGPoint)?
+            var lastRun: Int?
             var lastAhead: CGPoint?, lastPast: CGPoint?
             let extent = max(bounds.width, bounds.height)
             func append(_ path: CGMutablePath, last: inout CGPoint?, from: CGPoint, to: CGPoint) {
@@ -806,34 +811,26 @@ struct IndoorFlightMap: UIViewRepresentable {
                 }
                 last = to
             }
-            for sample in projected {
-                // The distance guard below permits only short gaps between
-                // valid MapKit terrain anchors, as in the original renderer.
-                guard let point = sample.point else { continue }
-                if let old = previous {
-                    let gap = sample.meters - old.meters
-                    let near = min(abs(sample.meters - along), abs(old.meters - along)) < 420
-                    let allowedGap = near ? 24.0 : max(35, min(320, zoom * 0.17))
-                    if gap > 0 && gap <= allowedGap &&
-                        hypot(point.x - old.point.x, point.y - old.point.y) < extent * 1.8 {
-                        if freeRide || old.meters >= along {
-                            append(ahead, last: &lastAhead, from: old.point, to: point)
-                        } else if sample.meters <= along {
-                            append(past, last: &lastPast, from: old.point, to: point)
-                        } else {
-                            let fraction = CGFloat((along - old.meters) / gap)
-                            let split = rider ?? CGPoint(x: old.point.x + (point.x - old.point.x) * fraction,
-                                                        y: old.point.y + (point.y - old.point.y) * fraction)
-                            append(past, last: &lastPast, from: old.point, to: split)
-                            append(ahead, last: &lastAhead, from: split, to: point)
-                        }
-                    } else {
-                        // Never bridge a missing terrain projection with a
-                        // long, invented shortcut across the forest or hillside.
-                        lastAhead = nil; lastPast = nil
-                    }
+            for edge in IndoorTerrainProjectionContinuity.edges(
+                samples: projected, along: along, zoom: zoom, extent: extent) {
+                guard let oldPoint = edge.from.point, let point = edge.to.point else { continue }
+                if lastRun != edge.run {
+                    lastAhead = nil; lastPast = nil
+                    lastRun = edge.run
                 }
-                previous = (sample.meters, point)
+                let old = edge.from, sample = edge.to
+                let gap = sample.meters - old.meters
+                if freeRide || old.meters >= along {
+                    append(ahead, last: &lastAhead, from: oldPoint, to: point)
+                } else if sample.meters <= along {
+                    append(past, last: &lastPast, from: oldPoint, to: point)
+                } else {
+                    let fraction = CGFloat((along - old.meters) / gap)
+                    let split = rider ?? CGPoint(x: oldPoint.x + (point.x - oldPoint.x) * fraction,
+                                                y: oldPoint.y + (point.y - oldPoint.y) * fraction)
+                    append(past, last: &lastPast, from: oldPoint, to: split)
+                    append(ahead, last: &lastAhead, from: split, to: point)
+                }
             }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
