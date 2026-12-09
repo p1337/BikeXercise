@@ -333,11 +333,11 @@ struct IndoorWorldView: View {
         return IndoorGradeProfile.grade(at: center, observations: observations)
     }
 
-    private func advancePowerPhysics(now: Date, dt: Double) {
-        guard fullscreen, running, !routing, !roadRecoveryPending else { return }
+    private func advancePowerPhysics(now: Date, dt: Double) -> (meters: Double, grade: Double?) {
+        guard fullscreen, running, !routing, !roadRecoveryPending else { return (0, nil) }
         if mode == .free && !guided && points.count < 2 {
             powerPhysics.reset()
-            return
+            return (0, nil)
         }
         if now.timeIntervalSince(lastPowerSample) >= 0.20 || lastPowerSample > now {
             lastPowerSample = now
@@ -350,8 +350,10 @@ struct IndoorWorldView: View {
         powerPhysics.dragArea = physicsCdA
         // An unavailable power sensor is shown as missing, not as measured 0 W.
         // The bike safely coasts without applied power until a fresh sample arrives.
+        let gradeUsed = routeGrade
         powerPhysics.step(watts: demo ? demoWatts : (currentPowerWatts ?? 0),
-                          grade: routeGrade ?? 0, seconds: dt)
+                          grade: gradeUsed ?? 0, seconds: dt)
+        return (powerPhysics.lastTravelMeters, gradeUsed)
     }
     private var canStartRide: Bool {
         current != nil && !routing && !positionPicker.isLocating &&
@@ -2593,7 +2595,9 @@ struct IndoorWorldView: View {
     private func requestPanorama(_ p: CLLocationCoordinate2D) {
         guard mode != .video, fullscreen || running,
               visualMode == .automatic || visualMode == .panorama else { return }
-        let slot = max(0, Int((accumulated - routeBaseMeters) / panoramaSpacing))
+        // Panorama samples are indexed by horizontal route geometry, not
+        // physical road distance (which includes the slope).
+        let slot = max(0, Int(flightRouteAlong / panoramaSpacing))
         currentSlot = slot
         panoramaCache = panoramaCache.filter { $0.key >= slot && $0.key <= slot + panoramaHorizon }
         unavailableSlots = unavailableSlots.filter { $0 >= slot && $0 <= slot + panoramaHorizon }
@@ -3324,7 +3328,7 @@ struct IndoorWorldView: View {
         let uptime = ProcessInfo.processInfo.systemUptime
         let dt = IndoorResumePolicy.simulationStep(elapsed: uptime - (lastTickUptime ?? uptime))
         lastTickUptime = uptime
-        advancePowerPhysics(now: now, dt: dt)
+        let travel = advancePowerPhysics(now: now, dt: dt)
         if mode == .video, let course = realVideoCourse {
             advanceRealVideo(course: course, now: now, dt: dt)
             return
@@ -3359,19 +3363,27 @@ struct IndoorWorldView: View {
                 prepareRoadContinuation(from: endpoint, to: destination)
             }
         }
-        guard running, !routing, speed > 0 else {
+        guard running, !routing, (mode == .video ? speed > 0 : travel.meters > 0) else {
             if player?.rate != 0 { player?.pause() }
             if fullscreen, mode != .video, let p = riderPosition ?? current { updateCamera(p) }
             return
         }
-        let availableDistance = (routeDistances.last ?? 0) - (routeDistances.indices.contains(index) ? routeDistances[index] + carry : 0)
-        var step = mode == .video ? speed / 3.6 * dt : min(speed / 3.6 * dt, max(0, availableDistance))
-        // A hold constrains the simulated position, not trainer resistance.
-        if mode != .video, let hold = turnHoldDistance {
-            step = min(step, max(0, hold - flightRouteAlong))
+        let step: Double
+        if mode == .video {
+            // Preserve the recorded-video course/time coordinate convention.
+            step = speed / 3.6 * dt
+            accumulated += step
+            player?.rate = Float(min(2, max(0.25, speed / 20)))
+        } else {
+            let available = (routeDistances.last ?? 0) - flightRouteAlong
+            // Both the route end and turn hold are horizontal coordinates.
+            // Only count the corresponding traveled road distance.
+            let progress = IndoorTravelStep.constrained(travelMeters: travel.meters,
+                grade: travel.grade, availableHorizontal: available,
+                holdHorizontal: turnHoldDistance.map { $0 - flightRouteAlong })
+            step = progress.horizontalMeters
+            accumulated += progress.roadMeters
         }
-        accumulated += step
-        if mode == .video { player?.rate = Float(min(2, max(0.25, speed / 20))) }
         do {
             carry += step
             while index + 1 < points.count {

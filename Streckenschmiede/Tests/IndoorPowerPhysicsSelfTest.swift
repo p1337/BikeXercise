@@ -7,7 +7,65 @@ struct IndoorPowerPhysicsSelfTest {
         for _ in 0..<(seconds * 30) { physics.step(watts: watts, grade: grade, seconds: 1.0 / 30) }
         return physics
     }
+    static func testTravelStep() {
+        var checks = 0
+        func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+            precondition(condition(), message); checks += 1
+        }
+        func close(_ a: Double, _ b: Double, _ tolerance: Double = 1e-9) -> Bool { abs(a-b) <= tolerance }
+        var bike = IndoorPowerPhysics()
+        bike.dragArea = 0; bike.rollingCoefficient = 0
+        bike.metersPerSecond = 10
+        bike.step(watts: 0, grade: 0, seconds: 0.25)
+        expect(close(bike.lastTravelMeters, 2.5), "flat constant velocity")
+        expect(close(bike.metersPerSecond, 10), "flat velocity")
+        bike.step(watts: 0, grade: 0, seconds: 10)
+        expect(close(bike.lastTravelMeters, 2.5), "suspended time cap")
+        for g in [-0.30,-0.15,-0.08,-0.05,0,0.05,0.08,0.15,0.30] {
+            let angle = atan(g)
+            let acceleration = -9.80665*sin(angle)
+            bike.metersPerSecond = 12
+            var traveled = 0.0
+            var horizontal = 0.0
+            for _ in 0..<200 {
+                bike.step(watts: 0, grade: g, seconds: 0.02)
+                let step = IndoorTravelStep.constrained(travelMeters: bike.lastTravelMeters, grade: g, availableHorizontal: 10000)
+                traveled += step.roadMeters; horizontal += step.horizontalMeters
+            }
+            expect(close(bike.metersPerSecond, 12 + acceleration*4, 1e-8), "analytic velocity \(g)")
+            expect(close(traveled, 12*4 + 0.5*acceleration*16, 1e-8), "analytic distance \(g)")
+            expect(close(horizontal, traveled*cos(angle), 1e-8), "horizontal projection \(g)")
+            let deltaEnergy = 0.5*bike.massKg*(bike.metersPerSecond*bike.metersPerSecond-144)
+            expect(close(deltaEnergy, -bike.massKg*9.80665*g*horizontal, 1e-6), "energy conservation \(g)")
+        }
+        for g in [-0.3,-0.1,0,0.1,0.3] {
+            let s = IndoorTravelStep.constrained(travelMeters: 10, grade: g, availableHorizontal: 5, holdHorizontal: 2)
+            expect(close(s.horizontalMeters, 2), "turn hold \(g)")
+            expect(close(s.roadMeters, 2*hypot(1,g)), "only actual road distance \(g)")
+            let end = IndoorTravelStep.constrained(travelMeters: 10, grade: g, availableHorizontal: 3)
+            expect(close(end.horizontalMeters, 3) && close(end.roadMeters, 3*hypot(1,g)), "route end \(g)")
+        }
+        let missing = IndoorTravelStep.constrained(travelMeters: 10, grade: nil, availableHorizontal: 20)
+        expect(missing.roadMeters == 10 && missing.horizontalMeters == 10, "unknown grade neutral projection")
+        for s in [IndoorTravelStep.constrained(travelMeters: .nan, grade: 0, availableHorizontal: 20), IndoorTravelStep.constrained(travelMeters: 10, grade: .nan, availableHorizontal: 20), IndoorTravelStep.constrained(travelMeters: 10, grade: nil, availableHorizontal: 20, holdHorizontal: -5), IndoorTravelStep.constrained(travelMeters: 10, grade: 0, availableHorizontal: 0)] {
+            expect(s.roadMeters == 0 && s.horizontalMeters == 0, "invalid or blocked no motion")
+        }
+        bike.metersPerSecond = 0.01
+        bike.step(watts: 0, grade: 0.1, seconds: 0.02)
+        expect(bike.metersPerSecond == 0, "stops during substep")
+        expect(close(bike.lastTravelMeters, 0.5*0.01*0.01/(9.80665*sin(atan(0.1)))), "partial moving time")
+        bike.step(watts: 0, grade: 0.1, seconds: 0.02)
+        expect(bike.lastTravelMeters == 0, "no creeping uphill")
+        bike.step(watts: 250, grade: 0, seconds: 0.02)
+        expect(bike.lastTravelMeters > 0, "finite launch")
+        bike.step(watts: .nan, grade: 0, seconds: 0.02)
+        expect(bike.lastTravelMeters == 0, "invalid tick cannot reuse old distance")
+        bike.reset()
+        expect(bike.lastTravelMeters == 0 && bike.metersPerSecond == 0, "reset")
+        print("\(checks)/\(checks) travel-step assertions passed")
+    }
     static func main() {
+        testTravelStep()
         let low = run(100), high = run(250)
         precondition(low.kmh > 15 && high.kmh > low.kmh + 5)
         precondition(run(0).kmh == 0)

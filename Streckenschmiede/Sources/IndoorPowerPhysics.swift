@@ -5,6 +5,7 @@ import Foundation
 /// are explicit assumptions, not measurements of the rider or trainer.
 struct IndoorPowerPhysics {
     var metersPerSecond: Double = 0
+    private(set) var lastTravelMeters: Double = 0
     var massKg: Double = 90
     var rollingCoefficient: Double = 0.006
     var dragArea: Double = 0.40
@@ -12,6 +13,7 @@ struct IndoorPowerPhysics {
     var airDensity: Double = 1.225
 
     mutating func step(watts: Double, grade: Double, seconds: Double) {
+        lastTravelMeters = 0
         guard watts.isFinite, grade.isFinite, seconds.isFinite, seconds > 0,
               massKg.isFinite, massKg > 0,
               rollingCoefficient.isFinite, rollingCoefficient >= 0,
@@ -24,6 +26,7 @@ struct IndoorPowerPhysics {
         let power = max(0, watts) * efficiency
         let dragCoefficient = 0.5 * airDensity * dragArea
         var v = max(0, metersPerSecond.isFinite ? metersPerSecond : 0)
+        var travel = 0.0
         // A suspended timer must not invent elapsed ride time.
         var remaining = min(0.25, seconds)
         while remaining > 1e-9 {
@@ -31,22 +34,54 @@ struct IndoorPowerPhysics {
             // Low-speed regularization and finite launch force (350 N model
             // assumption); no equilibrium-speed lookup or virtual speed cap.
             let drive = min(350, power / max(0.7, v))
-            let freeVelocity = max(0, v + (drive - gravity - rolling) / massKg * dt)
+            let acceleration = (drive - gravity - rolling) / massKg
+            let rawVelocity = v + acceleration * dt
+            let freeVelocity = max(0, rawVelocity)
             // Implicit quadratic drag: vNew + k*vNew^2 = freeVelocity.
             // This dissipates energy even for large drag or fast descents,
             // without a numerical sign reversal or arbitrary speed ceiling.
             let k = dragCoefficient / massKg * dt
             let discriminant = 1 + 4 * k * freeVelocity
-            guard freeVelocity.isFinite, discriminant.isFinite, discriminant >= 1 else { return }
-            v = freeVelocity / ((1 + sqrt(discriminant)) * 0.5)
-            guard v.isFinite else { return }
+            guard rawVelocity.isFinite, freeVelocity.isFinite, discriminant.isFinite, discriminant >= 1 else { return }
+            let next = freeVelocity / ((1 + sqrt(discriminant)) * 0.5)
+            guard next.isFinite else { return }
+            // Integrate speed over the same bounded substeps. If the bike
+            // stops during the substep, don't count the remaining standstill.
+            let movingTime = rawVelocity < 0 && acceleration < 0 ? min(dt, v / -acceleration) : dt
+            travel += (v + next) * 0.5 * movingTime
+            guard travel.isFinite else { return }
+            v = next
             remaining -= dt
         }
         metersPerSecond = v
+        lastTravelMeters = travel
     }
 
     var kmh: Double { metersPerSecond * 3.6 }
-    mutating func reset() { metersPerSecond = 0 }
+    mutating func reset() { metersPerSecond = 0; lastTravelMeters = 0 }
+}
+
+/// Grade is rise / horizontal distance. Virtual speed is along the road;
+/// map geometry and turn distances remain horizontal. Nil grade is a neutral
+/// simulation assumption, not a measured flat road. Video uses its own course.
+struct IndoorTravelStep {
+    let roadMeters: Double
+    let horizontalMeters: Double
+
+    static func constrained(travelMeters: Double, grade: Double?, availableHorizontal: Double,
+                            holdHorizontal: Double? = nil) -> Self {
+        guard travelMeters.isFinite, travelMeters > 0,
+              availableHorizontal.isFinite, availableHorizontal > 0,
+              grade.map({ $0.isFinite }) ?? true,
+              holdHorizontal.map({ $0.isFinite }) ?? true else {
+            return .init(roadMeters: 0, horizontalMeters: 0)
+        }
+        let factor = hypot(1, grade ?? 0)
+        let desired = travelMeters / factor
+        let available = min(availableHorizontal, max(0, holdHorizontal ?? availableHorizontal))
+        let horizontal = min(desired, available)
+        return .init(roadMeters: min(travelMeters, horizontal * factor), horizontalMeters: horizontal)
+    }
 }
 
 
