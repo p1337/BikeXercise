@@ -823,6 +823,7 @@ struct MainView: View {
     @State private var outdoorOSMGeneration = UUID()
     @State private var showingCameraFeed = false
     @State private var showingSettings = false
+    @State private var showingBetaAccess = false
     @State private var showingFreeIndoorRide = false
     @State private var showingRecordedIndoorRides = false
     @AppStorage("rideCameraPresentationV1") private var cameraPresentation: CameraCockpitPresentation = .compact
@@ -952,6 +953,7 @@ struct MainView: View {
             .background(.black)
             .onAppear {
                 rideScreenIsVisible = true
+                _ = BetaAccess(verifiedAdHocChannel: BetaChannelEvidencePolicy.verifiedCurrentBuild)
                 applyDisplayAwakePolicy(rideScreenIsVisible: true)
             }
             .onDisappear {
@@ -964,6 +966,9 @@ struct MainView: View {
             }
             .navigationDestination(isPresented: $showingRecordedIndoorRides) {
                 recordedIndoorRides
+            }
+            .navigationDestination(isPresented: $showingBetaAccess) {
+                BetaAccessPanel()
             }
             .navigationDestination(isPresented: $showingSettings) {
                 SettingsView(
@@ -1197,6 +1202,15 @@ struct MainView: View {
         HStack(spacing: 2) {
             modeButton(.outdoor, image: "OutdoorTab", label: "Outdoor")
             modeButton(.indoor, image: "IndoorTab", label: "Indoor")
+            Button { showingBetaAccess = true } label: {
+                Image(systemName: BetaChannelEvidencePolicy.verifiedCurrentBuild ? "checkmark.seal.fill" : "star.circle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 38, height: 38)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RideHapticPlainButtonStyle())
+            .foregroundStyle(BetaChannelEvidencePolicy.verifiedCurrentBuild ? Color.green : Color.orange)
+            .accessibilityLabel(BetaChannelEvidencePolicy.verifiedCurrentBuild ? "Premium – kostenlose Beta freigeschaltet" : "Premium")
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape.fill")
                     .modifier(RideGlyphContrast())
@@ -3634,6 +3648,11 @@ struct SettingsView: View {
             }
 
             Section("App") {
+                settingsLink(
+                    title: "Premium",
+                    subtitle: BetaChannelEvidencePolicy.verifiedCurrentBuild ? "Kostenlose Beta-Aktivierung" : "Kostenloser Demo-Zugang",
+                    systemImage: "star.circle"
+                ) { BetaAccessPanel() }
                 settingsLink(
                     title: "Über BikeXercise",
                     subtitle: "Version und ausführliches Changelog",

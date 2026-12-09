@@ -18,6 +18,7 @@ targets:
         CFBundleDisplayName: BikeXercise
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        BikeXerciseBetaChannel: "$(BIKEXERCISE_BETA_CHANNEL)"
         NSLocationWhenInUseUsageDescription: "GPS-Fahrten aufzeichnen und auf der Fahrradkarte navigieren"
         NSLocationAlwaysAndWhenInUseUsageDescription: "Eine gestartete Fahrradfahrt auch bei gesperrtem Display weiter aufzeichnen"
         NSMotionUsageDescription: "Erkennt Fahrrad- und Autofahrten für den optionalen intelligenten Kartenzoom"
@@ -88,6 +89,7 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: de.p1337.LoRaLab
       MARKETING_VERSION: "2.49.0"
       CURRENT_PROJECT_VERSION: "1"
+      BIKEXERCISE_BETA_CHANNEL: "none"
       CODE_SIGN_ENTITLEMENTS: CameraWiFi.entitlements
       SWIFT_VERSION: "5.0"
       TARGETED_DEVICE_FAMILY: "1"

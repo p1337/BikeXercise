@@ -65,6 +65,9 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Tests/BetaAccessSelfTest.swift -o "$RUNNER_TEMP/beta-access-tests"
           "$RUNNER_TEMP/beta-access-tests"
+          xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Sources/BetaChannelEvidencePolicy.swift Streckenschmiede/Tests/BetaChannelSelfTest.swift -o "$RUNNER_TEMP/beta-channel-tests"
+          "$RUNNER_TEMP/beta-channel-tests"
+          python3 -m unittest discover -s Streckenschmiede/scripts -p test_beta_channel.py
       - name: Test local RTMP framing and DJI R SDK control
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraTransportCore.swift Streckenschmiede/Tests/CameraTransportSelfTest.swift -o "$RUNNER_TEMP/camera-transport-tests"
@@ -365,8 +368,10 @@ jobs:
           PY
           security cms -D -i "$SIGNING_DIR/profile.mobileprovision" > "$SIGNING_DIR/profile.plist"
           python3 - <<'PY'
-          import datetime, hashlib, os, plistlib, re
+          import datetime, hashlib, os, plistlib, re, sys
           from pathlib import Path
+          sys.path.insert(0, str(Path("Streckenschmiede/scripts").resolve()))
+          from beta_channel import marker_for_profile
           root = Path(os.environ["SIGNING_DIR"])
           profile = plistlib.loads((root / "profile.plist").read_bytes())
           team = profile["TeamIdentifier"][0]
@@ -415,6 +420,7 @@ jobs:
               "team_id": team,
               "profile_uuid": profile["UUID"],
               "export_method": export_method,
+              "beta_channel": marker_for_profile(profile),
           }
           for name, value in values.items():
               (root / name).write_text(value)
@@ -470,7 +476,7 @@ jobs:
         working-directory: Streckenschmiede
         run: |
           set -euo pipefail
-          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" MARKETING_VERSION="2.50.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" DEVELOPMENT_TEAM="${{ steps.provision.outputs.team_id }}" PRODUCT_BUNDLE_IDENTIFIER="${{ steps.provision.outputs.bundle_id }}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${{ steps.provision.outputs.identity }}" PROVISIONING_PROFILE_SPECIFIER="${{ steps.provision.outputs.profile_uuid }}" SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) HEALTHKIT_ENABLED' archive
+          xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" MARKETING_VERSION="2.50.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" DEVELOPMENT_TEAM="${{ steps.provision.outputs.team_id }}" PRODUCT_BUNDLE_IDENTIFIER="${{ steps.provision.outputs.bundle_id }}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${{ steps.provision.outputs.identity }}" PROVISIONING_PROFILE_SPECIFIER="${{ steps.provision.outputs.profile_uuid }}" BIKEXERCISE_BETA_CHANNEL="${{ steps.provision.outputs.beta_channel }}" SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) HEALTHKIT_ENABLED' archive
       - name: Export Apple-signed IPA
         env:
           TEAM_ID: ${{ steps.provision.outputs.team_id }}
@@ -496,6 +502,7 @@ jobs:
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/BikeXercise.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
       - name: Verify Apple signature and package OTA store
         env:
+          BETA_CHANNEL: ${{ steps.provision.outputs.beta_channel }}
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
           BIKEXERCISE_BUNDLE_ID: ${{ steps.provision.outputs.bundle_id }}
           TEAM_ID: ${{ steps.provision.outputs.team_id }}
@@ -514,9 +521,11 @@ jobs:
           grep -q "TeamIdentifier=$TEAM_ID" "$RUNNER_TEMP/signature.txt"
           security cms -D -i "$APP/embedded.mobileprovision" > "$RUNNER_TEMP/embedded.plist"
           codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/signed-entitlements.plist"
-          python3 - <<'PY'
-          import os, plistlib
+          APP_PATH="$APP" python3 - <<'PY'
+          import os, plistlib, sys
           from pathlib import Path
+          sys.path.insert(0, str(Path("Streckenschmiede/scripts").resolve()))
+          from beta_channel import verify_export_marker
           profile = plistlib.loads((Path(os.environ["RUNNER_TEMP"]) / "embedded.plist").read_bytes())
           if profile["UUID"] != os.environ["PROFILE_UUID"]:
               raise ValueError("Export changed provisioning profile")
@@ -530,6 +539,9 @@ jobs:
                       "com.apple.developer.healthkit"):
               if profile["Entitlements"].get(key) is not True or signed.get(key) is not True:
                   raise ValueError("Exported app is missing required capability: " + key)
+          info = plistlib.loads((Path(os.environ["APP_PATH"]) / "Info.plist").read_bytes())
+          marker = verify_export_marker(profile, signed, info, os.environ["BETA_CHANNEL"])
+          print("Verified signed beta channel marker:", marker)
           print("Verified Apple Distribution signature, embedded OTA profile, Wi-Fi and HealthKit entitlements.")
           PY
           mkdir -p "$RUNNER_TEMP/site"
