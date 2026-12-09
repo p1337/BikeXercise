@@ -217,6 +217,40 @@ struct RoadElevationWindowSelfTest {
             expect(freshState.installOutcome(partialReply(empty,Set(empty.stations.map(\.meters))),for:empty,uptime:100) == .noCoverage,"fresh all null")
             expect(freshState.needsCoverage(at:0,uptime:100),"global policy retains all-null retry")
         }
+
+        // Preserve the existing cancellation API and verify retry timing after cancellation.
+        do {
+            var retryState=RoadElevationWindowState()
+            func retryReply(_ w:RoadElevationWindow,_ missing:Set<Double>)->Data {
+                reply(w, heights:w.stations.map{ missing.contains($0.meters) ? nil : 100+$0.meters*0.05 })
+            }
+            expect(retryState.replace(points:[p(0),p(0.001)],distances:[0,90]),"retry setup")
+            let first=retryState.nextWindow(at:0,uptime:100)!
+            expect(retryState.install(retryReply(first,[30]),for:first,uptime:100),"partial reply")
+            let canceled=retryState.nextWindow(at:0,uptime:400)!
+            retryState.cancelPending()
+            expect(!retryState.install(retryReply(canceled,[]),for:canceled,uptime:400),"cancel rejects old response")
+            expect(retryState.needsCoverage(at:0,uptime:400),"cancel frees station")
+            let replacement=retryState.nextWindow(at:0,uptime:400)!
+            expect(replacement.id != canceled.id,"distinct retry identity")
+            expect(!retryState.install(retryReply(canceled,[]),for:canceled,uptime:401),"old response cannot clear replacement")
+            expect(retryState.nextWindow(at:0,uptime:401)==nil,"replacement pending")
+            expect(retryState.installOutcome(retryReply(replacement,[30]),for:replacement,uptime:401) == .retryDeferred,"retry null")
+            var time=401.0
+            for delay in [600.0,1200,1800,1800] {
+                expect(!retryState.needsCoverage(at:0,uptime:time+delay-0.001),"bounded cooldown not early")
+                time += delay
+                expect(retryState.needsCoverage(at:0,uptime:time),"retry due")
+                let r=retryState.nextWindow(at:0,uptime:time)!
+                expect(r.stations.map(\.meters)==[30],"only missing station")
+                expect(retryState.installOutcome(retryReply(r,[30]),for:r,uptime:time) == .retryDeferred,"retry-only all-null")
+            }
+            expect(retryState.observations(at:30).contains{$0.meters==30 && $0.elevation==nil},"unknown persists")
+            expect(retryState.observations(at:30).contains{$0.meters==60 && $0.elevation==103},"known retained")
+            let r=retryState.nextWindow(at:0,uptime:time+1800)!
+            expect(retryState.install(retryReply(r,[]),for:r,uptime:time+1800),"recovery")
+            expect(!retryState.needsCoverage(at:0,uptime:time+3600),"no refetch known")
+        }
         print("\(checks) assertions passed")
     }
 }

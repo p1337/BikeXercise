@@ -130,6 +130,8 @@ struct RoadElevationWindowState {
         return values.keys.contains { $0 >= start && $0 <= end && eligible($0, uptime: uptime) }
     }
 
+    mutating func cancelPending() { pending = nil }
+
     /// Keep a partial null explicitly unknown, but retry it with a per-station cooldown.
     /// Existing global provider throttling still applies at the call site.
     mutating func nextWindow(at position: Double, uptime: Double = 0) -> RoadElevationWindow? {

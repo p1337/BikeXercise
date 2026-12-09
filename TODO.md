@@ -74,6 +74,9 @@ Alle drei haben Vorrang vor anderen freigegebenen Entwicklungsaufgaben. Bei eine
 
 ## P0 · BX-025 – Reale Streckenhöhen und dynamische Fahrphysik ohne feste Geschwindigkeiten [~]
 
+**09.12.2026 07:39 – BX-025 CI-Korrektur:** [Build 377](https://github.com/p1337/BikeXercise/actions/runs/48245213689) scheiterte beim Kompilieren des bestehenden Höhen-Selftests: `cancelPending()` wurde beim Übernehmen des isolierten Kandidaten versehentlich ausgelassen. Kein Archiv/Deployment; Build 376 bleibt der zuletzt bestätigte Release. Ursprüngliche API unverändert wiederhergestellt, lokal identischer Swift-Kern 32/32 + 28/28 neue Cancel-/Backoff-Assertions bestanden. Neue Fälle in regulärer CI-Suite ergänzt; veraltete Antworten können weder alte noch neue Pending-IDs überschreiben. Folge-CI/OTA offen, keine Nutzerabnahme. Die vollständigen bestehenden Tests bleiben erhalten.
+
+
 **09.12.2026 07:34 – BX-025:** Teilweise fehlende Höhen: RoadElevationWindowState und der tatsächliche IndoorWorldView-Abruf nutzen jetzt monotone Uptime; pro fehlender Station 5/10/20/30 min erneuter Abruf (auch früherer exakter Endpunkt), bekannte Höhen bleiben erhalten. Retry-only all-null nutzt keine zusätzliche globale Sperre, frisches all-null unverändert. 32/32 lokale Swift-Assertions am identischen Höhenkern bestanden; dieselben Fälle im bestehenden CI-Selftest ergänzt. CI, Signatur, OTA und Live-Provider noch nicht nachgewiesen; keine Nutzerabnahme oder Trainerlastfreigabe. BX-027-Build 376 und bestehende Schaltung unverändert erhalten. Nächster Schritt: CI des gebündelten Commits sowie native Kamera-/Kreisverkehrsprüfung und Live-Höhennachweis.
 
 
