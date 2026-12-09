@@ -300,6 +300,8 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/ClickBridgeCore.swift Streckenschmiede/Sources/IndoorGearControl.swift Streckenschmiede/Tests/IndoorGearControlSelfTest.swift -o "$RUNNER_TEMP/indoor-gear-tests"
           "$RUNNER_TEMP/indoor-gear-tests"
+          xcrun swiftc Streckenschmiede/Sources/IndoorGearKinematics.swift Streckenschmiede/Tests/IndoorGearKinematicsSelfTest.swift -o "$RUNNER_TEMP/indoor-gear-kinematics-tests"
+          "$RUNNER_TEMP/indoor-gear-kinematics-tests"
       - name: Test camera sync payload integrity and privacy
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
