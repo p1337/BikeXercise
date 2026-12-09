@@ -57,6 +57,35 @@ enum UnifiedRideStore {
         return try work(db)
     }
 
+    // These are durable storage operations, not HealthKit authorization. The
+    // exporter must establish finalized local origin and eligibility first.
+    // Keep checkpoints even when a ride/route is removed; no automatic replay.
+    static func healthExportCheckpoint(rideID: UUID) throws -> StoredHealthExportCheckpoint? {
+        try withDB { db in
+            try HealthExportCheckpointTable.read(db, rideID: rideID)
+        }
+    }
+
+    static func prepareHealthExportCheckpoint(rideID: UUID, hasRoute: Bool) throws -> StoredHealthExportCheckpoint {
+        try withDB { db in
+            try HealthExportCheckpointTable.getOrCreate(db, rideID: rideID, hasRoute: hasRoute)
+        }
+    }
+
+    static func advanceHealthExportCheckpoint(expected: StoredHealthExportCheckpoint,
+                                              to next: HealthExportCheckpoint) throws -> StoredHealthExportCheckpoint? {
+        try withDB { db in
+            try HealthExportCheckpointTable.advance(db, expected: expected, to: next)
+        }
+    }
+
+    /// Use only when the caller can prove that the external write never started.
+    static func resetHealthExportDefinitelyNotSubmitted(expected: StoredHealthExportCheckpoint) throws -> StoredHealthExportCheckpoint? {
+        try withDB { db in
+            try HealthExportCheckpointTable.resetDefinitelyNotSubmitted(db, expected: expected)
+        }
+    }
+
     private static func statement(_ db: OpaquePointer, _ sql: String) throws -> OpaquePointer {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {

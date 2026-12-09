@@ -73,6 +73,12 @@ jobs:
           "$RUNNER_TEMP/health-speed-coverage-tests"
           xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthSpeedPersistenceSelfTest.swift -o "$RUNNER_TEMP/health-speed-persistence-tests"
           "$RUNNER_TEMP/health-speed-persistence-tests"
+      - name: Test Health export reconciliation and durable SQLite claims
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Tests/HealthExportReconciliationSelfTest.swift -o "$RUNNER_TEMP/health-export-reconciliation-tests"
+          "$RUNNER_TEMP/health-export-reconciliation-tests"
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Sources/HealthExportCheckpointTable.swift Streckenschmiede/Tests/HealthExportCheckpointTableSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/health-export-checkpoint-tests"
+          "$RUNNER_TEMP/health-export-checkpoint-tests"
       - name: Test free beta access state model
         run: |
           xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Tests/BetaAccessSelfTest.swift -o "$RUNNER_TEMP/beta-access-tests"
