@@ -74,6 +74,8 @@ struct RideSessionSnapshot: Codable, Equatable {
     var ascentMeters: Double
     var descentMeters: Double
     var samples: [RideSample]
+    // Optional for v1 snapshots written before raw evidence capture.
+    var healthSpeedEvidence: HealthRideSpeedCapture? = nil
 }
 
 /// Owns all ride state transitions, timers, metrics and the recoverable on-disk snapshot.
@@ -119,7 +121,8 @@ final class RideSessionEngine {
             latestSpeedKmh: 0,
             ascentMeters: 0,
             descentMeters: 0,
-            samples: []
+            samples: [],
+            healthSpeedEvidence: HealthRideSpeedCapture()
         )
         snapshot = newSnapshot
         persist(force: true, now: now)
@@ -131,6 +134,7 @@ final class RideSessionEngine {
 
     func pause(now: Date = Date()) {
         guard phase == .recording else { return }
+        snapshot?.healthSpeedEvidence?.closeRecordingInterval(at: now)
         advanceCurrentPhase(to: now)
         snapshot?.phase = .paused
         snapshot?.latestSpeedKmh = 0
@@ -140,6 +144,7 @@ final class RideSessionEngine {
 
     func resume(now: Date = Date()) {
         guard phase == .paused || phase == .recoveryRequired else { return }
+        snapshot?.healthSpeedEvidence?.beginRecordingInterval()
         advanceCurrentPhase(to: now)
         snapshot?.phase = .recording
         snapshot?.stateChangedAt = now
@@ -152,6 +157,7 @@ final class RideSessionEngine {
               phase == .recording || phase == .paused || phase == .recoveryRequired else {
             return snapshot
         }
+        if phase == .recording { snapshot?.healthSpeedEvidence?.closeRecordingInterval(at: now) }
         advanceCurrentPhase(to: now)
         snapshot?.phase = .finishing
         snapshot?.latestSpeedKmh = 0
@@ -161,6 +167,35 @@ final class RideSessionEngine {
         snapshot?.endedAt = now
         persist(force: true, now: now)
         return snapshot
+    }
+
+    // Capture the raw observation separately from the visible route/metrics.
+    // Called even for a fix that the GPX geometry or speed filter will reject.
+    func captureRawHealthSpeed(speedMetersPerSecond: Double, speedAccuracyMetersPerSecond: Double?,
+                               horizontalAccuracyMeters: Double, softwareSimulated: Bool?,
+                               timestamp: Date, receivedAt: Date, includeBoundaryFix: Bool = false) {
+        guard phase == .recording, let intervalStart = snapshot?.stateChangedAt,
+              let startedAt = snapshot?.startedAt, timestamp >= startedAt else { return }
+        snapshot?.healthSpeedEvidence?.observe(
+            speedMetersPerSecond: speedMetersPerSecond,
+            speedAccuracyMetersPerSecond: speedAccuracyMetersPerSecond,
+            horizontalAccuracyMeters: horizontalAccuracyMeters,
+            softwareSimulated: softwareSimulated,
+            timestamp: timestamp, intervalStart: intervalStart, receivedAt: receivedAt,
+            includeBoundaryFix: includeBoundaryFix
+        )
+    }
+
+    func markHealthSpeedCoverageGap() {
+        guard phase == .recording else { return }
+        snapshot?.healthSpeedEvidence?.markCoverageGap()
+    }
+
+    // Persist rejected-only batches too, after existing GPX updates, without
+    // changing the session's five-second write cadence.
+    func persistHealthSpeedEvidenceIfDue(now: Date) {
+        guard phase == .recording, snapshot?.healthSpeedEvidence != nil else { return }
+        persist(force: false, now: now)
     }
 
     @discardableResult
@@ -309,6 +344,8 @@ final class RideSessionEngine {
                     now.timeIntervalSince(loaded.stateChangedAt)
                 )
             }
+            // A crash/relaunch cannot certify observation coverage in the interruption.
+            loaded.healthSpeedEvidence?.markCoverageGap()
             loaded.phase = .recoveryRequired
             loaded.latestSpeedKmh = 0
             loaded.stateChangedAt = now

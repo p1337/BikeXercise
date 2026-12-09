@@ -16,6 +16,8 @@ struct RideArchiveEntry: Codable, Equatable, Identifiable {
     let gpxFileName: String
     // Older rows and active GPX snapshots intentionally decode as nil.
     var finalizedAt: Date? = nil
+    // Missing in legacy archives. Evidence alone never authorizes HealthKit export.
+    var healthSpeedEvidence: HealthRideSpeedCapture? = nil
 
     var id: UUID { rideID }
 

@@ -405,6 +405,8 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             ensureAutomaticDailyRide(now: Date())
             updateLocationMode()
         } else if manager.authorizationStatus != .notDetermined {
+            sessionEngine.markHealthSpeedCoverageGap()
+            sessionEngine.persistHealthSpeedEvidenceIfDue(now: Date())
             manager.stopUpdatingLocation()
         }
     }
@@ -541,7 +543,33 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    private func captureHealthSpeedFix(_ point: CLLocation, receivedAt: Date, includeBoundaryFix: Bool = false) {
+        sessionEngine.captureRawHealthSpeed(
+            speedMetersPerSecond: point.speed,
+            speedAccuracyMetersPerSecond: point.speedAccuracy,
+            horizontalAccuracyMeters: point.horizontalAccuracy,
+            softwareSimulated: point.sourceInformation?.isSimulatedBySoftware,
+            timestamp: point.timestamp, receivedAt: receivedAt,
+            includeBoundaryFix: includeBoundaryFix
+        )
+    }
+
     func locationManager(_ manager: CLLocationManager, didUpdateLocations updates: [CLLocation]) {
+        let evidenceReceiptTime = Date()
+        let evidenceRideID = isRecording ? sessionEngine.snapshot?.rideID : nil
+        defer { sessionEngine.persistHealthSpeedEvidenceIfDue(now: evidenceReceiptTime) }
+        // Capture every raw fix before live-map selection, AutoPause or GPX
+        // filtering. An ambiguous automatic day boundary stays unverified.
+        if evidenceRideID != nil, let rideStart = sessionEngine.snapshot?.startedAt {
+            for fix in updates {
+                if recordingMode == .automatic &&
+                    !Calendar.autoupdatingCurrent.isDate(fix.timestamp, inSameDayAs: rideStart) {
+                    sessionEngine.markHealthSpeedCoverageGap()
+                    continue
+                }
+                captureHealthSpeedFix(fix, receivedAt: evidenceReceiptTime)
+            }
+        }
         guard let point = updates.last(where: {
             $0.horizontalAccuracy >= 0
                 && $0.horizontalAccuracy < 100
@@ -584,6 +612,15 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         guard isRecording else { return }
         let recordingUpdates = autoPauseAction == .resume ? [point] : updates
+        if evidenceRideID != sessionEngine.snapshot?.rideID || evidenceRideID == nil {
+            // New ride or resume: do not double-count the previous recording.
+            // Retain the resume boundary fix conservatively; the engine ignores
+            // observations earlier than the current ride's start.
+            for fix in recordingUpdates {
+                captureHealthSpeedFix(fix, receivedAt: evidenceReceiptTime,
+                                      includeBoundaryFix: autoPauseAction == .resume)
+            }
+        }
         var acceptedPoint = false
         for point in recordingUpdates {
             let sensorSnapshot = sensorSnapshotProvider?(point.timestamp) ?? .empty
@@ -610,6 +647,8 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        sessionEngine.markHealthSpeedCoverageGap()
+        sessionEngine.persistHealthSpeedEvidenceIfDue(now: Date())
         let locationError = error as? CLError
         if locationError?.code == .locationUnknown {
             if !active { status = "GPS-Position wird gesucht" }
@@ -751,7 +790,8 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             descentMeters: snapshot.descentMeters,
             pointCount: snapshot.samples.count,
             gpxFileName: url.lastPathComponent,
-            finalizedAt: snapshot.phase == .finished ? snapshot.endedAt : nil
+            finalizedAt: snapshot.phase == .finished ? snapshot.endedAt : nil,
+            healthSpeedEvidence: snapshot.healthSpeedEvidence
         )
         rideHistory = try RideArchiveStore.upsert(entry)
         return url
