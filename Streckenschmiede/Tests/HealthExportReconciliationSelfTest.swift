@@ -77,6 +77,25 @@ import Foundation
         check(HealthExportReconciliation.isOwnImportEcho(remoteWorkout, expectedSource: source, localRideIDs: [rideID]), "own local echo")
         for object in [forged, newer, remoteRoute] { check(!HealthExportReconciliation.isOwnImportEcho(object, expectedSource: source, localRideIDs: [rideID]), "not own echo") }
         check(!HealthExportReconciliation.isOwnImportEcho(remoteWorkout, expectedSource: source, localRideIDs: []), "retain remote data if local absent")
+        check(HealthExportReconciliation.ownImportRideID(remoteWorkout, expectedSource: source) == rideID, "canonical local identity")
+        check(HealthExportReconciliation.ownImportRideID(remoteWorkout, expectedSource: "") == nil, "missing source")
+        for object in [forged, newer, remoteRoute] {
+            check(HealthExportReconciliation.ownImportRideID(object, expectedSource: source) == nil, "reject noncanonical source/version/route")
+        }
+        for syncID: String? in [nil, "", ready.workoutSyncID.uppercased(), ready.workoutSyncID + "-extra", ready.routeSyncID] {
+            let object = HealthExportRemoteObject(id: workoutID, sourceBundleID: source, syncID: syncID, syncVersion: 1, parentWorkoutID: nil)
+            check(HealthExportReconciliation.ownImportRideID(object, expectedSource: source) == nil, "malformed or route identifier")
+        }
+        let nilVersion = HealthExportRemoteObject(id: workoutID, sourceBundleID: source, syncID: ready.workoutSyncID, syncVersion: nil, parentWorkoutID: nil)
+        check(HealthExportReconciliation.ownImportRideID(nilVersion, expectedSource: source) == nil, "missing version")
+        // Model the two reads around an asynchronous route fetch: the second
+        // must use current archive membership rather than the first snapshot.
+        for before in [false, true] { for after in [false, true] {
+            let initial: Set<UUID> = before ? [rideID] : []
+            let latest: Set<UUID> = after ? [rideID] : []
+            check(HealthExportReconciliation.isOwnImportEcho(remoteWorkout, expectedSource: source, localRideIDs: initial) == before, "initial archive state")
+            check(HealthExportReconciliation.isOwnImportEcho(remoteWorkout, expectedSource: source, localRideIDs: latest) == after, "current archive state at save")
+        } }
         // Combinatorial no-write checks: terminal, wrong permission, unavailable,
         // and unverified ride must never yield a HealthKit write action.
         let observations: [HealthExportObservation] = [.unavailable,.notFound,.ambiguous,.found(workoutID)]

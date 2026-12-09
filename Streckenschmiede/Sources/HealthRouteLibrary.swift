@@ -170,13 +170,16 @@ final class HealthRouteLibrary: ObservableObject {
                 message = "Apple Health: \(imported + failures)/\(candidates.count) aktualisiert …"
                 var record = makeRecord(workout)
                 do {
+                    // The archive is authoritative; a Health cache row is not a local original.
+                    if try ownArchive(for: workout) != nil { continue }
                     var route = try UnifiedRideStore.routeData(id: id)
                     if route?.isEmpty != false {
                         do { route = try await fetchRouteData(workout) }
                         catch { record.routeStatus = error.localizedDescription }
                     }
-                    try saveImported(record, route: route)
-                    imported += 1
+                    if try saveImported(record, route: route, workout: workout) == nil {
+                        imported += 1
+                    }
                 } catch { failures += 1 }
             }
             if HealthImportSyncPolicy.canAdvanceAnchor(failures: failures, cancelled: Task.isCancelled),
@@ -208,9 +211,34 @@ final class HealthRouteLibrary: ObservableObject {
             maximumSpeed: quantity(.cyclingSpeed, .meter().unitDivided(by: .second()), maximum: true).map { $0 * 3.6 })
     }
 
-    // All Health writes run on the main actor. Re-read the current row after
-    // awaiting HealthKit; an overlapping route load may already have saved it.
-    private func saveImported(_ incoming: LibraryRideRecord, route: Data?) throws {
+    // Only the actual HealthKit source, canonical sync identity and a current
+    // finalized local archive prove an echo. Never infer identity from GPX or title.
+    private func ownArchive(for workout: HKWorkout) throws -> RideArchiveEntry? {
+        let object = HealthExportRemoteObject(id: workout.uuid,
+            sourceBundleID: workout.sourceRevision.source.bundleIdentifier,
+            syncID: workout.metadata?[HKMetadataKeySyncIdentifier] as? String,
+            syncVersion: workout.metadata?[HKMetadataKeySyncVersion] as? Int,
+            parentWorkoutID: nil)
+        guard let rideID = HealthExportReconciliation.ownImportRideID(object,
+            expectedSource: HKSource.default().bundleIdentifier) else { return nil }
+        // An unreadable archive is not evidence that the original is absent.
+        return try RideArchiveStore.load().first { $0.rideID == rideID && $0.finalizedAt != nil }
+    }
+
+    private func originalPlaybackURL(_ entry: RideArchiveEntry) throws -> URL {
+        guard let url = RideArchiveStore.gpxURL(for: entry),
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              info.isRegularFile == true, (info.fileSize ?? 0) > 0 else {
+            throw NSError(domain: "BikeXercise.Health", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Lokale Originalfahrt vorhanden, aber ihre GPS-Datei fehlt. Keine Ersatzstrecke erzeugt."])
+        }
+        return url
+    }
+
+    // Both import paths use this synchronous main-actor write boundary. Re-read
+    // the archive after any HealthKit await, before reading or writing a cache row.
+    private func saveImported(_ incoming: LibraryRideRecord, route: Data?, workout: HKWorkout) throws -> RideArchiveEntry? {
+        if let original = try ownArchive(for: workout) { return original }
         var record = incoming
         let old = try UnifiedRideStore.record(id: record.id)
         let oldRoute = try UnifiedRideStore.routeData(id: record.id)
@@ -227,15 +255,28 @@ final class HealthRouteLibrary: ObservableObject {
         record.power = HealthImportSyncPolicy.preservedMetric(record.power, previous: old?.power)
         record.maximumSpeed = HealthImportSyncPolicy.preservedMetric(record.maximumSpeed, previous: old?.maximumSpeed)
         try UnifiedRideStore.save(record, gpx: preserved)
+        return nil
     }
 
     func load(_ workout: HKWorkout) async throws -> URL {
+        // Check before the cache fast path, so an old Health row cannot mask
+        // a known local original. Never delete or overwrite old rows here.
+        if let original = try ownArchive(for: workout) { return try originalPlaybackURL(original) }
         let id = "health-" + workout.uuid.uuidString
         if let cached = try UnifiedRideStore.routeData(id: id), !cached.isEmpty {
             return try UnifiedRideStore.playbackURL(id: id)
         }
-        let data = try await fetchRouteData(workout)
-        try saveImported(makeRecord(workout), route: data)
+        let data: Data
+        do {
+            data = try await fetchRouteData(workout)
+        } catch {
+            // An original may have appeared while the route request was suspended.
+            if let original = try ownArchive(for: workout) { return try originalPlaybackURL(original) }
+            throw error
+        }
+        if let original = try saveImported(makeRecord(workout), route: data, workout: workout) {
+            return try originalPlaybackURL(original)
+        }
         return try UnifiedRideStore.playbackURL(id: id)
     }
 

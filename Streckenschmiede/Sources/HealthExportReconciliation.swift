@@ -69,16 +69,21 @@ enum HealthExportReconciliation {
         return .found(item.id)
     }
 
-    static func isOwnImportEcho(_ object: HealthExportRemoteObject, expectedSource: String,
-                                localRideIDs: Set<UUID>) -> Bool {
+    /// Return a local identity only for the canonical, own-source workout metadata.
+    static func ownImportRideID(_ object: HealthExportRemoteObject, expectedSource: String) -> UUID? {
         let prefix = "bikeexercise.export.workout.v1."
         guard !expectedSource.isEmpty, object.sourceBundleID == expectedSource,
               object.parentWorkoutID == nil, object.syncVersion == HealthExportCheckpoint.syncVersion,
               let syncID = object.syncID, syncID.hasPrefix(prefix),
               let id = UUID(uuidString: String(syncID.dropFirst(prefix.count))),
-              localRideIDs.contains(id),
-              syncID == HealthExportCheckpoint(rideID: id, hasRoute: false).workoutSyncID else { return false }
-        return true
+              syncID == HealthExportCheckpoint(rideID: id, hasRoute: false).workoutSyncID else { return nil }
+        return id
+    }
+
+    static func isOwnImportEcho(_ object: HealthExportRemoteObject, expectedSource: String,
+                                localRideIDs: Set<UUID>) -> Bool {
+        guard let id = ownImportRideID(object, expectedSource: expectedSource) else { return false }
+        return localRideIDs.contains(id)
     }
 
     static func next(_ state: HealthExportCheckpoint, eligible: Bool, exportEnabled: Bool,
