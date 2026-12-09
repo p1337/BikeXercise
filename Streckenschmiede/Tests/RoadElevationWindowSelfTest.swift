@@ -251,6 +251,47 @@ struct RoadElevationWindowSelfTest {
             expect(retryState.install(retryReply(r,[]),for:r,uptime:time+1800),"recovery")
             expect(!retryState.needsCoverage(at:0,uptime:time+3600),"no refetch known")
         }
+        // RFC 9110: both Retry-After forms and existing monotonic backoff.
+        do {
+            let now=Date(timeIntervalSince1970:784110577)
+            let date="Sun, 06 Nov 1994 08:49:37 GMT"
+            func delay(_ header:String?,_ server:String?=nil,_ time:Date=now)->Double? {
+                RoadElevationRetryAfter.delay(header,responseDate:server,now:time)
+            }
+            expect(delay("0")==0,"zero seconds")
+            expect(delay("120")==120,"delay seconds")
+            expect(delay(" 7200 ")==7200,"trim")
+            expect(delay(date)==1200,"IMF-fixdate")
+            expect(delay("Sunday, 06-Nov-94 08:49:37 GMT")==1200,"RFC850")
+            expect(delay("Sun Nov  6 08:49:37 1994")==1200,"asctime")
+            expect(delay(date,"Sun, 06 Nov 1994 08:19:37 GMT")==1800,"server clock precedence")
+            expect(delay(date,"Sun, 06 Nov 1994 08:39:37 GMT")==1200,"local delay not shortened")
+            expect(delay(date,nil,now.addingTimeInterval(1300))==0,"past date")
+            for invalid in ["", "-1", "1.5", "NaN", "Infinity", "+10", "1e3", "xyz", "Sun, 06 Nov 1994 08:49:37 GMT garbage", "Mon, 06 Nov 1994 08:49:37 GMT", String(repeating:"9",count:129)] {
+                expect(delay(invalid)==nil,"invalid \(invalid)")
+            }
+            expect(delay(nil)==nil,"missing")
+            var p=RoadElevationRequestPolicy()
+            expect(p.reserve(at:100),"reserve")
+            p.failed(at:110,status:503,retryAfter:7200)
+            expect(p.nextAllowed==7310,"503 honors longer retry")
+            expect(!p.canRequest(at:7309.9) && p.canRequest(at:7310),"503 boundary")
+            p.failed(at:120,status:429,retryAfter:20)
+            expect(p.nextAllowed==7310,"old long throttle not shortened")
+            p.noCoverage(at:120)
+            expect(p.nextAllowed==7310,"empty coverage not shorten")
+            var q=RoadElevationRequestPolicy()
+            q.failed(at:100,status:429,retryAfter:20)
+            expect(q.nextAllowed==400,"429 baseline")
+            q.failed(at:500,status:503,retryAfter:20)
+            expect(q.nextAllowed==590,"503 baseline")
+            q.failed(at:600,status:503,retryAfter:.nan)
+            expect(q.nextAllowed==690,"invalid retry fallback")
+            q.failed(at:700,status:404,retryAfter:5000)
+            expect(q.disabled && !q.canRequest(at:100000),"unsupported endpoint still disabled")
+            q.resetProvider()
+            expect(!q.disabled && !q.canRequest(at:5699) && q.canRequest(at:5700),"reset retains server throttle")
+        }
         print("\(checks) assertions passed")
     }
 }

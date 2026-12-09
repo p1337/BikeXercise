@@ -214,7 +214,8 @@ struct RoadElevationRequestPolicy {
         if let status, (400..<500).contains(status), status != 408, status != 429 {
             disabled = true
         }
-        let delay = status == 429 ? max(300, retryAfter.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0) : 90
+        let serverDelay = retryAfter.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
+        let delay = max(status == 429 ? 300.0 : 90.0, serverDelay)
         nextAllowed = max(nextAllowed, uptime + delay)
     }
     mutating func noCoverage(at uptime: Double) {
@@ -239,5 +240,50 @@ enum RoadElevationEndpoint {
               c.path.hasSuffix("/route") else { return nil }
         c.path = String(c.path.dropLast(5)) + "height"
         return c.url
+    }
+}
+
+/// RFC 9110 §10.2.3: Retry-After is delay-seconds or HTTP-date.
+/// Use the server's Date when available, without shortening a delay because
+/// of the local device clock. Convert once to a monotonic interval at the caller.
+enum RoadElevationRetryAfter {
+    static func delay(_ header: String?, responseDate: String? = nil, now: Date) -> Double? {
+        guard let header else { return nil }
+        let value = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.utf8.count <= 128 else { return nil }
+        if value.utf8.allSatisfy({ (48...57).contains($0) }) {
+            guard let seconds = Double(value), seconds.isFinite else { return nil }
+            return seconds
+        }
+        guard let target = httpDate(value, now: now) else { return nil }
+        let localDelay = target.timeIntervalSince(now)
+        let serverDelay = responseDate.flatMap { httpDate($0, now: now) }
+            .map { target.timeIntervalSince($0) } ?? localDelay
+        let delay = max(0, localDelay, serverDelay)
+        return delay.isFinite ? delay : nil
+    }
+
+    private static func httpDate(_ raw: String, now: Date) -> Date? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 128 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.isLenient = false
+        formatter.twoDigitStartDate = calendar.date(byAdding: .year, value: -50, to: now)
+        for format in ["EEE, dd MMM yyyy HH:mm:ss 'GMT'", "EEEE, dd-MMM-yy HH:mm:ss 'GMT'", "EEE MMM d HH:mm:ss yyyy"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: value) {
+                // DateFormatter may accept trailing material or normalize some
+                // malformed values. Normalize only repeated spaces (asctime).
+                let expected = formatter.string(from: date).split(separator: " ").joined(separator: " ")
+                let received = value.split(separator: " ").joined(separator: " ")
+                if expected == received { return date }
+            }
+        }
+        return nil
     }
 }

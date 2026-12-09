@@ -137,7 +137,11 @@ struct ValhallaRouteProvider {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200...299).contains(http.statusCode) else {
             var info: [String: Any] = [:]
-            if let value = http.value(forHTTPHeaderField: "Retry-After"), let seconds = Double(value) {
+            if let seconds = RoadElevationRetryAfter.delay(
+                http.value(forHTTPHeaderField: "Retry-After"),
+                responseDate: http.value(forHTTPHeaderField: "Date"),
+                now: Date()
+            ) {
                 info["retryAfter"] = seconds
             }
             throw NSError(domain: "BikeXercise.ElevationHTTP", code: http.statusCode, userInfo: info)
