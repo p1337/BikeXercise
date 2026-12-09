@@ -35,8 +35,8 @@ struct RoadElevationWindow: Sendable {
               UUID(uuidString: reply.id) == id,
               reply.shape.count == stations.count, reply.height.count == stations.count,
               zip(reply.shape, stations).allSatisfy({ p, s in
-                  p.valid && abs(p.lat - s.coordinate.lat) <= 0.000002 &&
-                  abs((p.lon - s.coordinate.lon + 540).truncatingRemainder(dividingBy: 360) - 180) <= 0.000002
+                  p.valid && abs(p.lat - s.coordinate.lat) <= 0.000005 &&
+                  abs((p.lon - s.coordinate.lon + 540).truncatingRemainder(dividingBy: 360) - 180) <= 0.000005
               }) else { return nil }
         return reply.height.map { h in
             guard let h, h.isFinite, (-1000...10000).contains(h) else { return nil }
@@ -46,7 +46,8 @@ struct RoadElevationWindow: Sendable {
 }
 
 /// One rolling distance-indexed cache. A route replacement invalidates pending
-/// responses. Exact unchanged route prefix can retain already fetched heights.
+/// responses except for exact append-only extensions, which preserve the
+/// pending request and all previously fetched heights.
 struct RoadElevationWindowState {
     struct Observation: Equatable { let meters: Double; let elevation: Double? }
     private(set) var revision = UUID()
@@ -77,6 +78,13 @@ struct RoadElevationWindowState {
         for i in 0..<min(points.count, next.count) {
             guard points[i] == next[i], distances[i] == nextDistances[i] else { break }
             shared = i
+        }
+        // Pure extension does not alter any previously requested station.
+        // Preserve the request epoch and in-flight echo; all replacements
+        // (including truncation and diverging suffixes) invalidate it.
+        if shared == points.count - 1, points.count >= 2, next.count > points.count {
+            points = next; distances = nextDistances
+            return true
         }
         let prefixEnd = shared >= 1 ? distances[shared] : -1
         values = values.filter { $0.key <= prefixEnd }

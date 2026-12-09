@@ -30,7 +30,7 @@ struct RoadElevationWindowSelfTest {
         expect(state.replace(points:[p(0),p(0.001),p(0.001,0.001)],distances:[0,100,145]),"same geometry")
         expect(state.revision==old,"same geometry stable")
         expect(state.replace(points:[p(0),p(0.001),p(0.001,0.001),p(0.002,0.001)],distances:[0,100,145,250]),"append")
-        expect(state.revision != old,"new revision")
+        expect(state.revision == old,"exact append retains request epoch")
         let tail=state.nextWindow(at:120)!
         expect(tail.stations.map(\.meters)==[150,180,210,240,250],"only newly exposed distances")
         expect(state.observations(at:90).contains(where:{$0.meters==60 && $0.elevation==103}),"prefix preserved")
@@ -40,6 +40,47 @@ struct RoadElevationWindowSelfTest {
         expect(branch.stations.map(\.meters)==[120,150,180,210],"only shared prefix retained")
         state.fail(branch)
         expect(state.nextWindow(at:100) != nil,"failure retry possible, caller backoff required")
+        // Provider documentation: https://valhalla.github.io/valhalla/api/elevation/api-reference/
+        let input = [[40.712431,-76.504916],[40.712275,-76.605259],[40.712122,-76.805694],[40.722431,-76.884916],[40.812275,-76.905259],[40.912122,-76.965694]]
+        let echo = [[40.712433,-76.504913],[40.712276,-76.605263],[40.712124,-76.805695],[40.722431,-76.884918],[40.812275,-76.905258],[40.912121,-76.965691]]
+        let rounded = RoadElevationWindow(revision: UUID(), id: UUID(), stations: input.enumerated().map { i, c in
+            .init(meters: Double(i)*30, coordinate: .init(lat:c[0],lon:c[1]))
+        })
+        let documented: [Double?] = [307,272,204,204,180,198]
+        func echoReply(_ coords:[[Double]], _ heights:[Double?] = documented, _ id:UUID? = nil)->Data {
+            try! JSONSerialization.data(withJSONObject:["id":(id ?? rounded.id).uuidString,"shape":coords.map{["lat":$0[0],"lon":$0[1]]},"height":heights.map{$0.map{$0 as Any} ?? NSNull()}])
+        }
+        expect(rounded.decode(echoReply(echo)) == documented,"documented rounded echo accepted")
+        expect(rounded.decode(echoReply(input)) == documented,"exact echo accepted")
+        expect(rounded.decode(echoReply(Array(echo.reversed()))) == nil,"reordered rounded echo rejected")
+        expect(rounded.decode(echoReply(echo,documented,UUID())) == nil,"wrong rounded echo ID")
+        expect(rounded.decode(echoReply(Array(echo.dropLast()))) == nil,"wrong echo count")
+        expect(rounded.decode(echoReply(echo,Array(documented.dropLast()))) == nil,"wrong heights count")
+        var shifted = echo; shifted[2][0] += 0.000020
+        expect(rounded.decode(echoReply(shifted)) == nil,"unrelated coordinate rejected")
+        var absent = documented; absent[2] = nil
+        expect(rounded.decode(echoReply(echo,absent)) == absent,"rounded null stays unknown")
+        var invalid = documented; invalid[2] = -9999
+        expect(rounded.decode(echoReply(echo,invalid))?[2] == nil,"invalid DEM stays unknown")
+        let antiEcho = RoadElevationWindow(revision:UUID(),id:rounded.id,stations:[.init(meters:0,coordinate:p(179.999999))])
+        expect(antiEcho.decode(echoReply([[0,-179.999999]],[12])) == [12],"rounded dateline echo accepted")
+        var append = RoadElevationWindowState()
+        expect(append.replace(points:[p(0),p(0.001)],distances:[0,80]),"append base")
+        let inFlight=append.nextWindow(at:0)!, epoch=append.revision
+        expect(append.replace(points:[p(0),p(0.001),p(0.002)],distances:[0,80,160]),"extend while pending")
+        expect(append.revision == epoch && append.nextWindow(at:80) == nil,"one pending same epoch")
+        expect(append.install(reply(inFlight),for:inFlight),"unchanged stations still accepted")
+        expect(append.observations(at:40).contains(where:{$0.meters==30 && $0.elevation==101.5}),"prefix heights installed")
+        let newTail=append.nextWindow(at:80)!
+        expect(newTail.stations.map(\.meters)==[90,120,150,160],"only newly exposed stations")
+        expect(append.replace(points:[p(0),p(0.001),p(0.003)],distances:[0,80,240]),"diverging suffix")
+        expect(append.revision != epoch && !append.install(reply(newTail),for:newTail),"branch rejects stale reply")
+        let pendingBranch=append.nextWindow(at:80)!, branchEpoch=append.revision
+        expect(append.replace(points:[p(0),p(0.001)],distances:[0,80]),"truncate pending")
+        expect(append.revision != branchEpoch && !append.install(reply(pendingBranch),for:pendingBranch),"truncation rejects stale reply")
+        let truncatedEpoch=append.revision
+        expect(append.replace(points:[p(0),p(0.001),p(0.002)],distances:[0,81,160]),"change prefix distance")
+        expect(append.revision != truncatedEpoch,"changed distance is not append")
         var long=RoadElevationWindowState()
         expect(long.replace(points:[p(0),p(0.1)],distances:[0,10000]),"long route")
         let near=long.nextWindow(at:5000)!
