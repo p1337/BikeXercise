@@ -2532,6 +2532,31 @@ private struct RideDashboard: View {
     }
 
     private var rideControlButton: some View {
+        HStack(spacing: 6) {
+            // In portrait the control stays right-aligned; in the docked
+            // landscape toolbar the status extends inward from the left.
+            if ride.isAutoPaused && !landscapeDocked { autoPauseStatusLabel }
+            rideControlMenu
+            if ride.isAutoPaused && landscapeDocked { autoPauseStatusLabel }
+        }
+    }
+
+    private var autoPauseStatusLabel: some View {
+        Text("Autopause")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
+            // This is a status label, not a second button. The menu already
+            // exposes the corresponding accessibility value.
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private var rideControlMenu: some View {
         Menu {
             Button(action: toggleRidePause) {
                 Label(
@@ -2569,16 +2594,8 @@ private struct RideDashboard: View {
             }
             .disabled(!ride.hasRideData)
         } label: {
-            VStack(spacing: 2) {
-                Image(systemName: rideControlIcon)
-                    .font(.system(size: ride.isAutoPaused ? 15 : 19, weight: .black))
-                if ride.isAutoPaused {
-                    Text("Autopause")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-            }
+            Image(systemName: rideControlIcon)
+                .font(.system(size: ride.isAutoPaused ? 15 : 19, weight: .black))
                 .frame(width: landscapeDocked ? (ride.isAutoPaused ? 68 : 44) : 76, height: landscapeDocked ? 42 : 88)
                 .modifier(RideGlyphContrast())
                 .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))

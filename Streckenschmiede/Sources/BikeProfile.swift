@@ -528,8 +528,11 @@ enum RiderProfileStore {
 
     static func save(_ profile: RiderProfile, to url: URL = defaultURL()) throws {
         guard profile.isValid else { throw BikeProfileStore.profileError("Ungültiges Fahrerprofil") }
+        let data = try JSONEncoder().encode(profile)
+        // Never replace a readable profile with a file the existing loader rejects.
+        guard data.count <= 16384 else { throw BikeProfileStore.profileError("Fahrerprofil zu groß") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(profile).write(to: url, options: .atomic)
+        try data.write(to: url, options: .atomic)
     }
 
     static func defaultURL() -> URL {

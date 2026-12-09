@@ -216,6 +216,8 @@ jobs:
           "$RUNNER_TEMP/RiderHealthReadAdapterDisabledSelfTest"
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthProfileDiskSelfTest.swift -o "$RUNNER_TEMP/RiderHealthProfileDiskSelfTest"
           "$RUNNER_TEMP/RiderHealthProfileDiskSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderProfileSizeSelfTest.swift -o "$RUNNER_TEMP/RiderProfileSizeSelfTest"
+          "$RUNNER_TEMP/RiderProfileSizeSelfTest"
       - name: Test preferred sensor sources and automatic fallback
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
