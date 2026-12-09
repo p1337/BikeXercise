@@ -85,7 +85,7 @@ import Foundation
         check(IndoorVideoMotionPolicy.nextDistance(current:Double.greatestFiniteMagnitude/2,integratedMeters:Double.greatestFiniteMagnitude,courseEnd:Double.greatestFiniteMagnitude)==Double.greatestFiniteMagnitude,"overflow-safe clamp")
         // The last tick can be below the ordinary 1-second drift threshold,
         // yet the terminal seek must be requested even at zero final speed.
-        check(abs(10.0 - 9.3) < 1, "baseline drift threshold misses terminal target")
+        check(abs(Double(10.0) - Double(9.3)) < 1, "baseline drift threshold misses terminal target")
         check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:10,mediaDuration:10.4)==10,"seek logical endpoint inside footage")
         for duration in [0.0001, 0.1, 1, 10.4, 3600] {
             let endpoint = IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:duration,mediaDuration:duration)!
