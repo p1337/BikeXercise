@@ -41,12 +41,31 @@ import Foundation
             check(result.allSatisfy { $0.to.meters - $0.from.meters == 5 }, "never connects across missing station \(missing)")
             check(result.count == (missing == 0 || missing == regular.count-1 ? 3 : 2), "remaining segments \(missing)")
         }
-        // Exhaust every visibility combination of a rolling projection window.
+        // Exact user-reported missing-terrain comparison (synthetic screen points).
+        let comparison = [s(100,120,170), s(112,nil), s(124,220,300)]
+        check(edges(comparison,along:112,zoom:112,extent:900).isEmpty,
+              "100/112/124 m missing middle point must not connect")
+        let continuous = [s(100,120,170), s(112,180,200), s(124,220,300)]
+        check(edges(continuous,along:112,zoom:112,extent:900).count == 2,
+              "same comparison with valid middle projection stays connected")
+        // Explicit typed subexpressions avoid exponential type-check work in Xcode 16.4.
         for bits in 0..<256 {
-            let samples = (0..<8).map { i in s(Double(i*5), bits & (1<<i) == 0 ? nil : CGFloat(i*10)) }
+            var samples: [IndoorTerrainProjectedSample] = []
+            var visible: [Bool] = []
+            for i in 0..<8 {
+                let mask: Int = 1 << i
+                let present: Bool = (bits & mask) != 0
+                visible.append(present)
+                let x: CGFloat? = present ? CGFloat(i * 10) : nil
+                samples.append(s(Double(i * 5), x))
+            }
             let actual = edges(samples)
-            let expected = (0..<7).filter { bits & (1<<$0) != 0 && bits & (1<<($0+1)) != 0 }
-            check(actual.map { Int($0.from.meters/5) } == expected, "visibility mask \(bits)")
+            var expected: [Int] = []
+            for i in 0..<7 {
+                if visible[i] && visible[i + 1] { expected.append(i) }
+            }
+            let actualStations: [Int] = actual.map { edge in Int(edge.from.meters / 5.0) }
+            check(actualStations == expected, "visibility mask \(bits)")
         }
         print("\(count)/\(count) terrain projection continuity assertions passed")
     }
