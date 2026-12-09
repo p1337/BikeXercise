@@ -64,7 +64,48 @@ struct IndoorPowerPhysicsSelfTest {
         expect(bike.lastTravelMeters == 0 && bike.metersPerSecond == 0, "reset")
         print("\(checks)/\(checks) travel-step assertions passed")
     }
+
+    static func testTravelBoundary() {
+        var checks = 0
+        func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+            precondition(condition(), message); checks += 1
+        }
+        var bike = IndoorPowerPhysics()
+        bike.metersPerSecond = 10
+        bike.step(watts: 250, grade: 0.05, seconds: 0.25)
+        let partial = bike.constrainTravel(grade: 0.05, availableHorizontal: 100, holdHorizontal: 1)
+        expect(partial.horizontalMeters == 1, "hold position")
+        expect(abs(partial.roadMeters - hypot(1, 0.05)) < 1e-9, "actual road distance")
+        expect(bike.metersPerSecond == 0 && bike.lastTravelMeters == 0, "hold resets kinetic state")
+        for _ in 0..<600 {
+            bike.step(watts: 600, grade: -0.1, seconds: 0.1)
+            let stopped = bike.constrainTravel(grade: -0.1, availableHorizontal: 100, holdHorizontal: 0)
+            expect(stopped.horizontalMeters == 0 && stopped.roadMeters == 0 && bike.kmh == 0, "blocked tick")
+        }
+        bike.step(watts: 250, grade: 0, seconds: 0.1)
+        let resumed = bike.constrainTravel(grade: 0, availableHorizontal: 100)
+        expect(resumed.horizontalMeters > 0 && resumed.horizontalMeters < 0.1 && bike.kmh < 2, "launch from rest")
+        bike.metersPerSecond = 10
+        bike.step(watts: 250, grade: 0, seconds: 0.1)
+        let exact = bike.lastTravelMeters
+        let end = bike.constrainTravel(grade: 0, availableHorizontal: exact)
+        expect(end.horizontalMeters == exact && bike.kmh == 0, "exact endpoint")
+        bike.metersPerSecond = 10
+        bike.step(watts: 250, grade: 0, seconds: 0.1)
+        let moving = bike.metersPerSecond
+        let open = bike.constrainTravel(grade: nil, availableHorizontal: 100)
+        expect(open.roadMeters > 0 && bike.metersPerSecond == moving, "open road preserves speed")
+        let invalid = bike.constrainTravel(grade: 0, availableHorizontal: .nan)
+        expect(invalid.roadMeters == 0 && bike.kmh == 0, "invalid geometry fails closed")
+        bike.metersPerSecond = 10
+        bike.step(watts: 0, grade: -0.1, seconds: 0.1)
+        let past = bike.constrainTravel(grade: -0.1, availableHorizontal: -1)
+        expect(past.roadMeters == 0 && bike.kmh == 0, "past route end")
+        print("\(checks)/\(checks) boundary assertions passed")
+    }
+
     static func main() {
+        testTravelBoundary()
         testTravelStep()
         let low = run(100), high = run(250)
         precondition(low.kmh > 15 && high.kmh > low.kmh + 5)

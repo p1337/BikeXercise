@@ -59,6 +59,24 @@ struct IndoorPowerPhysics {
 
     var kmh: Double { metersPerSecond * 3.6 }
     mutating func reset() { metersPerSecond = 0; lastTravelMeters = 0 }
+
+    /// A route/turn boundary is an actual virtual stop, not a speed limit.
+    /// Keep the distance already traveled, but discard untraveled kinetic state.
+    mutating func constrainTravel(grade: Double?, availableHorizontal: Double,
+                                  holdHorizontal: Double? = nil) -> IndoorTravelStep {
+        let progress = IndoorTravelStep.constrained(travelMeters: lastTravelMeters,
+            grade: grade, availableHorizontal: availableHorizontal, holdHorizontal: holdHorizontal)
+        guard availableHorizontal.isFinite, holdHorizontal.map({ $0.isFinite }) ?? true,
+              grade.map({ $0.isFinite }) ?? true else {
+            reset()
+            return progress
+        }
+        let boundary = max(0, min(availableHorizontal, holdHorizontal ?? availableHorizontal))
+        if progress.horizontalMeters >= boundary {
+            reset()
+        }
+        return progress
+    }
 }
 
 /// Grade is rise / horizontal distance. Virtual speed is along the road;

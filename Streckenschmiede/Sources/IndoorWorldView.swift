@@ -3328,21 +3328,25 @@ struct IndoorWorldView: View {
         let uptime = ProcessInfo.processInfo.systemUptime
         let dt = IndoorResumePolicy.simulationStep(elapsed: uptime - (lastTickUptime ?? uptime))
         lastTickUptime = uptime
-        let travel = advancePowerPhysics(now: now, dt: dt)
         if mode == .video, let course = realVideoCourse {
+            _ = advancePowerPhysics(now: now, dt: dt)
             advanceRealVideo(course: course, now: now, dt: dt)
             return
         }
         if fullscreen, mode != .video, let rider = riderPosition ?? current {
             refreshRoadNetwork(at: rider)
             if roadRecoveryPending {
+                powerPhysics.reset()
                 if !placeOnInitialRoad(at: rider, allowRecovery: true) {
                     refreshRoadNetwork(at: rider, retry: true)
                     return
                 }
                 return
             }
-            if checkRoadPlacement(at: rider, now: now) { return }
+            if checkRoadPlacement(at: rider, now: now) {
+                powerPhysics.reset()
+                return
+            }
             refreshMinimapRoads(at: rider)
             if let until = recoveryUntil, flightRouteAlong >= until - 0.5 {
                 recoveryUntil = nil
@@ -3363,6 +3367,8 @@ struct IndoorWorldView: View {
                 prepareRoadContinuation(from: endpoint, to: destination)
             }
         }
+        // Resolve synchronous route changes before integrating speed and grade.
+        let travel = advancePowerPhysics(now: now, dt: dt)
         guard running, !routing, (mode == .video ? speed > 0 : travel.meters > 0) else {
             if player?.rate != 0 { player?.pause() }
             if fullscreen, mode != .video, let p = riderPosition ?? current { updateCamera(p) }
@@ -3378,7 +3384,7 @@ struct IndoorWorldView: View {
             let available = (routeDistances.last ?? 0) - flightRouteAlong
             // Both the route end and turn hold are horizontal coordinates.
             // Only count the corresponding traveled road distance.
-            let progress = IndoorTravelStep.constrained(travelMeters: travel.meters,
+            let progress = powerPhysics.constrainTravel(
                 grade: travel.grade, availableHorizontal: available,
                 holdHorizontal: turnHoldDistance.map { $0 - flightRouteAlong })
             step = progress.horizontalMeters
