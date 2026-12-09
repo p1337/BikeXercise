@@ -83,6 +83,27 @@ import Foundation
         }
         check(IndoorVideoMotionPolicy.nextDistance(current:10,integratedMeters:1,courseEnd:9)==nil,"invalid boundary")
         check(IndoorVideoMotionPolicy.nextDistance(current:Double.greatestFiniteMagnitude/2,integratedMeters:Double.greatestFiniteMagnitude,courseEnd:Double.greatestFiniteMagnitude)==Double.greatestFiniteMagnitude,"overflow-safe clamp")
-        print("\(checks)/\(checks) real-video motion policy assertions passed (including 2 baseline defect reproductions)")
+        // The last tick can be below the ordinary 1-second drift threshold,
+        // yet the terminal seek must be requested even at zero final speed.
+        check(abs(10.0 - 9.3) < 1, "baseline drift threshold misses terminal target")
+        check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:10,mediaDuration:10.4)==10,"seek logical endpoint inside footage")
+        for duration in [0.0001, 0.1, 1, 10.4, 3600] {
+            let endpoint = IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:duration,mediaDuration:duration)!
+            check(endpoint >= 0 && endpoint < duration,"media-end seek stays within footage")
+            check(duration-endpoint <= 1.0/600.0 + 1e-10,"endpoint correction is at most one seek tick")
+            check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:0,mediaDuration:duration)==0,"start target remains zero")
+        }
+        for bad in [Double.nan,.infinity,-1] {
+            check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:bad,mediaDuration:10)==nil,"invalid terminal target")
+            check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:0,mediaDuration:bad)==nil,"invalid duration")
+            check(!IndoorVideoMotionPolicy.canResumeRealVideo(current:bad,courseEnd:10),"invalid resume current")
+            check(!IndoorVideoMotionPolicy.canResumeRealVideo(current:0,courseEnd:bad),"invalid resume endpoint")
+        }
+        check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:10.5,mediaDuration:10)==nil,"mismatched media duration rejected")
+        check(IndoorVideoMotionPolicy.terminalSeekTarget(courseSeconds:0,mediaDuration:0)==nil,"empty media rejected")
+        check(IndoorVideoMotionPolicy.canResumeRealVideo(current:9.999,courseEnd:10),"ordinary pause can resume")
+        check(!IndoorVideoMotionPolicy.canResumeRealVideo(current:10,courseEnd:10),"completed real-video cannot resume")
+        check(!IndoorVideoMotionPolicy.canResumeRealVideo(current:11,courseEnd:10),"overshot course cannot resume")
+        print("\(checks)/\(checks) real-video motion policy assertions passed (including 3 baseline defect reproductions)")
     }
 }

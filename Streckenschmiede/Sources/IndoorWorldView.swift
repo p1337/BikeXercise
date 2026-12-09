@@ -548,6 +548,11 @@ struct IndoorWorldView: View {
             cancelRoadElevationTask()
             running = false
             powerHUDWatts = nil
+            // A late seek callback from the dismissed ride must not update
+            // the next ride or its completion message.
+            videoSeekGeneration = UUID()
+            videoSeekInFlight = false
+            player?.currentItem?.cancelPendingSeeks()
             player?.pause()
             finishLibraryTraining()
         }) { fullscreenRide }
@@ -762,7 +767,7 @@ struct IndoorWorldView: View {
         seekRealVideo(to: course.position(atMeters: 0).videoSeconds)
     }
 
-    private func seekRealVideo(to seconds: Double) {
+    private func seekRealVideo(to seconds: Double, terminal: Bool = false) {
         guard let player, seconds.isFinite, seconds >= 0 else { return }
         let generation = UUID()
         videoSeekGeneration = generation
@@ -777,7 +782,7 @@ struct IndoorWorldView: View {
                 if !finished {
                     running = false
                     routeError = true
-                    message = "Videoposition nicht verfügbar. Fahrt erneut starten."
+                    message = terminal ? "Streckenende erreicht – Zielbild nicht verfügbar." : "Videoposition nicht verfügbar. Fahrt erneut starten."
                 }
             }
         }
@@ -847,6 +852,15 @@ struct IndoorWorldView: View {
             powerPhysics.reset()
             player.pause()
             message = "Gefilmtes Streckenende erreicht"
+            // The final course position is authoritative even when playback
+            // was within the ordinary drift tolerance on the preceding tick.
+            if let endpoint = IndoorVideoMotionPolicy.terminalSeekTarget(
+                    courseSeconds: target, mediaDuration: player.currentItem?.duration.seconds ?? .nan) {
+                seekRealVideo(to: endpoint, terminal: true)
+            } else {
+                routeError = true
+                message = "Streckenende erreicht – Zielbild nicht verfügbar."
+            }
             return
         }
         // Keep the last positive braking distance even when the final speed is zero.
@@ -2668,6 +2682,10 @@ struct IndoorWorldView: View {
     }
 
     private func toggleRidePlayback() {
+        if !running, mode == .video, let course = realVideoCourse,
+           !IndoorVideoMotionPolicy.canResumeRealVideo(current: accumulated, courseEnd: course.distanceMeters) {
+            return
+        }
         running.toggle()
         if !running { player?.pause() }
     }
