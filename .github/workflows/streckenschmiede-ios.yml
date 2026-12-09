@@ -77,6 +77,10 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/RoadElevationWindowSelfTest.swift -o "$RUNNER_TEMP/road-elevation-tests"
           "$RUNNER_TEMP/road-elevation-tests"
+      - name: Test monotonic shared Valhalla request gate
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/ValhallaRequestGate.swift Streckenschmiede/Tests/ValhallaRequestGateSelfTest.swift -o "$RUNNER_TEMP/valhalla-gate-tests"
+          "$RUNNER_TEMP/valhalla-gate-tests"
       - name: Test live indoor junction and open-world decisions
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorRoadNetwork.swift Streckenschmiede/Tests/IndoorRoadNetworkSelfTest.swift -o "$RUNNER_TEMP/indoor-road-tests"

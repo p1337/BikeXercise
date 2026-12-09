@@ -1,51 +1,5 @@
 import Foundation
 
-actor ValhallaRequestGate {
-    static let shared = ValhallaRequestGate()
-
-    private struct CachedResponse {
-        let createdAt: Date
-        let data: Data
-    }
-
-    private var lastRequestAt: Date?
-    private var cache: [String: CachedResponse] = [:]
-    private let minimumRequestInterval: TimeInterval = 1.1
-    private let cacheLifetime: TimeInterval = 60 * 60
-    private let maximumCacheEntries = 64
-
-    func cachedData(for key: String, now: Date = Date()) -> Data? {
-        guard let entry = cache[key], now.timeIntervalSince(entry.createdAt) <= cacheLifetime else {
-            cache.removeValue(forKey: key)
-            return nil
-        }
-        return entry.data
-    }
-
-    func waitForRequestSlot(now: Date = Date()) async throws {
-        let earliest = lastRequestAt?.addingTimeInterval(minimumRequestInterval) ?? now
-        let scheduledAt = max(now, earliest)
-        // Reserve the slot before suspending. Actor methods are reentrant at
-        // `await`; without this reservation concurrent route requests could
-        // wake together and defeat the public-service throttle.
-        lastRequestAt = scheduledAt
-        let delay = scheduledAt.timeIntervalSince(now)
-        if delay > 0 {
-            try await Task.sleep(
-                nanoseconds: UInt64((delay * 1_000_000_000).rounded(.up))
-            )
-        }
-    }
-
-    func store(_ data: Data, for key: String, now: Date = Date()) {
-        if cache.count >= maximumCacheEntries,
-           let oldest = cache.min(by: { $0.value.createdAt < $1.value.createdAt })?.key {
-            cache.removeValue(forKey: oldest)
-        }
-        cache[key] = CachedResponse(createdAt: now, data: data)
-    }
-}
-
 struct ValhallaRouteProvider {
     private let endpoint: URL
     private let session: URLSession
@@ -81,6 +35,7 @@ struct ValhallaRouteProvider {
         }
 
         try await ValhallaRequestGate.shared.waitForRequestSlot()
+        try Task.checkCancellation()
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 25
