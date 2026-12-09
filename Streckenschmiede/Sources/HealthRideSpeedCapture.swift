@@ -35,6 +35,19 @@ struct HealthRideSpeedCapture: Codable, Equatable {
         // to an earlier pause or ride. A known resume boundary fix is retained
         // conservatively, without claiming coverage of the paused period.
         guard timestamp >= intervalStart || includeBoundaryFix else { return }
+        // A fresh fix that actually triggered AutoPause resume precedes the
+        // new recording interval by acquisition/dispatch latency. Preserve its
+        // speed evidence, but do not claim a sample inside the interval or
+        // advance the coverage cursor. GPSEvidenceAutoPause uses a 3 s age limit.
+        if includeBoundaryFix, lastObservationAt == nil, timestamp < intervalStart,
+           timestamp <= receivedAt, receivedAt <= intervalStart,
+           intervalStart.timeIntervalSince(timestamp) <= 3 {
+            record(speedMetersPerSecond: speedMetersPerSecond,
+                   speedAccuracyMetersPerSecond: speedAccuracyMetersPerSecond,
+                   horizontalAccuracyMeters: horizontalAccuracyMeters,
+                   softwareSimulated: softwareSimulated)
+            return
+        }
         if timestamp < intervalStart || abs(timestamp.timeIntervalSince(receivedAt)) >= Self.maximumUnobservedSeconds {
             markCoverageGap()
         }

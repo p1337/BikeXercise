@@ -15,6 +15,14 @@ import Foundation
         #if !os(iOS) || targetEnvironment(simulator) || targetEnvironment(macCatalyst)
         check(!BetaChannelEvidencePolicy.verifiedCurrentBuild, "no eligibility off device")
         #endif
+        for eligible in [false, true] {
+            for optedIn in [false, true] {
+                let state = BetaAccessState.resolve(verifiedAdHocChannel: eligible, optedIn: optedIn)
+                let expected = eligible ? (optedIn ? "Pro aktiv · kostenlos" : "Kostenlos aktivierbar") : "Demo aktiv"
+                check(state.accountStatus == expected, "account status from entitlement and opt-in")
+                check((state == .betaPremium) == (eligible && optedIn), "only verified active access")
+            }
+        }
         let suite = "BikeXercise.BetaChannelSelfTest.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName:suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

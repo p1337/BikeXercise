@@ -45,7 +45,33 @@ import Foundation
         var boundary = continuous
         boundary.beginRecordingInterval()
         observe(&boundary, at: 99, received: 100, startAt: 100, speed: 130, boundary: true)
-        check(boundary.hasAtOrAboveLimit && boundary.hasCoverageGap,"resume boundary spike retained")
+        check(boundary.hasAtOrAboveLimit && !boundary.hasCoverageGap,"fresh resume boundary spike retained")
+        var fresh = continuous
+        fresh.beginRecordingInterval()
+        observe(&fresh, at: 99.95, received: 100, startAt: 100.01, boundary: true)
+        check(!fresh.hasCoverageGap && fresh.rawObservationCount == 3,"fresh triggering fix retained")
+        check(fresh.lastObservationAt == nil,"boundary does not claim recording-time coverage")
+        var boundaryOnly = fresh
+        boundaryOnly.closeRecordingInterval(at: start.addingTimeInterval(101))
+        check(boundaryOnly.hasCoverageGap,"boundary alone is not recording coverage")
+        observe(&fresh, at: 101, startAt: 100.01)
+        fresh.closeRecordingInterval(at: start.addingTimeInterval(102))
+        check(fresh.assessment == .belowLimitWithMeasuredEvidence,"normal resume completes coverage")
+        var stale = continuous
+        stale.beginRecordingInterval()
+        observe(&stale, at: 96, received: 100, startAt: 100.01, boundary: true)
+        check(stale.hasCoverageGap,"stale trigger still uncertain")
+        var futureBoundary = continuous
+        futureBoundary.beginRecordingInterval()
+        observe(&futureBoundary, at: 99.99, received: 99.98, startAt: 100, boundary: true)
+        check(futureBoundary.hasCoverageGap,"future boundary rejected as coverage")
+        var delayedBoundary = continuous
+        delayedBoundary.beginRecordingInterval()
+        observe(&delayedBoundary, at: 99, received: 101, startAt: 100, boundary: true)
+        check(delayedBoundary.hasCoverageGap,"late delivery cannot be resume trigger")
+        var subsequentBoundary = continuous
+        observe(&subsequentBoundary, at: -1, received: 0, boundary: true)
+        check(subsequentBoundary.hasCoverageGap,"boundary cannot bypass existing interval evidence")
         var outOfOrder = continuous
         observe(&outOfOrder, at: 10, received: 12)
         check(outOfOrder.hasCoverageGap,"reordered fix uncertainty")

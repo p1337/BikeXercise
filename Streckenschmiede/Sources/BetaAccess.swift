@@ -4,12 +4,27 @@ import Foundation
 // This is not a purchase, device identity, or independently verified receipt.
 enum BetaAccessState: String, Equatable {
     case demo, eligibleDemo, betaPremium
+
+    static let optInKey = "bikexercise.betaPremium.optIn.v1"
+
+    static func resolve(verifiedAdHocChannel: Bool, optedIn: Bool) -> Self {
+        guard verifiedAdHocChannel else { return .demo }
+        return optedIn ? .betaPremium : .eligibleDemo
+    }
+
+    var accountStatus: String {
+        switch self {
+        case .demo: return "Demo aktiv"
+        case .eligibleDemo: return "Kostenlos aktivierbar"
+        case .betaPremium: return "Pro aktiv · kostenlos"
+        }
+    }
 }
 
 @MainActor
 final class BetaAccess {
     private let defaults: UserDefaults
-    private let key = "bikexercise.betaPremium.optIn.v1"
+    private let key = BetaAccessState.optInKey
     private let verifiedAdHocChannel: Bool
 
     init(defaults: UserDefaults = .standard, verifiedAdHocChannel: Bool) {
@@ -20,8 +35,7 @@ final class BetaAccess {
     }
 
     var state: BetaAccessState {
-        guard verifiedAdHocChannel else { return .demo }
-        return defaults.bool(forKey: key) ? .betaPremium : .eligibleDemo
+        BetaAccessState.resolve(verifiedAdHocChannel: verifiedAdHocChannel, optedIn: defaults.bool(forKey: key))
     }
 
     @discardableResult

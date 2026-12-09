@@ -11,15 +11,15 @@ struct BetaAccessPanel: View {
         List {
             Section("Zugang") {
                 if eligible {
-                    Label("Dieses Gerät ist für die kostenlose Aktivierung freigeschaltet!",
+                    Label("Dieses Gerät wurde als Entwicklergerät für die kostenlose Pro-Beta ausgewählt.",
                           systemImage: "checkmark.seal.fill")
                         .font(.headline)
                         .foregroundStyle(Color.green)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("0,00 €").font(.title2.bold())
-                    Text("Keine Zahlung. Keine Abbuchung. Keine automatische Verlängerung.")
+                    Text("Keine Zahlung. Keine Abbuchung. Keine automatische Verlängerung. Kein 72-Stunden-Ablauf für diese Beta-Freigabe.")
                     if state == .betaPremium {
-                        Label("Beta-Premium aktiv · kostenlos", systemImage: "checkmark.circle.fill")
+                        Label("Pro aktiv · kostenlos", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Color.green)
                         Button("Zurück in Demo") {
                             let access = BetaAccess(verifiedAdHocChannel: eligible)
@@ -28,7 +28,7 @@ struct BetaAccessPanel: View {
                         }
                     } else {
                         Text("Demo aktiv")
-                        Button("Premium kostenlos aktivieren") {
+                        Button("Pro kostenlos aktivieren") {
                             let access = BetaAccess(verifiedAdHocChannel: eligible)
                             _ = access.activateFreeBeta()
                             state = access.state
@@ -39,12 +39,16 @@ struct BetaAccessPanel: View {
                     Text("Dieser Build hat keine bestätigte kostenlose Beta-Freigabe.")
                 }
             }
+            Section("Käufe wiederherstellen") {
+                Label("Derzeit nicht verfügbar – keine echten Käufe aktiviert", systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+            }
             Section("Hinweis") {
                 Text("Die Aktivierung ist eine kostenlose Simulation. Der vorhandene Funktionsumfang bleibt bis zur freigegebenen Funktionsmatrix unverändert. Deine Fahrten, Profile und Videos bleiben erhalten.")
                     .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("Premium")
+        .navigationTitle("Pro Account")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .onAppear {

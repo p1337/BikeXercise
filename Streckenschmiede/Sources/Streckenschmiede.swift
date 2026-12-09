@@ -594,6 +594,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             now: Date(),
             configuration: autoPauseConfiguration
         )
+        let didAutoResume = autoPauseAction == .resume && isPaused
         switch autoPauseAction {
         case .pause where isRecording:
             sessionEngine.pause(now: Date())
@@ -611,14 +612,14 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             break
         }
         guard isRecording else { return }
-        let recordingUpdates = autoPauseAction == .resume ? [point] : updates
+        let recordingUpdates = didAutoResume ? [point] : updates
         if evidenceRideID != sessionEngine.snapshot?.rideID || evidenceRideID == nil {
             // New ride or resume: do not double-count the previous recording.
             // Retain the resume boundary fix conservatively; the engine ignores
             // observations earlier than the current ride's start.
             for fix in recordingUpdates {
                 captureHealthSpeedFix(fix, receivedAt: evidenceReceiptTime,
-                                      includeBoundaryFix: autoPauseAction == .resume)
+                                      includeBoundaryFix: didAutoResume)
             }
         }
         var acceptedPoint = false
@@ -863,7 +864,6 @@ struct MainView: View {
     @State private var outdoorOSMGeneration = UUID()
     @State private var showingCameraFeed = false
     @State private var showingSettings = false
-    @State private var showingBetaAccess = false
     @State private var showingFreeIndoorRide = false
     @State private var showingRecordedIndoorRides = false
     @AppStorage("rideCameraPresentationV1") private var cameraPresentation: CameraCockpitPresentation = .compact
@@ -1006,9 +1006,6 @@ struct MainView: View {
             }
             .navigationDestination(isPresented: $showingRecordedIndoorRides) {
                 recordedIndoorRides
-            }
-            .navigationDestination(isPresented: $showingBetaAccess) {
-                BetaAccessPanel()
             }
             .navigationDestination(isPresented: $showingSettings) {
                 SettingsView(
@@ -1242,15 +1239,6 @@ struct MainView: View {
         HStack(spacing: 2) {
             modeButton(.outdoor, image: "OutdoorTab", label: "Outdoor")
             modeButton(.indoor, image: "IndoorTab", label: "Indoor")
-            Button { showingBetaAccess = true } label: {
-                Image(systemName: BetaChannelEvidencePolicy.verifiedCurrentBuild ? "checkmark.seal.fill" : "star.circle")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 38, height: 38)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(RideHapticPlainButtonStyle())
-            .foregroundStyle(BetaChannelEvidencePolicy.verifiedCurrentBuild ? Color.green : Color.orange)
-            .accessibilityLabel(BetaChannelEvidencePolicy.verifiedCurrentBuild ? "Premium – kostenlose Beta freigeschaltet" : "Premium")
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape.fill")
                     .modifier(RideGlyphContrast())
@@ -3574,6 +3562,11 @@ private func formatDuration(_ seconds: Int) -> String {
 }
 
 struct SettingsView: View {
+    @AppStorage(BetaAccessState.optInKey) private var betaOptIn = false
+    private var betaAccountState: BetaAccessState {
+        BetaAccessState.resolve(verifiedAdHocChannel: BetaChannelEvidencePolicy.verifiedCurrentBuild,
+                                optedIn: betaOptIn)
+    }
     @ObservedObject var ride: RideTracker
     @ObservedObject var bikeProfiles: BikeProfileManager
     @ObservedObject var sensors: SensorHub
@@ -3623,6 +3616,26 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    BetaAccessPanel()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Pro Account").font(.headline)
+                            Text(betaAccountState.accountStatus)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: betaAccountState == .betaPremium ? "checkmark.circle.fill" : "star.circle")
+                            .font(.title3)
+                            .foregroundStyle(betaAccountState == .betaPremium ? Color.green : Color.orange)
+                            .frame(width: 28)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
             Section("Fahrt") {
                 settingsLink(
                     title: "Fahrrad & Aufzeichnung",
@@ -3688,11 +3701,6 @@ struct SettingsView: View {
             }
 
             Section("App") {
-                settingsLink(
-                    title: "Premium",
-                    subtitle: BetaChannelEvidencePolicy.verifiedCurrentBuild ? "Kostenlose Beta-Aktivierung" : "Kostenloser Demo-Zugang",
-                    systemImage: "star.circle"
-                ) { BetaAccessPanel() }
                 settingsLink(
                     title: "Über BikeXercise",
                     subtitle: "Version und ausführliches Changelog",
