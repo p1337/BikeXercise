@@ -25,7 +25,7 @@ targets:
         NSBluetoothAlwaysUsageDescription: "Fahrradtrainer, Sensoren, Zwift Click und kompatible DJI Actioncams verbinden"
         NSLocalNetworkUsageDescription: "Lokales Kamerabild einer Actioncam über WLAN empfangen und auf dem iPhone aufzeichnen"
         NSCameraUsageDescription: "Ein Foto deines Fahrrads für dein lokales Fahrradprofil aufnehmen"
-        NSHealthShareUsageDescription: "Deine Radfahrten und GPS-Routen aus Apple Health lokal importieren und virtuell nachfahren"
+        NSHealthShareUsageDescription: "Deine Radfahrten und GPS-Routen lokal importieren und virtuell nachfahren; freigegebene Körpermaße, Ruhepuls, Rad-FTP und Geburtsdatum für dein lokales Fahrerprofil übernehmen"
         NSAppleMusicUsageDescription: "Apple Music nur nach deiner Freigabe im Outdoor-Cockpit anzeigen und steuern"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

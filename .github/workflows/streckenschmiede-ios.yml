@@ -196,14 +196,26 @@ jobs:
           "$RUNNER_TEMP/ride-statistics-tests"
       - name: Test persistent bike profiles and wheel sizing
         run: |
-          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/BikeProfileSelfTest.swift -o "$RUNNER_TEMP/bike-profile-tests"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/BikeProfileSelfTest.swift -o "$RUNNER_TEMP/bike-profile-tests"
           "$RUNNER_TEMP/bike-profile-tests"
       - name: Test rider birth date validation and migration
         run: |
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Tests/RiderProfileInputCoreSelfTest.swift -o "$RUNNER_TEMP/rider-input-tests"
           "$RUNNER_TEMP/rider-input-tests"
-          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderProfileMigrationSelfTest.swift -o "$RUNNER_TEMP/rider-migration-tests"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderProfileMigrationSelfTest.swift -o "$RUNNER_TEMP/rider-migration-tests"
           "$RUNNER_TEMP/rider-migration-tests"
+      - name: Test read-only rider Health prefill and provenance
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthPrefillCoreSelfTest.swift -o "$RUNNER_TEMP/RiderHealthPrefillCoreSelfTest"
+          "$RUNNER_TEMP/RiderHealthPrefillCoreSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthPrefillPersistenceSelfTest.swift -o "$RUNNER_TEMP/RiderHealthPrefillPersistenceSelfTest"
+          "$RUNNER_TEMP/RiderHealthPrefillPersistenceSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/RiderHealthLatestGroupPolicy.swift Streckenschmiede/Tests/RiderHealthLatestGroupPolicySelfTest.swift -o "$RUNNER_TEMP/RiderHealthLatestGroupPolicySelfTest"
+          "$RUNNER_TEMP/RiderHealthLatestGroupPolicySelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/RiderHealthLatestGroupPolicy.swift Streckenschmiede/Sources/RiderHealthReadAdapter.swift Streckenschmiede/Tests/RiderHealthReadAdapterDisabledSelfTest.swift -o "$RUNNER_TEMP/RiderHealthReadAdapterDisabledSelfTest"
+          "$RUNNER_TEMP/RiderHealthReadAdapterDisabledSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthProfileDiskSelfTest.swift -o "$RUNNER_TEMP/RiderHealthProfileDiskSelfTest"
+          "$RUNNER_TEMP/RiderHealthProfileDiskSelfTest"
       - name: Test preferred sensor sources and automatic fallback
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
@@ -249,7 +261,7 @@ jobs:
           "$RUNNER_TEMP/navigation-tests"
       - name: Test OSM Valhalla bicycle profiles, response decoding and endpoint chain
         run: |
-          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
           "$RUNNER_TEMP/routing-provider-tests"
       - name: Test active route persistence and validation
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}

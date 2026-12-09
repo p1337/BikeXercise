@@ -463,6 +463,7 @@ struct RiderProfile: Codable, Equatable {
     var restingHeartRate: Int?
     var maximumHeartRate: Int?
     var equipmentKg: Double?
+    var healthPrefill: RiderHealthPrefillState?
 
     var isValid: Bool {
         name.count <= 80 &&
