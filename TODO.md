@@ -581,6 +581,8 @@ Code-Teilstand: 30-s OTA-Aktivitätsanzeige, sessionStorage-/Safari-Rückkehr, M
 
 ## P1 · BX-009 – Fahrradprofil vollständig nachträglich bearbeiten [~]
 
+**Ergänzung 09.12.2026 – Fahrradfoto in der Profilübersicht:** Das lokal hinterlegte Foto jedes Fahrrads direkt in seiner bestehenden Profilkarte anzeigen, gut sichtbar und proportional skaliert (gesamtes Rad sichtbar, keine Verzerrung), vorzugsweise oberhalb der vorhandenen Stammdaten; kompakte Karte ohne Foto mit neutralem Platzhalter oder bestehender Foto-hinzufügen-Aktion. Foto nach Aufnahme/Import/Änderung sofort aktualisieren, nach Neustart erhalten, bei Entfernung/fehlender Datei sauber zurückfallen. Aktive grüne Umrandung, Bearbeiten, Fotoaktion, Löschen, Sensorzuordnungen und übrige Profildaten erhalten. Hoch-/Querformat, mehrere Räder, Speicherverbrauch durch begrenzte Vorschaubilder und bestehende Foto-Persistenz prüfen. Bestehende Abnahme BX-009/T01 um sichtbares korrektes Foto in der Liste, Wechsel und Entfernen präzisieren; keine neue Haupt-ID für denselben Profilfoto-Auftrag. Status: erfasst, Umsetzung offen.
+
 Code in Arbeit: vorhandener Editor erweitert, optionale Setup-/Gewichtsdaten und Messhilfe; automatisierte Persistenztests ergänzt. Build und tatsächliche Kamera-/Mediathek-/Sensorabnahme offen.
 
 **Anforderung:** Auch nach Erstellung eines Fahrrads ein Foto aufnehmen oder aus der Mediathek hinzufügen, ersetzen und entfernen. Sämtliche gespeicherten Informationen inklusive Name und Setup vom Fahrradprofil aus bearbeiten können. Jede erforderliche technische Angabe zuerst verständlich erklären: was ist gemeint, warum benötigt die App sie, wie misst der Nutzer sie richtig?
