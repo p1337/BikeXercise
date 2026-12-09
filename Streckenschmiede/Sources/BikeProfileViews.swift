@@ -353,6 +353,7 @@ private struct BikeProfileEditorView: View {
     @State private var sprocketTeethTexts: [String]
     @State private var gearingEdited = false
     @State private var gearingNotice: String?
+    @State private var confirmCassetteReset = false
     @State private var photoJPEG: Data?
     @State private var photoSelection: PhotosPickerItem?
     @State private var showingCamera = false
@@ -735,6 +736,25 @@ private struct BikeProfileEditorView: View {
                     Label("Ritzel hinzufügen", systemImage: "plus.circle")
                 }
             }
+            Button("Auf Standard zurücksetzen", role: .destructive) {
+                confirmCassetteReset = true
+            }
+            .disabled(gearCount != BikeGearing.referenceSprocketTeeth.count)
+            .confirmationDialog("Eigene Ritzel durch die dokumentierte 10-Gang-Referenz ersetzen?",
+                                isPresented: $confirmCassetteReset, titleVisibility: .visible) {
+                Button("Ritzel zurücksetzen", role: .destructive) {
+                    guard gearCount == BikeGearing.referenceSprocketTeeth.count else { return }
+                    sprocketTeethTexts = BikeGearing.referenceSprocketTeeth.map { String($0) }
+                    usesCustomToothCounts = true
+                    gearingEdited = true
+                    gearingNotice = "10-Gang-Referenz übernommen. Kettenblatt unverändert. Zum Übernehmen Profil speichern."
+                }
+                Button("Abbrechen", role: .cancel) { }
+            }
+            if gearCount != BikeGearing.referenceSprocketTeeth.count {
+                Text("Für diese Ganganzahl ist keine Standard-Kassette mit dokumentierten Zähnezahlen hinterlegt.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let error = gearingDraftError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
@@ -745,37 +765,80 @@ private struct BikeProfileEditorView: View {
     }
 
     private func sprocketRow(_ index: Int) -> some View {
-        HStack {
-            Text("Gang \(index + 1)" + (index == 0 ? " · leicht" :
-                (index == sprocketTeethTexts.count - 1 ? " · schwer" : "")))
-            Spacer()
-            TextField("Zähne", text: Binding(
-                get: { sprocketTeethTexts.indices.contains(index) ? sprocketTeethTexts[index] : "" },
-                set: { value in
-                    guard sprocketTeethTexts.indices.contains(index) else { return }
-                    sprocketTeethTexts[index] = value
-                    gearingEdited = true
+        let bounds = CassetteEditingCore.bounds(sprocketTeethTexts, at: index)
+        let current = sprocketTeethTexts.indices.contains(index)
+            ? CassetteEditingCore.teeth(sprocketTeethTexts[index]) : nil
+        let valid = current.map { bounds?.contains($0) == true } ?? false
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Gang \(index + 1)" + (index == 0 ? " · leicht" :
+                    (index == sprocketTeethTexts.count - 1 ? " · schwer" : "")))
+                    .font(.subheadline.bold())
+                Spacer()
+                if let current, let chainring = Int(chainringTeethText.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   BikeGearing.chainringTeethRange.contains(chainring), valid {
+                    Text(String(format: "%.2f : 1", Double(chainring) / Double(current)))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-            ))
-            .keyboardType(.numberPad)
-            .multilineTextAlignment(.trailing)
-            .frame(width: 60)
-            .accessibilityLabel("Ritzel für Gang \(index + 1), Zähne")
-            Text("Zähne").foregroundStyle(.secondary)
-            if sprocketTeethTexts.count > BikeGearing.gearCountRange.lowerBound {
-                Button(role: .destructive) {
-                    guard sprocketTeethTexts.indices.contains(index) else { return }
-                    sprocketTeethTexts.remove(at: index)
-                    if usesCustomToothCounts { gearCount = sprocketTeethTexts.count }
-                    gearingEdited = true
-                } label: {
-                    Image(systemName: "minus.circle")
-                        .frame(width: 44, height: 44)
+            }
+            HStack(spacing: 8) {
+                sprocketStep(index, delta: -1)
+                TextField("Zähne", text: Binding(
+                    get: { sprocketTeethTexts.indices.contains(index) ? sprocketTeethTexts[index] : "" },
+                    set: { value in
+                        guard sprocketTeethTexts.indices.contains(index) else { return }
+                        sprocketTeethTexts[index] = value
+                        gearingEdited = true
+                    }
+                ))
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.center)
+                .frame(minWidth: 42, maxWidth: 70)
+                .foregroundStyle(valid ? Color.primary : Color.red)
+                .accessibilityLabel("Ritzel für Gang \(index + 1), Zähne")
+                sprocketStep(index, delta: 1)
+                Text("Zähne").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if sprocketTeethTexts.count > BikeGearing.gearCountRange.lowerBound {
+                    Button(role: .destructive) {
+                        guard sprocketTeethTexts.indices.contains(index) else { return }
+                        sprocketTeethTexts.remove(at: index)
+                        if usesCustomToothCounts { gearCount = sprocketTeethTexts.count }
+                        gearingEdited = true
+                    } label: {
+                        Image(systemName: "trash").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Ritzel für Gang \(index + 1) entfernen")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Ritzel für Gang \(index + 1) entfernen")
+            }
+            if let bounds {
+                if bounds.lowerBound == bounds.upperBound {
+                    Text("Nur \(bounds.lowerBound) Zähne möglich. Für mehr Spielraum zuerst ein Nachbarritzel anpassen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if !valid {
+                    Text("Zulässig: \(bounds.lowerBound)–\(bounds.upperBound) Zähne.")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            } else {
+                Text("Kein gültiger Bereich. Bitte zuerst die Nachbarritzel korrigieren.")
+                    .font(.caption).foregroundStyle(.orange)
             }
         }
+    }
+
+    private func sprocketStep(_ index: Int, delta: Int) -> some View {
+        Button {
+            guard let updated = CassetteEditingCore.step(sprocketTeethTexts, at: index, by: delta) else { return }
+            sprocketTeethTexts[index] = updated
+            gearingEdited = true
+        } label: {
+            Image(systemName: delta < 0 ? "minus.circle" : "plus.circle")
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.borderless)
+        .disabled(CassetteEditingCore.step(sprocketTeethTexts, at: index, by: delta) == nil)
+        .accessibilityLabel("Gang \(index + 1): \(delta < 0 ? "ein Zahn weniger" : "ein Zahn mehr")")
     }
 
     private var gearingDraftError: String? {

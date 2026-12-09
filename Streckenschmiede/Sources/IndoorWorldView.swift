@@ -2782,19 +2782,6 @@ struct IndoorWorldView: View {
         }
     }
 
-    private func gearStepButton(_ direction: ClickShiftDirection) -> some View {
-        Button { shiftGearOnce(direction) } label: {
-            Image(systemName: direction == .down ? "minus" : "plus")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(.orange)
-                .frame(width: 44, height: 44)
-                .modifier(RideGlassControl())
-        }
-        .buttonStyle(.plain)
-        .disabled(!running || gearControl == nil)
-        .accessibilityLabel(direction == .down ? "Einen Gang leichter" : "Einen Gang schwerer")
-    }
-
     private var demoGearCaption: String {
         guard running, let gearControl,
               let rpm = IndoorGearKinematics.coupledCadenceRPM(speedKph: speed,
@@ -2808,15 +2795,20 @@ struct IndoorWorldView: View {
     private var cassetteControl: some View {
         VStack(spacing: 3) {
             HStack(spacing: 2) {
-                gearStepButton(.down)
-                VStack(spacing: 2) {
+                HStack(spacing: 8) {
+                    Text("<").font(.headline.bold())
+                        .accessibilityHidden(true)
+                    VStack(spacing: 2) {
                     Image(systemName: "gearshape.fill").font(.headline)
                     Text("\(gearControl?.selectedGear ?? 1)/\(gearControl?.count ?? 10)")
                         .font(.subheadline.monospacedDigit().bold())
+                    }
+                    .offset(x: gearDragOffset)
+                    Text(">").font(.headline.bold())
+                        .accessibilityHidden(true)
                 }
-                .offset(x: gearDragOffset)
                 .foregroundStyle(.orange)
-                .frame(width: 64, height: 48)
+                .frame(width: 112, height: 48)
                 .clipped()
                 .modifier(RideGlyphContrast())
                 .modifier(RideClearGlass(shape: Capsule(), interactive: true))
@@ -2851,7 +2843,6 @@ struct IndoorWorldView: View {
                     @unknown default: break
                     }
                 }
-                gearStepButton(.up)
             }
             Text(demo ? demoGearCaption : "Vorwahl · Trainerlast nicht gekoppelt")
                 .font(.system(size: 10)).foregroundStyle(.white.opacity(0.8))

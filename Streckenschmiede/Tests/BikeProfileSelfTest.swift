@@ -10,6 +10,24 @@ private func bikeExpect(_ condition: @autoclosure () -> Bool, _ message: String)
 @main
 enum BikeProfileSelfTest {
     static func main() throws {
+        for previous in 8...100 {
+            for next in 8...100 {
+                let a = [String(previous), "50", String(next)]
+                let range = CassetteEditingCore.bounds(a, at: 1)
+                bikeExpect((range != nil) == (previous - next >= 2), "strict neighbour bounds")
+                for delta in [-1, 1] {
+                    let result = CassetteEditingCore.step(a, at: 1, by: delta)
+                    let n = 50 + delta
+                    bikeExpect((result != nil) == (n > next && n < previous), "strict neighbour step")
+                    if let result { bikeExpect(result == String(n), "exact single tooth step") }
+                }
+            }
+        }
+        bikeExpect(CassetteEditingCore.step(["12", "11", "10"], at: 1, by: 1) == nil, "no room upward")
+        bikeExpect(CassetteEditingCore.step(["12", "11", "10"], at: 1, by: -1) == nil, "no room downward")
+        bikeExpect(CassetteEditingCore.step(["100", "8"], at: 0, by: 1) == nil, "largest limit")
+        bikeExpect(CassetteEditingCore.step(["100", "8"], at: 1, by: -1) == nil, "smallest limit")
+        bikeExpect(CassetteEditingCore.bounds(["", "11"], at: 1) == nil, "invalid neighbour")
         bikeExpect(BikeKind.allCases.count >= 25, "common bike categories must be represented")
         bikeExpect(
             Set(BikeKind.allCases.map(\.title)).count == BikeKind.allCases.count,
