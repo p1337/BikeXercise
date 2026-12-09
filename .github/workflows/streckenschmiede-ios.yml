@@ -196,8 +196,14 @@ jobs:
           "$RUNNER_TEMP/ride-statistics-tests"
       - name: Test persistent bike profiles and wheel sizing
         run: |
-          xcrun swiftc Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/BikeProfileSelfTest.swift -o "$RUNNER_TEMP/bike-profile-tests"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/BikeProfileSelfTest.swift -o "$RUNNER_TEMP/bike-profile-tests"
           "$RUNNER_TEMP/bike-profile-tests"
+      - name: Test rider birth date validation and migration
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Tests/RiderProfileInputCoreSelfTest.swift -o "$RUNNER_TEMP/rider-input-tests"
+          "$RUNNER_TEMP/rider-input-tests"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderProfileMigrationSelfTest.swift -o "$RUNNER_TEMP/rider-migration-tests"
+          "$RUNNER_TEMP/rider-migration-tests"
       - name: Test preferred sensor sources and automatic fallback
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
@@ -243,7 +249,7 @@ jobs:
           "$RUNNER_TEMP/navigation-tests"
       - name: Test OSM Valhalla bicycle profiles, response decoding and endpoint chain
         run: |
-          xcrun swiftc Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
           "$RUNNER_TEMP/routing-provider-tests"
       - name: Test active route persistence and validation
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}

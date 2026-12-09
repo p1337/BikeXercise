@@ -962,83 +962,222 @@ struct RiderProfileView: View {
     @State private var loaded = false
     @State private var message = ""
     @State private var loadFailed = false
+    @State private var validationError: RiderProfileInputError?
     @State private var weight = ""
     @State private var height = ""
-    @State private var year = ""
     @State private var ftp = ""
     @State private var rest = ""
     @State private var maximum = ""
     @State private var equipment = ""
+    @State private var showBirthPicker = false
+    @FocusState private var focus: RiderProfileInputField?
 
     var body: some View {
-        Form {
-            Section("Fahrer") {
-                TextField("Name", text: $draft.name)
-                TextField("Gewicht (kg)", text: $weight).keyboardType(.decimalPad)
-                TextField("Größe (cm)", text: $height).keyboardType(.decimalPad)
-                TextField("Geburtsjahr (optional)", text: $year).keyboardType(.numberPad)
+        ScrollViewReader { reader in
+            Form {
+                Section("Fahrer") {
+                    inputRow("Name", value: $draft.name, field: .name, keyboard: .default)
+                    inputRow("Gewicht (kg)", value: $weight, field: .weight, keyboard: .decimalPad)
+                    inputRow("Größe (cm)", value: $height, field: .height, keyboard: .decimalPad)
+                    birthDateRow
+                }
+                Section("Training – optional") {
+                    inputRow("FTP (Watt)", value: $ftp, field: .ftp, keyboard: .numberPad)
+                    inputRow("Ruhepuls (bpm)", value: $rest, field: .restingHeartRate, keyboard: .numberPad)
+                    inputRow("Maximalpuls (bpm)", value: $maximum, field: .maximumHeartRate, keyboard: .numberPad)
+                    inputRow("Ausrüstung / Gepäck (kg)", value: $equipment, field: .equipment, keyboard: .decimalPad)
+                    Text("Fahrergewicht und aktives Fahrradgewicht bestimmen zusammen mit der Ausrüstung die virtuelle Fahrphysik. Fehlende Gewichte werden nicht als persönliche Messwerte erfunden.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Button("Fahrerprofil speichern") { save(reader: reader) }
+                        .disabled(!loaded || loadFailed)
+                    if !message.isEmpty { Text(message).font(.caption) }
+                }
             }
-            Section("Training – optional") {
-                TextField("FTP (Watt)", text: $ftp).keyboardType(.numberPad)
-                TextField("Ruhepuls (bpm)", text: $rest).keyboardType(.numberPad)
-                TextField("Maximalpuls (bpm)", text: $maximum).keyboardType(.numberPad)
-                TextField("Ausrüstung / Gepäck (kg)", text: $equipment).keyboardType(.decimalPad)
-                Text("Fahrergewicht und aktives Fahrradgewicht bestimmen zusammen mit der Ausrüstung die virtuelle Fahrphysik. Fehlende Gewichte werden nicht als persönliche Messwerte erfunden.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                Button("Fahrerprofil speichern") { save() }.disabled(!loaded || loadFailed)
-                if !message.isEmpty { Text(message).font(.caption) }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Weiter") { focus = nextFocus(after: focus) }
+                        .disabled(nextFocus(after: focus) == nil)
+                    Button("Fertig") { focus = nil }
+                }
             }
         }
         .navigationTitle("Fahrerprofil")
-        .onAppear {
-            guard !loaded else { return }
-            loaded = true
-            do {
-                draft = try RiderProfileStore.load()
-                weight = draft.weightKg.map { String($0) } ?? ""
-                height = draft.heightCm.map { String($0) } ?? ""
-                year = draft.birthYear.map { String($0) } ?? ""
-                ftp = draft.ftpWatts.map { String($0) } ?? ""
-                rest = draft.restingHeartRate.map { String($0) } ?? ""
-                maximum = draft.maximumHeartRate.map { String($0) } ?? ""
-                equipment = draft.equipmentKg.map { String($0) } ?? ""
-            } catch {
-                loadFailed = true
-                message = "Fahrerprofil konnte nicht geladen werden: " + error.localizedDescription
+        .onAppear(perform: load)
+        .sheet(isPresented: $showBirthPicker) {
+            RiderBirthDatePicker(initial: draft.birthDate, legacyYear: draft.birthYear) { value in
+                do {
+                    try draft.setBirthDate(value)
+                    if validationError?.field == .birthDate { validationError = nil }
+                    message = ""
+                } catch let error as RiderProfileInputError {
+                    validationError = error
+                } catch { message = error.localizedDescription }
             }
         }
     }
 
-    private func save() {
-        func decimal(_ raw: String) throws -> Double? {
-            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
-            guard let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite else {
-                throw BikeProfileStore.profileError("Bitte gültige Zahlen eingeben.")
+    private func inputRow(_ label: String, value: Binding<String>, field: RiderProfileInputField,
+                          keyboard: UIKeyboardType) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.subheadline)
+            TextField("Optional", text: value)
+                .accessibilityLabel(label)
+                .keyboardType(keyboard)
+                .focused($focus, equals: field)
+                .submitLabel(.next)
+                .onSubmit { focus = nextFocus(after: field) }
+            fieldError(field)
+        }
+        .id(field)
+    }
+
+    @ViewBuilder private func fieldError(_ field: RiderProfileInputField) -> some View {
+        if let error = validationError, error.field == field {
+            Text(error.message).font(.caption).foregroundStyle(.red)
+                .accessibilityLabel("Fehler: " + error.message)
+        }
+    }
+
+    private var birthDateRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Geburtsdatum (optional)").font(.subheadline)
+            Button {
+                focus = nil
+                showBirthPicker = true
+            } label: {
+                HStack {
+                    Text(draft.birthDate?.germanLabel ?? draft.birthYear.map { "Nur Geburtsjahr: \($0)" } ?? "Datum auswählen")
+                    Spacer()
+                    Image(systemName: "calendar")
+                }
             }
-            return value
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Geburtsdatum auswählen")
+            .accessibilityValue(draft.birthDate?.germanLabel ?? draft.birthYear.map { "Nur Jahr \($0)" } ?? "Nicht gesetzt")
+            if draft.birthDate == nil, draft.birthYear != nil {
+                Text("Altes Profil: Tag und Monat sind nicht bekannt.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if draft.birthDate != nil || draft.birthYear != nil {
+                Button("Geburtsdatum löschen", role: .destructive) {
+                    do {
+                        try draft.setBirthDate(nil)
+                        if validationError?.field == .birthDate { validationError = nil }
+                        message = ""
+                    } catch { message = error.localizedDescription }
+                }
+                .buttonStyle(.borderless)
+            }
+            fieldError(.birthDate)
         }
-        func integer(_ raw: String) throws -> Int? {
-            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
-            guard let value = Int(text) else { throw BikeProfileStore.profileError("Bitte ganze Zahlen eingeben.") }
-            return value
+        .id(RiderProfileInputField.birthDate)
+    }
+
+    private func nextFocus(after field: RiderProfileInputField?) -> RiderProfileInputField? {
+        let fields: [RiderProfileInputField] = [.name, .weight, .height, .ftp, .restingHeartRate, .maximumHeartRate, .equipment]
+        guard let field, let index = fields.firstIndex(of: field), index + 1 < fields.count else { return nil }
+        return fields[index + 1]
+    }
+
+    private func load() {
+        guard !loaded else { return }
+        loaded = true
+        do {
+            draft = try RiderProfileStore.load()
+            weight = draft.weightKg.map { String($0) } ?? ""
+            height = draft.heightCm.map { String($0) } ?? ""
+            ftp = draft.ftpWatts.map { String($0) } ?? ""
+            rest = draft.restingHeartRate.map { String($0) } ?? ""
+            maximum = draft.maximumHeartRate.map { String($0) } ?? ""
+            equipment = draft.equipmentKg.map { String($0) } ?? ""
+        } catch {
+            loadFailed = true
+            message = "Fahrerprofil konnte nicht geladen werden: " + error.localizedDescription
         }
+    }
+
+    private func save(reader: ScrollViewProxy) {
         do {
             var profile = draft
-            profile.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            profile.weightKg = try decimal(weight)
-            profile.heightCm = try decimal(height)
-            profile.birthYear = try integer(year)
-            profile.ftpWatts = try integer(ftp)
-            profile.restingHeartRate = try integer(rest)
-            profile.maximumHeartRate = try integer(maximum)
-            profile.equipmentKg = try decimal(equipment)
+            profile.name = try RiderProfileInputCore.validateName(draft.name)
+            profile.weightKg = try RiderProfileInputCore.decimal(weight, field: .weight, label: "Gewicht", unit: "kg", range: 20...250)
+            profile.heightCm = try RiderProfileInputCore.decimal(height, field: .height, label: "Größe", unit: "cm", range: 80...250)
+            try RiderProfileInputCore.validateBirth(date: profile.birthDate, legacyYear: profile.birthYear, today: RiderBirthDate.localDay())
+            profile.ftpWatts = try RiderProfileInputCore.integer(ftp, field: .ftp, label: "FTP", unit: "W", range: 1...1500)
+            profile.restingHeartRate = try RiderProfileInputCore.integer(rest, field: .restingHeartRate, label: "Ruhepuls", unit: "bpm", range: 20...220)
+            profile.maximumHeartRate = try RiderProfileInputCore.integer(maximum, field: .maximumHeartRate, label: "Maximalpuls", unit: "bpm", range: 40...250)
+            try RiderProfileInputCore.validateHeartRates(resting: profile.restingHeartRate, maximum: profile.maximumHeartRate)
+            profile.equipmentKg = try RiderProfileInputCore.decimal(equipment, field: .equipment, label: "Ausrüstung / Gepäck", unit: "kg", range: 0...60)
             try RiderProfileStore.save(profile)
             draft = profile
+            validationError = nil
+            focus = nil
             message = "Fahrerprofil gespeichert."
+        } catch let error as RiderProfileInputError {
+            validationError = error
+            message = error.message
+            focus = error.field == .birthDate ? nil : error.field
+            withAnimation { reader.scrollTo(error.field, anchor: .center) }
         } catch { message = error.localizedDescription }
+    }
+}
+
+/// The date displayed when opened is a suggestion, not a stored birth date.
+/// Only the explicit confirmation mutates the parent draft.
+private struct RiderBirthDatePicker: View {
+    let calendar: Calendar
+    let minimum: Date
+    let maximum: Date
+    let isSuggestion: Bool
+    let onConfirm: (RiderBirthDate) -> Void
+    @State private var selection: Date
+    @Environment(\.dismiss) private var dismiss
+
+    init(initial: RiderBirthDate?, legacyYear: Int?, onConfirm: @escaping (RiderBirthDate) -> Void) {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .current
+        let now = Date()
+        let lower = c.date(from: DateComponents(year: 1900, month: 1, day: 1)) ?? now
+        let upper = max(lower, now)
+        let initialValue: Date?
+        if let initial, initial.dateUTC != nil {
+            initialValue = c.date(from: DateComponents(year: initial.year, month: initial.month, day: initial.day))
+        } else if let legacyYear, legacyYear >= 1900, legacyYear <= RiderBirthDate.localDay(now, timeZone: c.timeZone).year {
+            initialValue = c.date(from: DateComponents(year: legacyYear, month: 1, day: 1))
+        } else { initialValue = nil }
+        calendar = c
+        minimum = lower
+        maximum = upper
+        isSuggestion = initial == nil
+        self.onConfirm = onConfirm
+        _selection = State(initialValue: min(upper, max(lower, initialValue ?? upper)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                DatePicker("Geburtsdatum", selection: $selection, in: minimum...maximum, displayedComponents: .date)
+                    .datePickerStyle(.wheel)
+                    .environment(\.locale, Locale(identifier: "de_DE"))
+                    .environment(\.calendar, calendar)
+                    .environment(\.timeZone, calendar.timeZone)
+                if isSuggestion {
+                    Text("Das angezeigte Datum ist nur ein Auswahlvorschlag. Tag, Monat und Jahr bitte bewusst auswählen und übernehmen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Geburtsdatum übernehmen") {
+                    let date = RiderBirthDate.localDay(selection, timeZone: calendar.timeZone)
+                    onConfirm(date)
+                    dismiss()
+                }
+                .disabled(!RiderBirthDate.localDay(selection, timeZone: calendar.timeZone).isValid(on: RiderBirthDate.localDay()))
+            }
+            .navigationTitle("Geburtsdatum")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } } }
+        }
     }
 }

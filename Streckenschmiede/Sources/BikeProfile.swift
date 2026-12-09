@@ -457,7 +457,8 @@ struct RiderProfile: Codable, Equatable {
     var name = ""
     var weightKg: Double?
     var heightCm: Double?
-    var birthYear: Int?
+    var birthYear: Int? // Legacy year-only value; never invent month or day.
+    var birthDate: RiderBirthDate?
     var ftpWatts: Int?
     var restingHeartRate: Int?
     var maximumHeartRate: Int?
@@ -467,12 +468,29 @@ struct RiderProfile: Codable, Equatable {
         name.count <= 80 &&
         (weightKg.map { $0.isFinite && (20...250).contains($0) } ?? true) &&
         (heightCm.map { $0.isFinite && (80...250).contains($0) } ?? true) &&
-        (birthYear.map { (1900...Calendar.current.component(.year, from: Date())).contains($0) } ?? true) &&
+        birthDateIsValid &&
         (ftpWatts.map { (1...1500).contains($0) } ?? true) &&
         (restingHeartRate.map { (20...220).contains($0) } ?? true) &&
         (maximumHeartRate.map { (40...250).contains($0) } ?? true) &&
         (restingHeartRate.flatMap { resting in maximumHeartRate.map { resting < $0 } } ?? true) &&
         (equipmentKg.map { $0.isFinite && (0...60).contains($0) } ?? true)
+    }
+
+    private var birthDateIsValid: Bool {
+        do {
+            try RiderProfileInputCore.validateBirth(date: birthDate, legacyYear: birthYear,
+                                                   today: RiderBirthDate.localDay())
+            return true
+        } catch { return false }
+    }
+
+    /// Only call after a user explicitly confirms a complete date, or an
+    /// authorized HealthKit source supplies all three valid components.
+    mutating func setBirthDate(_ date: RiderBirthDate?) throws {
+        try RiderProfileInputCore.validateBirth(date: date, legacyYear: date?.year,
+                                               today: RiderBirthDate.localDay())
+        birthDate = date
+        birthYear = date?.year
     }
 
     func totalMass(bikeWeight: Double?) -> Double? {
