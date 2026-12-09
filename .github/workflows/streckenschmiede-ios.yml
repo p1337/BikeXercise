@@ -79,6 +79,10 @@ jobs:
           "$RUNNER_TEMP/health-export-reconciliation-tests"
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Sources/HealthExportCheckpointTable.swift Streckenschmiede/Tests/HealthExportCheckpointTableSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/health-export-checkpoint-tests"
           "$RUNNER_TEMP/health-export-checkpoint-tests"
+      - name: Test durable Health export coordinator
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Sources/HealthExportCheckpointTable.swift Streckenschmiede/Sources/HealthExportCoordinator.swift Streckenschmiede/Tests/HealthExportCoordinatorSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/health-export-coordinator-tests"
+          "$RUNNER_TEMP/health-export-coordinator-tests"
       - name: Test free beta access state model
         run: |
           xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Tests/BetaAccessSelfTest.swift -o "$RUNNER_TEMP/beta-access-tests"
