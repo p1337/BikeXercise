@@ -216,10 +216,9 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Tests/NavigationCoreSelfTest.swift -o "$RUNNER_TEMP/navigation-tests"
           "$RUNNER_TEMP/navigation-tests"
-      - name: Test OSM Valhalla bicycle profiles and response decoding
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+      - name: Test OSM Valhalla bicycle profiles, response decoding and endpoint chain
         run: |
-          xcrun swiftc Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
+          xcrun swiftc Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
           "$RUNNER_TEMP/routing-provider-tests"
       - name: Test active route persistence and validation
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}

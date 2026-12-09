@@ -108,11 +108,13 @@ enum ValhallaEndpointPolicy {
               components.fragment == nil else {
             throw routingError("Der Valhalla-Server muss eine vollständige HTTPS-Adresse ohne Zugangsdaten oder Abfrageparameter sein.")
         }
-        let trimmedPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // Preserve encoded service-prefix delimiters. Only the final literal
+        // path segment may identify the route endpoint.
+        let trimmedPath = components.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmedPath.isEmpty {
-            components.path = "/route"
-        } else if trimmedPath.split(separator: "/").last != "route" {
-            components.path = "/" + trimmedPath + "/route"
+            components.percentEncodedPath = "/route"
+        } else if trimmedPath.split(separator: "/").last.map(String.init)?.removingPercentEncoding != "route" {
+            components.percentEncodedPath = "/" + trimmedPath + "/route"
         }
         guard let url = components.url else {
             throw routingError("Die Valhalla-Adresse ist ungültig.")

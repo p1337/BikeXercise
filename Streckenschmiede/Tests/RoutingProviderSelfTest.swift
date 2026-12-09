@@ -50,6 +50,7 @@ struct RoutingProviderSelfTest {
         try profileRequestTest()
         try responseTest()
         try endpointTest()
+        try endpointChainTest()
         malformedResponseTest()
         print("Routing provider self-test passed")
     }
@@ -160,6 +161,39 @@ struct RoutingProviderSelfTest {
         routingExpectThrows("query must be rejected") {
             _ = try ValhallaEndpointPolicy.routeURL(from: "https://example.org/route?token=secret")
         }
+    }
+
+    private static func endpointChainTest() throws {
+        let paths = [
+            ("", "/route", "/height"),
+            ("/", "/route", "/height"),
+            ("/route", "/route", "/height"),
+            ("/route/", "/route/", "/height"),
+            ("/api/", "/api/route", "/api/height"),
+            ("/api/route/", "/api/route/", "/api/height"),
+            ("/a%2Fb", "/a%2Fb/route", "/a%2Fb/height"),
+            ("/a%2Froute", "/a%2Froute/route", "/a%2Froute/height"),
+            ("/a%2Fb/route", "/a%2Fb/route", "/a%2Fb/height"),
+            ("/api/%72oute", "/api/%72oute", "/api/height"),
+            ("/a%3Fb", "/a%3Fb/route", "/a%3Fb/height"),
+            ("/a%23b", "/a%23b/route", "/a%23b/height"),
+            ("/a%25b", "/a%25b/route", "/a%25b/height")
+        ]
+        let base = "https://example.test"
+        for (input, route, height) in paths {
+            let url = try ValhallaEndpointPolicy.routeURL(from: base + input)
+            routingExpect(url.absoluteString == base + route, "route \(input): \(url)")
+            let heightURL = RoadElevationEndpoint.url(from: url)
+            routingExpect(heightURL?.absoluteString == base + height, "height \(input)")
+            routingExpect(heightURL.flatMap(RoadElevationProviderKey.init(heightURL:)) != nil, "provider key \(input)")
+        }
+        for invalid in ["http://example.test", "https://u:p@example.test", "https://example.test/route?q=1", "https://example.test/route#x", "", "example.test"] {
+            routingExpect((try? ValhallaEndpointPolicy.routeURL(from: invalid)) == nil, "invalid \(invalid)")
+        }
+        let a = try ValhallaEndpointPolicy.routeURL(from: base + "/a%2Fb")
+        let b = try ValhallaEndpointPolicy.routeURL(from: base + "/a/b")
+        routingExpect(RoadElevationEndpoint.url(from: a).flatMap(RoadElevationProviderKey.init(heightURL:)) != RoadElevationEndpoint.url(from: b).flatMap(RoadElevationProviderKey.init(heightURL:)), "distinct endpoints")
+        print("46/46 end-to-end URL construction assertions passed")
     }
 
     private static func malformedResponseTest() {
