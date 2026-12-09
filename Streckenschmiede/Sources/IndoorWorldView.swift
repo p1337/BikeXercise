@@ -783,27 +783,49 @@ struct IndoorWorldView: View {
         }
     }
 
-    /// The trainer drives distance; a bounded playback rate and occasional
-    /// correction drive the video to the time recorded for that distance.
-    private func advanceRealVideo(course: RealVideoDistanceCourse, now: Date, dt: Double) {
-        guard fullscreen, let player else { return }
+    /// Both video paths must validate playback before advancing virtual physics.
+    /// A pure buffer wait must be allowed to resolve without pausing the player.
+    private func canAdvanceVideo(_ player: AVPlayer) -> Bool {
         if player.currentItem?.status == .failed {
             running = false
+            powerPhysics.reset()
             player.pause()
             routeError = true
             message = player.currentItem?.error?.localizedDescription ?? "Video konnte nicht abgespielt werden."
+            return false
+        }
+        let active = fullscreen && running && !routing && !roadRecoveryPending
+        let ready = player.currentItem?.status == .readyToPlay
+        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        guard IndoorVideoMotionPolicy.canIntegrate(active: active, ready: ready,
+                seeking: videoSeekInFlight, waiting: waiting) else {
+            if !active || !ready || videoSeekInFlight {
+                if player.rate != 0 { player.pause() }
+            }
+            return false
+        }
+        return true
+    }
+
+    /// The trainer drives distance; a bounded playback rate and occasional
+    /// correction drive the video to the time recorded for that distance.
+    /// The caller has already checked playback readiness and buffering.
+    private func advanceRealVideo(course: RealVideoDistanceCourse, now: Date, dt: Double) {
+        guard fullscreen, let player else { return }
+        let travel = advancePowerPhysics(now: now, dt: dt)
+        guard travel.meters > 0 else {
+            if speed <= 0, player.rate != 0 { player.pause() }
             return
         }
-        guard running, speed > 0, !videoSeekInFlight,
-              player.currentItem?.status == .readyToPlay else {
-            if player.rate != 0 { player.pause() }
+        guard let distance = IndoorVideoMotionPolicy.nextDistance(current: accumulated,
+                integratedMeters: travel.meters, courseEnd: course.distanceMeters) else {
+            running = false
+            powerPhysics.reset()
+            player.pause()
+            routeError = true
+            message = "Videostrecke nicht verfügbar."
             return
         }
-        if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
-            // Buffering must not silently move the route marker ahead.
-            return
-        }
-        let distance = min(course.distanceMeters, accumulated + speed / 3.6 * dt)
         let position = course.position(atMeters: distance)
         let target = position.videoSeconds
         accumulated = distance
@@ -820,12 +842,15 @@ struct IndoorWorldView: View {
             traveledLine = Array(points.prefix(index+1).suffix(250))
             lastLineIndex = index
         }
-        if distance >= course.distanceMeters - 0.001 {
+        if distance >= course.distanceMeters {
             running = false
+            powerPhysics.reset()
             player.pause()
             message = "Gefilmtes Streckenende erreicht"
             return
         }
+        // Keep the last positive braking distance even when the final speed is zero.
+        guard speed > 0 else { player.pause(); return }
         guard now.timeIntervalSince(lastVideoSync) >= 0.20 || player.rate == 0 else { return }
         lastVideoSync = now
         let actual = player.currentTime().seconds
@@ -3579,10 +3604,12 @@ struct IndoorWorldView: View {
         let uptime = ProcessInfo.processInfo.systemUptime
         let dt = IndoorResumePolicy.simulationStep(elapsed: uptime - (lastTickUptime ?? uptime))
         lastTickUptime = uptime
-        if mode == .video, let course = realVideoCourse {
-            _ = advancePowerPhysics(now: now, dt: dt)
-            advanceRealVideo(course: course, now: now, dt: dt)
-            return
+        if mode == .video {
+            guard fullscreen, let player, canAdvanceVideo(player) else { return }
+            if let course = realVideoCourse {
+                advanceRealVideo(course: course, now: now, dt: dt)
+                return
+            }
         }
         if fullscreen, mode != .video, let rider = riderPosition ?? current {
             refreshRoadNetwork(at: rider)
@@ -3620,17 +3647,38 @@ struct IndoorWorldView: View {
         }
         // Resolve synchronous route changes before integrating speed and grade.
         let travel = advancePowerPhysics(now: now, dt: dt)
-        guard running, !routing, (mode == .video ? speed > 0 : travel.meters > 0) else {
-            if player?.rate != 0 { player?.pause() }
+        guard running, !routing, travel.meters > 0 else {
+            if mode != .video || speed <= 0 {
+                if player?.rate != 0 { player?.pause() }
+            }
             if fullscreen, mode != .video, let p = riderPosition ?? current { updateCamera(p) }
             return
         }
         let step: Double
+        var manualVideoReachedEnd = false
         if mode == .video {
-            // Preserve the recorded-video course/time coordinate convention.
-            step = speed / 3.6 * dt
+            // Preserve the manual-video course convention but use the integrated
+            // travel, with the same explicit terminal boundary as real video.
+            let along = flightRouteAlong
+            guard let end = routeDistances.last,
+                  let next = IndoorVideoMotionPolicy.nextDistance(current: along,
+                      integratedMeters: travel.meters, courseEnd: end) else {
+                running = false
+                powerPhysics.reset()
+                player?.pause()
+                routeError = true
+                message = "Videostrecke nicht verfügbar."
+                return
+            }
+            step = next - along
             accumulated += step
-            player?.rate = Float(min(2, max(0.25, speed / 20)))
+            manualVideoReachedEnd = next >= end
+            if manualVideoReachedEnd { powerPhysics.reset() }
+            if speed > 0 {
+                player?.rate = Float(min(2, max(0.25, speed / 20)))
+            } else {
+                player?.pause()
+            }
         } else {
             let available = (routeDistances.last ?? 0) - flightRouteAlong
             // Both the route end and turn hold are horizontal coordinates.
@@ -3648,6 +3696,11 @@ struct IndoorWorldView: View {
                 let d = CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
                 if carry < d { break }
                 carry -= d; index += 1
+            }
+            // Avoid leaving a floating-point residue at the exact video end.
+            if manualVideoReachedEnd, !points.isEmpty {
+                index = points.count - 1
+                carry = 0
             }
             if (turnCompletionIndex.map { index >= $0 } ?? false) ||
                 (turnCompletionDistance.map { flightRouteAlong >= $0 } ?? false) {
