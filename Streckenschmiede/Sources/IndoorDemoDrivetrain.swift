@@ -34,16 +34,14 @@ struct IndoorDemoDrivetrain {
         let torqueLimit = stallTorqueNm * max(0, 1 - rpm / maximumModelCadenceRPM)
         let powerLimit = torqueLimit * omega
         guard torqueLimit.isFinite, powerLimit.isFinite else { return nil }
-        // At launch positive demand can generate finite torque, but actual
-        // mechanical power is still zero at zero angular velocity.
-        let torque: Double
-        if requestedWatts == 0 || efficiency == 0 || torqueLimit == 0 {
-            torque = 0
-        } else if requestedWatts >= powerLimit {
-            torque = torqueLimit
-        } else {
-            torque = requestedWatts / omega
-        }
+        // A power request is not a request for maximum torque at standstill.
+        // Below a reference cadence, regularize P/omega with the reference
+        // angular velocity (model assumption: 60 rpm, or half the configured
+        // maximum if lower). This keeps launch finite and proportional to
+        // requested watts, while preserving P/omega above the reference.
+        let referenceOmega = min(60, maximumModelCadenceRPM / 2) * (2 * Double.pi / 60)
+        guard referenceOmega.isFinite, referenceOmega > 0 else { return nil }
+        let torque = efficiency == 0 ? 0 : min(torqueLimit, requestedWatts / max(omega, referenceOmega))
         let force = torque * (2 * Double.pi / travelPerCrankRevolution) * efficiency
         let delivered = torque * omega
         guard force.isFinite, delivered.isFinite, force >= 0, delivered >= 0 else { return nil }

@@ -106,6 +106,8 @@ jobs:
           "$RUNNER_TEMP/demo-drivetrain-tests"
           xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/IndoorDemoPowerIntegrationSelfTest.swift -o "$RUNNER_TEMP/demo-drivetrain-integration-tests"
           "$RUNNER_TEMP/demo-drivetrain-integration-tests"
+          xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/LaunchPowerRegression.swift -o "$RUNNER_TEMP/demo-launch-power-tests"
+          "$RUNNER_TEMP/demo-launch-power-tests"
       - name: Test video motion gating and integrated travel
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Sources/IndoorVideoMotionPolicy.swift Streckenschmiede/Tests/IndoorVideoMotionSelfTest.swift -o "$RUNNER_TEMP/indoor-video-motion-tests"

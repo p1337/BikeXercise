@@ -491,7 +491,7 @@ struct IndoorWorldView: View {
                         Text(String(format: "Modell-Anfahrmoment: %.0f Nm", demoStallTorqueNm))
                         Slider(value: $demoStallTorqueNm, in: 20...180, step: 5)
                             .disabled(running)
-                        Text("Nur im Demomodus. Anfahrmoment und lineare Kadenzgrenze sind veränderbare Modellannahmen, keine gemessenen Leistungsgrenzen. Die Wattvorgabe ist die gewünschte Leistung; die Modellleistung kann geringer sein. Im Freilauf bleibt die Geschwindigkeit dynamisch. Ohne bekannten Radumfang bleibt das Basismodell aktiv.")
+                        Text("Nur im Demomodus. Anfahrmoment und lineare Kadenzgrenze sind veränderbare Modellannahmen, keine gemessenen Leistungsgrenzen. Die Wattvorgabe bestimmt auch das Anfahrmoment. Unterhalb 60 rpm (bzw. der halben Modell-Maximalkadenz, falls kleiner) ist die Leistung anfahrbedingt reduziert. Die Modellleistung kann geringer als die Wattvorgabe sein. Im Freilauf bleibt die Geschwindigkeit dynamisch. Ohne bekannten Radumfang bleibt das Basismodell aktiv.")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("Ohne Höhenprofil wird die Ebene simuliert. Standardwerte sind Modellannahmen.")
                             .font(.caption).foregroundStyle(.secondary)
