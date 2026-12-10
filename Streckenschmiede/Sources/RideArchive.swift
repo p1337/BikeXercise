@@ -165,11 +165,11 @@ enum RideArchiveStore {
         }
     }
 
-    fileprivate static func deletionBackupURL(rideID: UUID, documents: URL) -> URL {
+    static func deletionBackupURL(rideID: UUID, documents: URL) -> URL {
         documents.appendingPathComponent(".bikexercise-delete-\(rideID.uuidString.lowercased()).gpx", isDirectory: false)
     }
 
-    fileprivate static func regularFileExistsForDeletion(at url: URL, fileManager: FileManager) throws -> Bool {
+    static func regularFileExistsForDeletion(at url: URL, fileManager: FileManager) throws -> Bool {
         let attributes: [FileAttributeKey: Any]
         do { attributes = try fileManager.attributesOfItem(atPath: url.path) }
         catch {
@@ -260,6 +260,18 @@ enum RideArchiveGPXIdentity {
             && URL(fileURLWithPath: name).lastPathComponent == name
     }
 
+    static func generatedName(rideID: UUID, startedAt: Date) throws -> String {
+        guard startedAt.timeIntervalSinceReferenceDate.isFinite else { throw error("Ungültiger Fahrtbeginn") }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let stamp = formatter.string(from: startedAt)
+        guard !stamp.isEmpty else { throw error("Ungültiger Fahrtbeginn") }
+        return "Fahrt-\(stamp)-\(rideID.uuidString.lowercased()).gpx"
+    }
+
     static func resolve(rideID: UUID, startedAt: Date, finalizedAt: Date?,
                         archive: [RideArchiveEntry], documents: URL,
                         gpxData: Data, fileManager: FileManager = .default) throws -> Destination {
@@ -291,14 +303,7 @@ enum RideArchiveGPXIdentity {
             }
             name = existing.gpxFileName
         } else {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.calendar = Calendar(identifier: .gregorian)
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-            let stamp = formatter.string(from: startedAt)
-            guard !stamp.isEmpty else { throw error("Ungültiger Fahrtbeginn") }
-            name = "Fahrt-\(stamp)-\(rideID.uuidString.lowercased()).gpx"
+            name = try generatedName(rideID: rideID, startedAt: startedAt)
         }
         guard validName(name), !archive.contains(where: { $0.rideID != rideID && $0.gpxFileName == name }) else {
             throw error("GPX-Dateiname bereits zugeordnet oder ungültig")

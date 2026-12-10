@@ -122,6 +122,32 @@ enum RideSessionEngineSelfTest {
         expect(clearEngine.start(now: late).rideID == pendingBefore?.rideID, "failed clear blocks replacing pending archive")
         try FileManager.default.removeItem(at: clearStore)
         expect(clearEngine.clearPersistedSession() && clearEngine.snapshot == nil, "successful retry clears memory")
+        // Use the real persisted snapshot decoder in addition to the pure
+        // file-evidence fixture. No corruption is applied to user data.
+        let ownerStore = root.appendingPathComponent("owner-test.json")
+        let ownerEngine = RideSessionEngine(storeURL: ownerStore, now: base)
+        let unrelatedID = UUID()
+        expect(ownerEngine.ownershipEvidence() == .verified([]), "known empty session path")
+        let owned = ownerEngine.start(now: base).rideID
+        expect(ownerEngine.ownershipEvidence() == .verified([owned]), "actual persisted owner")
+        expect(!ownerEngine.ownershipEvidence().allowsAutomaticReconciliation(for: owned), "protect current owner")
+        expect(ownerEngine.ownershipEvidence().allowsAutomaticReconciliation(for: unrelatedID), "allow unrelated archive")
+        let validOwnerData = try Data(contentsOf: ownerStore)
+        try Data("{}".utf8).write(to: ownerStore, options: .atomic)
+        expect(ownerEngine.ownershipEvidence() == .unknown, "damaged snapshot protects history")
+        let failedLoad = RideSessionEngine(storeURL: ownerStore, now: base)
+        expect(failedLoad.snapshot == nil && failedLoad.ownershipEvidence() == .unknown, "nil after failed load is not absence")
+        try validOwnerData.write(to: ownerStore, options: .atomic)
+        expect(ownerEngine.ownershipEvidence() == .verified([owned]), "restored ownership")
+        var otherSnapshot = ownerEngine.snapshot!
+        // A separate store creates a different UUID using the actual engine.
+        let otherEngine = RideSessionEngine(storeURL: root.appendingPathComponent("different-owner.json"), now: base)
+        otherSnapshot = otherEngine.start(now: base)
+        try encoder.encode(otherSnapshot).write(to: ownerStore, options: .atomic)
+        expect(ownerEngine.ownershipEvidence() == .unknown, "durable memory mismatch")
+        try validOwnerData.write(to: ownerStore, options: .atomic)
+        expect(ownerEngine.clearPersistedSession(), "clear test fixture")
+        expect(ownerEngine.ownershipEvidence() == .verified([]), "confirmed empty after clear")
         print("RideSessionEngine self-test passed")
     }
 }

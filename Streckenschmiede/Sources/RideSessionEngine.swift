@@ -276,6 +276,19 @@ final class RideSessionEngine {
         )
     }
 
+    /// Re-read durable ownership before an archive removal; an unreadable
+    /// snapshot is not evidence that the corresponding ride is absent.
+    func ownershipEvidence() -> RideSessionOwnershipEvidence {
+        RideSessionOwnershipEvidence.assess(storeURL: storeURL, inMemoryRideID: snapshot?.rideID, decodeRideID: { bytes in
+            let loaded = try decoder.decode(RideSessionSnapshot.self, from: bytes)
+            guard loaded.schemaVersion == 1 else {
+                throw NSError(domain: "BikeXercise.SessionOwnership", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Unbekannte Sitzungsdatei"])
+            }
+            return loaded.rideID
+        })
+    }
+
     func persistNow(now: Date = Date()) {
         persist(force: true, now: now)
     }

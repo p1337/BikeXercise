@@ -453,28 +453,34 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func resetCurrentRideAndStartFresh() {
-        let archivedEntry = rideHistory.first(where: { $0.rideID == rideID })
+        let snapshot = sessionEngine.snapshot
+        let ownership = sessionEngine.ownershipEvidence()
+        // The persisted and in-memory owner must agree before the explicit
+        // reset can delete anything or clear the session. A stale UI ride ID
+        // is not permission to delete another ride.
+        guard case .verified(let owners) = ownership,
+              owners == Set([snapshot?.rideID].compactMap { $0 }),
+              snapshot.map({ $0.rideID == rideID }) ?? true else {
+            status = "Route kann nicht sicher zurückgesetzt werden: Sitzungsidentität unklar"
+            return
+        }
         do {
-            if let archivedEntry {
+            let archive = try RideArchiveStore.load()
+            if let archivedEntry = archive.first(where: { $0.rideID == rideID }) {
                 rideHistory = try RideArchiveStore.delete(archivedEntry)
-            } else if let exportURL,
-                      (exportURL.lastPathComponent.hasPrefix("Fahrt-")
-                        || exportURL.lastPathComponent.hasPrefix("Tagesfahrt-")) {
-                let documents = FileManager.default.urls(
-                    for: .documentDirectory,
-                    in: .userDomainMask
-                ).first ?? FileManager.default.temporaryDirectory
-                let safeURL = exportURL.standardizedFileURL
-                guard safeURL.deletingLastPathComponent() == documents.standardizedFileURL else {
-                    throw NSError(
-                        domain: "Streckenschmiede.RideReset",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "Ungültiger GPX-Dateipfad"]
-                    )
+            } else {
+                guard let documents = FileManager.default.urls(
+                    for: .documentDirectory, in: .userDomainMask
+                ).first else {
+                    throw RideResetUnindexedFilePolicy.Failure.fileIdentityUnverified
                 }
-                if FileManager.default.fileExists(atPath: safeURL.path) {
-                    try FileManager.default.removeItem(at: safeURL)
-                }
+                let expectedGPXData = try snapshot.map { _ in try currentRideGPXData() }
+                try RideResetUnindexedFilePolicy.removeIfVerified(
+                    rideID: rideID, snapshotRideID: snapshot?.rideID,
+                    startedAt: snapshot?.startedAt, ownership: ownership,
+                    archive: archive, documents: documents, uiExportURL: exportURL,
+                    expectedGPXData: expectedGPXData
+                )
             }
         } catch {
             status = "Route konnte nicht sicher zurückgesetzt werden: \(error.localizedDescription)"
@@ -562,7 +568,13 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func deleteHistoryEntry(_ entry: RideArchiveEntry) {
-        guard RideHistoryDeletionPolicy.allowsDeletion(rideID: entry.rideID,
+        let ownership = sessionEngine.ownershipEvidence()
+        guard case .verified = ownership else {
+            status = "Fahrt konnte nicht gelöscht werden: Sitzungsidentität unklar"
+            return
+        }
+        guard ownership.allowsAutomaticReconciliation(for: entry.rideID),
+              RideHistoryDeletionPolicy.allowsDeletion(rideID: entry.rideID,
                 snapshotRideID: sessionEngine.snapshot?.rideID,
                 activeRideID: active ? rideID : nil) else {
             status = "Die aktuelle oder noch nicht vollständig archivierte Fahrt kann nicht aus der Historie gelöscht werden"
@@ -791,14 +803,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    private func writeDailyGPX(now: Date) throws -> URL {
-        guard let snapshot = sessionEngine.snapshot else {
-            throw NSError(
-                domain: "Streckenschmiede.RideArchive",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Keine Tagesfahrt vorhanden"]
-            )
-        }
+    private func currentRideGPXData() throws -> Data {
         let gpxDocument = GPXDocument(
             version: "1.1",
             creator: "BikeXercise",
@@ -812,7 +817,18 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
                 ))]
             )]
         )
-        let gpxData = try GPXCodec.encode(gpxDocument)
+        return try GPXCodec.encode(gpxDocument)
+    }
+
+    private func writeDailyGPX(now: Date) throws -> URL {
+        guard let snapshot = sessionEngine.snapshot else {
+            throw NSError(
+                domain: "Streckenschmiede.RideArchive",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Keine Tagesfahrt vorhanden"]
+            )
+        }
+        let gpxData = try currentRideGPXData()
         let dateFormatter = DateFormatter()
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         dateFormatter.calendar = .autoupdatingCurrent
