@@ -73,6 +73,9 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var isManuallyStopped = false
     private let location = CLLocationManager()
     private let sessionEngine: RideSessionEngine
+    private var archiveRetryGate = RideArchiveRetryGate()
+    @Published private(set) var hasUnsavedSession = false
+    var hasArchiveAwaitingSave: Bool { sessionEngine.snapshot?.phase == .finished }
     private let autoPause = GPSEvidenceAutoPause()
     private var gradeEstimator = RideGradeEstimator()
     private enum PendingAction { case newRide, explicitNewRide, recoveredRide }
@@ -205,7 +208,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func activateDailyTracking() {
-        if sessionEngine.hasPendingArchive, !finishSession(now: Date()) {
+        if sessionEngine.hasPendingArchive, !finishSession(now: Date(), automatic: true) {
             updateLocationMode()
             return
         }
@@ -264,6 +267,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func beginRecording(now: Date = Date()) {
+        defer { refreshPersistenceWarning() }
         guard !sessionEngine.hasPendingArchive else {
             status = "Vorherige Fahrt muss zuerst gesichert werden"
             return
@@ -421,6 +425,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        defer { refreshPersistenceWarning() }
         let allowed = manager.authorizationStatus == .authorizedAlways
             || manager.authorizationStatus == .authorizedWhenInUse
         if let pendingActionAfterAuthorization {
@@ -456,6 +461,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func resetCurrentRideAndStartFresh() {
+        defer { refreshPersistenceWarning() }
         let snapshot = sessionEngine.snapshot
         let ownership = sessionEngine.ownershipEvidence()
         // The persisted and in-memory owner must agree before the explicit
@@ -505,7 +511,11 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     @discardableResult
-    private func finishSession(now: Date = Date()) -> Bool {
+    private func finishSession(now: Date = Date(), automatic: Bool = false) -> Bool {
+        defer { refreshPersistenceWarning() }
+        guard let owner = sessionEngine.snapshot?.rideID,
+              archiveRetryGate.begin(rideID: owner, automatic: automatic,
+                                     uptime: ProcessInfo.processInfo.systemUptime) else { return false }
         autoPause.reset()
         guard let completed = sessionEngine.finish(now: now), completed.phase == .finished else { return false }
         elapsedTimer?.invalidate()
@@ -536,6 +546,11 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    func retryPendingArchive() {
+        guard hasArchiveAwaitingSave else { return }
+        _ = finishSession()
+    }
+
     func prepareDailyExport() {
         if sessionEngine.hasPendingArchive { _ = finishSession(); return }
         guard !sessionEngine.samples.isEmpty else {
@@ -551,6 +566,12 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func refreshRideHistory(includeCurrentDay: Bool = true) {
+        // A history refresh must not bypass the pending-archive retry budget.
+        // Ordinary active-ride exports retain their existing behavior.
+        if includeCurrentDay, hasArchiveAwaitingSave {
+            _ = finishSession(automatic: true)
+            return
+        }
         do {
             if includeCurrentDay, !sessionEngine.samples.isEmpty {
                 exportURL = try writeDailyGPX(now: Date())
@@ -594,8 +615,17 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    private func refreshPersistenceWarning() {
+        let pending = RideArchiveRetryGate.needsWarning(
+            archiveAwaitingSave: hasArchiveAwaitingSave,
+            persistenceFailed: sessionEngine.lastPersistenceError != nil
+        )
+        if hasUnsavedSession != pending { hasUnsavedSession = pending }
+    }
+
     func persistNow() {
         sessionEngine.persistNow(now: Date())
+        refreshPersistenceWarning()
         if sessionEngine.lastPersistenceError != nil, active {
             status = "Fahrt läuft · Sicherung fehlgeschlagen"
         }
@@ -615,7 +645,10 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations updates: [CLLocation]) {
         let evidenceReceiptTime = Date()
         let evidenceRideID = isRecording ? sessionEngine.snapshot?.rideID : nil
-        defer { sessionEngine.persistHealthSpeedEvidenceIfDue(now: evidenceReceiptTime) }
+        defer {
+            sessionEngine.persistHealthSpeedEvidenceIfDue(now: evidenceReceiptTime)
+            refreshPersistenceWarning()
+        }
         // Capture every raw fix before live-map selection, AutoPause or GPX
         // filtering. An ambiguous automatic day boundary stays unverified.
         if evidenceRideID != nil, let rideStart = sessionEngine.snapshot?.startedAt {
@@ -713,6 +746,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        defer { refreshPersistenceWarning() }
         if active {
             _ = autoPause.evaluate(fix: nil, now: Date(), configuration: autoPauseConfiguration,
                                    uptime: ProcessInfo.processInfo.systemUptime)
@@ -732,6 +766,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func syncFromSession(now: Date) {
+        refreshPersistenceWarning()
         guard let snapshot = sessionEngine.snapshot else { return }
         let changedRide = rideID != snapshot.rideID
         if sessionPhase != snapshot.phase { sessionPhase = snapshot.phase }
@@ -788,11 +823,11 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func ensureAutomaticDailyRide(now: Date) {
-        if sessionEngine.hasPendingArchive, !finishSession(now: now) { return }
+        if sessionEngine.hasPendingArchive, !finishSession(now: now, automatic: true) { return }
         let context = recordingContext(now: now)
         switch OutdoorRecordingPolicy.decide(.automaticTick, context) {
         case .archive:
-            guard finishSession(now: now) else { return }
+            guard finishSession(now: now, automatic: true) else { return }
             setManualStop(false, now: now)
             beginRecording(now: now)
         case .start:
@@ -907,6 +942,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func resetDisplayedRideState() {
+        refreshPersistenceWarning()
         sessionPhase = .idle
         rideID = UUID()
         startedAt = nil
@@ -2652,6 +2688,15 @@ private struct RideDashboard: View {
             }
             .disabled(!(ride.active || ride.recoveryAvailable))
 
+            if ride.hasUnsavedSession {
+                Text("Sicherung ausstehend · App nicht beenden")
+            }
+            if ride.hasArchiveAwaitingSave {
+                Button(action: ride.retryPendingArchive) {
+                    Label("Speicherung erneut versuchen", systemImage: "arrow.clockwise")
+                }
+            }
+
             if ride.isAutoPauseEnabledForRide {
                 Button("Autopause für diese Fahrt deaktivieren") {
                     ride.changeAutoPause(enabled: false, temporarily: true)
@@ -2680,6 +2725,17 @@ private struct RideDashboard: View {
                 .frame(width: landscapeDocked ? (ride.isAutoPaused ? 68 : 44) : 76, height: landscapeDocked ? 42 : 88)
                 .modifier(RideGlyphContrast())
                 .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 25, style: .continuous), interactive: true))
+                .overlay(alignment: .topTrailing) {
+                    if ride.hasUnsavedSession {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color.orange)
+                            .padding(3)
+                            .background(.regularMaterial, in: Circle())
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(RideHapticPlainButtonStyle())
@@ -2694,6 +2750,10 @@ private struct RideDashboard: View {
     }
 
     private var rideControlAccessibilityValue: String {
+        (ride.hasUnsavedSession ? "Sicherung prüfen. " : "") + rideControlBaseAccessibilityValue
+    }
+
+    private var rideControlBaseAccessibilityValue: String {
         if ride.isManuallyStopped { return "Fahrt gestoppt" }
         if ride.isAutoPaused { return "Automatisch pausiert" }
         if ride.isPaused { return "Manuell pausiert" }
@@ -4209,6 +4269,14 @@ struct SettingsView: View {
                 Text(ride.status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if ride.hasUnsavedSession {
+                    Label("Sicherung ausstehend · App nicht beenden", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if ride.hasArchiveAwaitingSave {
+                    Button("Speicherung erneut versuchen", action: ride.retryPendingArchive)
+                }
             }
             Section("Kamera") {
                 Button(action: openCameraFeed) {

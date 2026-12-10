@@ -188,6 +188,35 @@ enum RideSessionEngineSelfTest {
         let unchangedForeign = try Data(contentsOf: blockedStore)
         expect(unchangedForeign == foreign, "finish cannot overwrite foreign owner")
         expect(blocked.lastPersistenceError != nil, "foreign persistence failure visible")
+        // GPS/foreground retries share a ride-specific monotonic budget.
+        // Explicit retry remains available and a pending archive warning must
+        // survive a successful snapshot write until archive finalization.
+        var archiveGate = RideArchiveRetryGate()
+        let archiveOwner = UUID(), nextArchiveOwner = UUID()
+        expect(archiveGate.begin(rideID: archiveOwner, automatic: false, uptime: 10), "explicit archive finish")
+        expect(!archiveGate.begin(rideID: archiveOwner, automatic: true, uptime: 10), "no immediate automatic retry")
+        var archiveAttempts = 0
+        for index in 1...600 {
+            if archiveGate.begin(rideID: archiveOwner, automatic: true, uptime: 10 + Double(index) / 10) {
+                archiveAttempts += 1
+            }
+        }
+        expect(archiveAttempts == 12, "bounded automatic archive retry")
+        expect(!archiveGate.begin(rideID: archiveOwner, automatic: true, uptime: 70.1), "same owner gated")
+        expect(archiveGate.begin(rideID: archiveOwner, automatic: false, uptime: 70.1), "explicit archive retry")
+        expect(!archiveGate.begin(rideID: archiveOwner, automatic: true, uptime: 75), "explicit retry reserves cadence")
+        expect(archiveGate.begin(rideID: nextArchiveOwner, automatic: true, uptime: 75), "new archive owner independent")
+        expect(!archiveGate.begin(rideID: nextArchiveOwner, automatic: true, uptime: 75), "same new owner gated")
+        expect(archiveGate.begin(rideID: nextArchiveOwner, automatic: true, uptime: 80), "new archive deadline")
+        expect(!archiveGate.begin(rideID: nextArchiveOwner, automatic: true, uptime: 79), "regressive time rejected")
+        expect(!archiveGate.begin(rideID: nextArchiveOwner, automatic: true, uptime: .nan), "invalid time rejected")
+        expect(!archiveGate.begin(rideID: nextArchiveOwner, automatic: false, uptime: -1), "invalid forced time rejected")
+        for pending in [false, true] {
+            for failed in [false, true] {
+                expect(RideArchiveRetryGate.needsWarning(archiveAwaitingSave: pending, persistenceFailed: failed) == (pending || failed), "warning reflects archive and persistence separately")
+            }
+        }
+
         // Actual large-session persistence with a valid owner, injected pre-write I/O
         // failure, a burst of accepted GPS fixes, a wall-clock change and recovery.
         let retryStore = root.appendingPathComponent("bounded-retry.json")

@@ -105,6 +105,26 @@ struct RidePersistenceCadence {
     mutating func reset() { lastAttemptUptime = nil }
 }
 
+/// Pending archive retries have their own budget, independent of GPS saves.
+/// Explicit stop/export can retry now; an automatic GPS/foreground tick cannot
+/// turn an archive failure into an unrestricted loop of forced writes.
+struct RideArchiveRetryGate {
+    private var rideID: UUID?
+    private var cadence = RidePersistenceCadence()
+
+    mutating func begin(rideID: UUID, automatic: Bool, uptime: TimeInterval) -> Bool {
+        if self.rideID != rideID {
+            self.rideID = rideID
+            cadence.reset()
+        }
+        return cadence.beginAttempt(force: !automatic, uptime: uptime)
+    }
+
+    static func needsWarning(archiveAwaitingSave: Bool, persistenceFailed: Bool) -> Bool {
+        archiveAwaitingSave || persistenceFailed
+    }
+}
+
 /// Owns all ride state transitions, timers, metrics and the recoverable on-disk snapshot.
 /// LocationCore supplies measurements but never changes the state independently.
 final class RideSessionEngine {
