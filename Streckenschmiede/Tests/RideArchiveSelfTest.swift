@@ -74,6 +74,27 @@ enum RideArchiveSelfTest {
         let secondGPX = RideArchiveStore.gpxURL(for: second, documentsURL: documentsURL)!
         try Data("first".utf8).write(to: firstGPX, options: .atomic)
         try Data("second".utf8).write(to: secondGPX, options: .atomic)
+        // A stale caller with the selected UUID but another ride's path must
+        // never be able to delete that other GPX.
+        let mismatched = RideArchiveEntry(dayIdentifier: corrected.dayIdentifier,
+            rideID: corrected.rideID, startedAt: corrected.startedAt, updatedAt: corrected.updatedAt,
+            distanceMeters: corrected.distanceMeters, totalSeconds: corrected.totalSeconds,
+            ridingSeconds: corrected.ridingSeconds, pausedSeconds: corrected.pausedSeconds,
+            maximumSpeedKmh: corrected.maximumSpeedKmh, ascentMeters: corrected.ascentMeters,
+            descentMeters: corrected.descentMeters, pointCount: corrected.pointCount,
+            gpxFileName: second.gpxFileName)
+        let beforeMismatch = try Data(contentsOf: storeURL)
+        do {
+            _ = try RideArchiveStore.delete(mismatched, storeURL: storeURL, documentsURL: documentsURL)
+            archiveExpect(false, "stale GPX path must be rejected")
+        } catch {
+            let afterMismatch = try Data(contentsOf: storeURL)
+            let firstBytes = try Data(contentsOf: firstGPX)
+            let secondBytes = try Data(contentsOf: secondGPX)
+            archiveExpect(afterMismatch == beforeMismatch, "archive unchanged after mismatched delete")
+            archiveExpect(firstBytes == Data("first".utf8), "selected GPX unchanged")
+            archiveExpect(secondBytes == Data("second".utf8), "other GPX unchanged")
+        }
         let afterDelete = try RideArchiveStore.delete(
             corrected,
             storeURL: storeURL,

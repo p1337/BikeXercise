@@ -106,10 +106,15 @@ enum RideArchiveStore {
         guard entry.isValid else { throw archiveError("Ungültiger Historieneintrag") }
         let archiveURL = storeURL ?? defaultStoreURL()
         let originalEntries = try load(storeURL: archiveURL)
-        guard originalEntries.contains(where: { $0.id == entry.id }) else {
+        guard let current = originalEntries.first(where: { $0.id == entry.id }) else {
             throw archiveError("Fahrt wurde nicht gefunden")
         }
-        guard let gpxURL = gpxURL(for: entry, documentsURL: documentsURL) else {
+        // Never use a stale caller's file name as deletion authority. A
+        // different file may now belong to another ride.
+        guard current.gpxFileName == entry.gpxFileName else {
+            throw archiveError("Fahrtenhistorie wurde geändert; bitte erneut auswählen")
+        }
+        guard let gpxURL = gpxURL(for: current, documentsURL: documentsURL) else {
             throw archiveError("Ungültiger GPX-Dateipfad")
         }
         let fileManager = FileManager.default

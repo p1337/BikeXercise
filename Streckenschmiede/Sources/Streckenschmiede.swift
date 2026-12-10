@@ -673,7 +673,10 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
                 heartRateBpm: sensorSnapshot.heartRateBpm,
                 cadenceRpm: sensorSnapshot.cadenceRpm,
                 powerWatts: sensorSnapshot.powerWatts,
-                temperatureCelsius: sensorSnapshot.temperatureCelsius
+                temperatureCelsius: sensorSnapshot.temperatureCelsius,
+                speedAccuracyMetersPerSecond: point.speedAccuracy.isFinite ? point.speedAccuracy : nil,
+                courseAccuracyDegrees: point.courseAccuracy.isFinite ? point.courseAccuracy : nil,
+                isSimulatedBySoftware: point.sourceInformation?.isSimulatedBySoftware
             )
             if sessionEngine.append(sample, now: Date()) {
                 gradeEstimator.append(sample)

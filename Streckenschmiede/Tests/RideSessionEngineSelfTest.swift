@@ -11,7 +11,10 @@ private func sample(
     latitude: Double,
     timestamp: Date,
     speed: Double = 4,
-    heartRateBpm: Int? = nil
+    heartRateBpm: Int? = nil,
+    speedAccuracy: Double? = nil,
+    courseAccuracy: Double? = nil,
+    simulated: Bool? = nil
 ) -> RideSample {
     RideSample(
         latitude: latitude,
@@ -22,7 +25,10 @@ private func sample(
         speedMetersPerSecond: speed,
         courseDegrees: 90,
         timestamp: timestamp,
-        heartRateBpm: heartRateBpm
+        heartRateBpm: heartRateBpm,
+        speedAccuracyMetersPerSecond: speedAccuracy,
+        courseAccuracyDegrees: courseAccuracy,
+        isSimulatedBySoftware: simulated
     )
 }
 
@@ -37,7 +43,7 @@ enum RideSessionEngineSelfTest {
 
         let engine = RideSessionEngine(storeURL: store, now: base)
         engine.start(now: base)
-        expect(engine.append(sample(latitude: 48, timestamp: base.addingTimeInterval(1)), now: base.addingTimeInterval(1)), "first point")
+        expect(engine.append(sample(latitude: 48, timestamp: base.addingTimeInterval(1), speedAccuracy: 0.8, courseAccuracy: -1, simulated: false), now: base.addingTimeInterval(1)), "first point")
         expect(engine.append(sample(latitude: 48.0001, timestamp: base.addingTimeInterval(4)), now: base.addingTimeInterval(4)), "second point")
         expect((engine.snapshot?.distanceMeters ?? 0) > 10, "distance calculation")
         expect(!engine.append(sample(latitude: 49, timestamp: base.addingTimeInterval(5)), now: base.addingTimeInterval(5)), "reject GPS jump")
@@ -59,6 +65,17 @@ enum RideSessionEngineSelfTest {
         expect(awaitingArchive.durations(at: late) == durations, "no synthetic downtime after finish")
         expect(awaitingArchive.start(now: late).rideID == completedID, "new ride cannot replace pending archive")
         expect(awaitingArchive.samples.count == 2, "pending archive points retained")
+        expect(awaitingArchive.samples.first?.speedAccuracyMetersPerSecond == 0.8, "original GPS speed accuracy retained")
+        expect(awaitingArchive.samples.first?.courseAccuracyDegrees == -1, "negative accuracy sentinel retained")
+        expect(awaitingArchive.samples.first?.isSimulatedBySoftware == false, "source simulation status retained")
+        expect(awaitingArchive.samples.last?.speedAccuracyMetersPerSecond == nil, "legacy optional accuracy remains unknown")
+        let sampleData = try JSONEncoder().encode(awaitingArchive.samples[0])
+        var legacySample = try JSONSerialization.jsonObject(with: sampleData) as! [String: Any]
+        for key in ["speedAccuracyMetersPerSecond", "courseAccuracyDegrees", "isSimulatedBySoftware"] {
+            legacySample.removeValue(forKey: key)
+        }
+        let legacy = try JSONDecoder().decode(RideSample.self, from: JSONSerialization.data(withJSONObject: legacySample))
+        expect(legacy.speedAccuracyMetersPerSecond == nil && legacy.courseAccuracyDegrees == nil && legacy.isSimulatedBySoftware == nil, "old sample schema compatible")
         var interruptedFinish = awaitingArchive.snapshot!
         interruptedFinish.phase = .finishing
         interruptedFinish.endedAt = nil

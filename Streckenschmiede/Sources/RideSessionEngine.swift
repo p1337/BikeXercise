@@ -23,6 +23,10 @@ struct RideSample: Codable, Equatable {
     let cadenceRpm: Int?
     let powerWatts: Int?
     let temperatureCelsius: Double?
+    // Original accepted GPS metadata; absent in legacy recordings.
+    let speedAccuracyMetersPerSecond: Double?
+    let courseAccuracyDegrees: Double?
+    let isSimulatedBySoftware: Bool?
 
     init(
         latitude: Double,
@@ -36,7 +40,10 @@ struct RideSample: Codable, Equatable {
         heartRateBpm: Int? = nil,
         cadenceRpm: Int? = nil,
         powerWatts: Int? = nil,
-        temperatureCelsius: Double? = nil
+        temperatureCelsius: Double? = nil,
+        speedAccuracyMetersPerSecond: Double? = nil,
+        courseAccuracyDegrees: Double? = nil,
+        isSimulatedBySoftware: Bool? = nil
     ) {
         self.latitude = latitude
         self.longitude = longitude
@@ -50,6 +57,9 @@ struct RideSample: Codable, Equatable {
         self.cadenceRpm = cadenceRpm
         self.powerWatts = powerWatts
         self.temperatureCelsius = temperatureCelsius
+        self.speedAccuracyMetersPerSecond = speedAccuracyMetersPerSecond
+        self.courseAccuracyDegrees = courseAccuracyDegrees
+        self.isSimulatedBySoftware = isSimulatedBySoftware
     }
 }
 
