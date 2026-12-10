@@ -146,7 +146,69 @@ enum RideArchiveSelfTest {
         } catch {
             archiveExpect(true, "corrupt archive rejected")
         }
+        try verifyDeletionFileTypes()
         print("Ride archive self-test passed")
+    }
+
+    private static func verifyDeletionFileTypes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("archive-deletion-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = root.appendingPathComponent("archive.json")
+        let id = UUID(), otherID = UUID(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        func entry(_ id: UUID) -> RideArchiveEntry {
+            .init(dayIdentifier: "2027-01-15", rideID: id, startedAt: now, updatedAt: now,
+                  distanceMeters: 0, totalSeconds: 0, ridingSeconds: 0, pausedSeconds: 0,
+                  maximumSpeedKmh: 0, ascentMeters: 0, descentMeters: 0, pointCount: 0,
+                  gpxFileName: "Fahrt-\(id.uuidString).gpx")
+        }
+        let selected = entry(id), other = entry(otherID)
+        try RideArchiveStore.upsert(selected, storeURL: store)
+        try RideArchiveStore.upsert(other, storeURL: store)
+        let path = root.appendingPathComponent(selected.gpxFileName)
+        let otherPath = root.appendingPathComponent(other.gpxFileName)
+        let backup = root.appendingPathComponent(".bikexercise-delete-\(id.uuidString.lowercased()).gpx")
+        let keep = Data("other".utf8), data = Data("selected".utf8), before = try Data(contentsOf: store)
+        try keep.write(to: otherPath)
+        var n = 0
+        func check(_ condition: Bool, _ why: String) { guard condition else { fatalError(why) }; n += 1 }
+        func rejected(_ why: String) throws {
+            do { _ = try RideArchiveStore.delete(selected, storeURL: store, documentsURL: root); fatalError(why) } catch { n += 1 }
+            check(try Data(contentsOf: store) == before, "archive changed")
+            check(try Data(contentsOf: otherPath) == keep, "other ride changed")
+        }
+        try fm.createDirectory(at: path, withIntermediateDirectories: false)
+        let child = path.appendingPathComponent("unrelated.txt")
+        try keep.write(to: child)
+        try rejected("directory must not be deleted")
+        check(try Data(contentsOf: child) == keep, "directory contents lost")
+        try fm.removeItem(at: path)
+        try fm.createSymbolicLink(at: path, withDestinationURL: otherPath)
+        try rejected("symlink must not be deleted")
+        check(try fm.destinationOfSymbolicLink(atPath: path.path) == otherPath.path, "symlink changed")
+        try fm.removeItem(at: path)
+        try fm.createSymbolicLink(at: path, withDestinationURL: root.appendingPathComponent("missing-target"))
+        try rejected("dangling symlink must not be deleted")
+        check(try fm.destinationOfSymbolicLink(atPath: path.path).hasSuffix("missing-target"), "dangling symlink changed")
+        try fm.removeItem(at: path)
+        try data.write(to: path)
+        try keep.write(to: backup)
+        try rejected("existing backup must not be overwritten")
+        check(try Data(contentsOf: backup) == keep, "backup changed")
+        check(try Data(contentsOf: path) == data, "original changed")
+        try fm.removeItem(at: backup)
+        try fm.createSymbolicLink(at: backup, withDestinationURL: otherPath)
+        try rejected("backup symlink must not be overwritten")
+        check(try fm.destinationOfSymbolicLink(atPath: backup.path) == otherPath.path, "backup symlink changed")
+        try fm.removeItem(at: backup)
+        let remaining = try RideArchiveStore.delete(selected, storeURL: store, documentsURL: root)
+        check(remaining.map(\.rideID) == [otherID], "wrong archive entries")
+        check(!fm.fileExists(atPath: path.path) && !fm.fileExists(atPath: backup.path), "selected file not removed")
+        check(try Data(contentsOf: otherPath) == keep, "other ride lost")
+        try fm.removeItem(at: otherPath)
+        check(try RideArchiveStore.delete(other, storeURL: store, documentsURL: root).isEmpty, "legacy missing GPX entry cannot be removed")
+        print("\(n)/\(n) archive deletion safety assertions passed")
     }
 
     private static func entry(

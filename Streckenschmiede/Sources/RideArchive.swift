@@ -118,12 +118,21 @@ enum RideArchiveStore {
             throw archiveError("Ungültiger GPX-Dateipfad")
         }
         let fileManager = FileManager.default
-        let backupURL = gpxURL.deletingLastPathComponent().appendingPathComponent(
-            ".streckenschmiede-delete-\(UUID().uuidString).gpx",
+        let parent = gpxURL.deletingLastPathComponent()
+        guard try fileManager.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType == .typeDirectory else {
+            throw archiveError("Ungültiger GPX-Ordner")
+        }
+        // A stable backup name is required for subsequent durable removal recovery.
+        // Never overwrite or remove an unexplained backup, symlink or directory.
+        let backupURL = parent.appendingPathComponent(
+            ".bikexercise-delete-\(current.rideID.uuidString.lowercased()).gpx",
             isDirectory: false
         )
+        guard try !regularFileExistsForDeletion(at: backupURL, fileManager: fileManager) else {
+            throw archiveError("Ungeklärte GPX-Löschsicherung vorhanden")
+        }
         var movedGPX = false
-        if fileManager.fileExists(atPath: gpxURL.path) {
+        if try regularFileExistsForDeletion(at: gpxURL, fileManager: fileManager) {
             try fileManager.moveItem(at: gpxURL, to: backupURL)
             movedGPX = true
         }
@@ -148,6 +157,20 @@ enum RideArchiveStore {
             }
             throw error
         }
+    }
+
+    private static func regularFileExistsForDeletion(at url: URL, fileManager: FileManager) throws -> Bool {
+        let attributes: [FileAttributeKey: Any]
+        do { attributes = try fileManager.attributesOfItem(atPath: url.path) }
+        catch {
+            let e = error as NSError
+            if e.domain == NSCocoaErrorDomain && (e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError) { return false }
+            throw error
+        }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw archiveError("Unerwarteter GPX-Dateityp; Löschung abgebrochen")
+        }
+        return true
     }
 
     private static func persist(_ entries: [RideArchiveEntry], to url: URL) throws {
