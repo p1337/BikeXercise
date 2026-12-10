@@ -268,8 +268,11 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             status = "Vorherige Fahrt muss zuerst gesichert werden"
             return
         }
+        guard let started = sessionEngine.start(now: now), started.phase == .recording else {
+            status = "Fahrt konnte nicht gestartet werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsidentität unklar")
+            return
+        }
         autoPause.reset()
-        sessionEngine.start(now: now)
         trackCoordinates = []
         distance = 0
         points = 0

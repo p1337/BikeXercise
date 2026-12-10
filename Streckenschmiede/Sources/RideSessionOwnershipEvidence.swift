@@ -64,3 +64,11 @@ enum DurableRideSnapshotVerification {
         } catch { return false }
     }
 }
+
+extension RideSessionOwnershipEvidence {
+    /// A new session requires a proven empty slot. An existing session may
+    /// rewrite only its own slot (including a missing file in a known root).
+    func permitsPersistence(rideID: UUID?) -> Bool {
+        self == .verified(Set([rideID].compactMap { $0 }))
+    }
+}

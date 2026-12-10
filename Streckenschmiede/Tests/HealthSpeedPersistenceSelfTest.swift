@@ -72,7 +72,7 @@ import Foundation
         check(finished.healthSpeedEvidence?.assessment == .belowLimitWithMeasuredEvidence, "pause duration not recording gap")
         paused.clearPersistedSession()
         let oldEngine = RideSessionEngine(storeURL: sessionURL, now: base)
-        var oldSnapshot = oldEngine.start(now: base)
+        var oldSnapshot = oldEngine.start(now: base)!
         oldSnapshot.healthSpeedEvidence = nil
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .millisecondsSince1970
         try enc.encode(oldSnapshot).write(to: sessionURL, options: .atomic)

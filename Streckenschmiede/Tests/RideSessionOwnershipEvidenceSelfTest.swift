@@ -49,6 +49,12 @@ import Foundation
         let link = root.appendingPathComponent("alias")
         try fm.createSymbolicLink(at: link, withDestinationURL: root)
         check(assess(path: link.appendingPathComponent("active-ride.json")) == .unknown, "symlink parent unverified")
+        check(RideSessionOwnershipEvidence.verified([]).permitsPersistence(rideID: nil), "empty slot permits start")
+        check(!RideSessionOwnershipEvidence.verified([a]).permitsPersistence(rideID: nil), "occupied slot blocks start")
+        check(RideSessionOwnershipEvidence.verified([a]).permitsPersistence(rideID: a), "matching owner permits write")
+        check(!RideSessionOwnershipEvidence.verified([a]).permitsPersistence(rideID: b), "foreign owner blocks write")
+        check(!RideSessionOwnershipEvidence.unknown.permitsPersistence(rideID: nil), "unknown blocks start")
+        check(!RideSessionOwnershipEvidence.unknown.permitsPersistence(rideID: a), "unknown blocks rewrite")
         print("\(n)/\(n) durable session-ownership assertions passed (synthetic files)")
     }
 }

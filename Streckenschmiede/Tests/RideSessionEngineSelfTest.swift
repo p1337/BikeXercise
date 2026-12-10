@@ -63,7 +63,7 @@ enum RideSessionEngineSelfTest {
         expect(awaitingArchive.phase == .finished, "completed ride must not reopen")
         expect(awaitingArchive.snapshot?.endedAt == completionTime, "original completion timestamp retained")
         expect(awaitingArchive.durations(at: late) == durations, "no synthetic downtime after finish")
-        expect(awaitingArchive.start(now: late).rideID == completedID, "new ride cannot replace pending archive")
+        expect(awaitingArchive.start(now: late)!.rideID == completedID, "new ride cannot replace pending archive")
         expect(awaitingArchive.samples.count == 2, "pending archive points retained")
         expect(awaitingArchive.samples.first?.speedAccuracyMetersPerSecond == 0.8, "original GPS speed accuracy retained")
         expect(awaitingArchive.samples.first?.courseAccuracyDegrees == -1, "negative accuracy sentinel retained")
@@ -87,8 +87,9 @@ enum RideSessionEngineSelfTest {
         expect(recoveredFinish.snapshot?.endedAt == completionTime, "finishing intent fixes end time")
         expect(recoveredFinish.durations(at: late) == durations, "interrupted finish does not add duration")
         recoveredFinish.clearPersistedSession()
-        expect(recoveredFinish.start(now: late).rideID != completedID, "new ride allowed after archive clears")
-        engine.clearPersistedSession()
+        expect(recoveredFinish.start(now: late)!.rideID != completedID, "new ride allowed after archive clears")
+        expect(!engine.clearPersistedSession(), "stale engine cannot clear new owner")
+        expect(recoveredFinish.clearPersistedSession(), "actual new owner cleared for next fixture")
         let interrupted = RideSessionEngine(storeURL: store, now: base)
         interrupted.start(now: base)
         expect(interrupted.append(sample(latitude: 48, timestamp: base.addingTimeInterval(1), heartRateBpm: 147), now: base.addingTimeInterval(1)), "recovery first point")
@@ -119,7 +120,7 @@ enum RideSessionEngineSelfTest {
         expect(!clearEngine.clearPersistedSession(), "unexpected directory must not be cleared")
         expect(clearEngine.snapshot == pendingBefore && clearEngine.hasPendingArchive, "failed clear retains pending ride")
         expect(FileManager.default.fileExists(atPath: unrelated.path), "failed clear preserves unrelated file")
-        expect(clearEngine.start(now: late).rideID == pendingBefore?.rideID, "failed clear blocks replacing pending archive")
+        expect(clearEngine.start(now: late)!.rideID == pendingBefore?.rideID, "failed clear blocks replacing pending archive")
         try FileManager.default.removeItem(at: clearStore)
         expect(clearEngine.clearPersistedSession() && clearEngine.snapshot == nil, "successful retry clears memory")
         // Use the real persisted snapshot decoder in addition to the pure
@@ -128,7 +129,7 @@ enum RideSessionEngineSelfTest {
         let ownerEngine = RideSessionEngine(storeURL: ownerStore, now: base)
         let unrelatedID = UUID()
         expect(ownerEngine.ownershipEvidence() == .verified([]), "known empty session path")
-        let owned = ownerEngine.start(now: base).rideID
+        let owned = ownerEngine.start(now: base)!.rideID
         expect(ownerEngine.ownershipEvidence() == .verified([owned]), "actual persisted owner")
         expect(!ownerEngine.ownershipEvidence().allowsAutomaticReconciliation(for: owned), "protect current owner")
         expect(ownerEngine.ownershipEvidence().allowsAutomaticReconciliation(for: unrelatedID), "allow unrelated archive")
@@ -142,7 +143,7 @@ enum RideSessionEngineSelfTest {
         var otherSnapshot = ownerEngine.snapshot!
         // A separate store creates a different UUID using the actual engine.
         let otherEngine = RideSessionEngine(storeURL: root.appendingPathComponent("different-owner.json"), now: base)
-        otherSnapshot = otherEngine.start(now: base)
+        otherSnapshot = otherEngine.start(now: base)!
         try encoder.encode(otherSnapshot).write(to: ownerStore, options: .atomic)
         expect(ownerEngine.ownershipEvidence() == .unknown, "durable memory mismatch")
         try validOwnerData.write(to: ownerStore, options: .atomic)
@@ -170,6 +171,23 @@ enum RideSessionEngineSelfTest {
         try durableBytes.write(to: durableStore, options: .atomic)
         try durable.requireDurableFinishedSnapshot(now: late)
         expect(durable.clearPersistedSession(), "valid owner can clear")
+        let blockedStore = root.appendingPathComponent("blocked-start.json")
+        let damaged = Data("{}".utf8)
+        try damaged.write(to: blockedStore)
+        let blocked = RideSessionEngine(storeURL: blockedStore, now: base)
+        expect(blocked.start(now: base) == nil, "corrupt durable session blocks new start")
+        expect(blocked.snapshot == nil && blocked.lastPersistenceError != nil, "no false active session")
+        let unchangedDamage = try Data(contentsOf: blockedStore)
+        expect(unchangedDamage == damaged, "corrupt file is retained byte-for-byte")
+        try FileManager.default.removeItem(at: blockedStore)
+        expect(blocked.start(now: base) != nil, "start after confirmed empty slot")
+        let first = blocked.snapshot!.rideID
+        expect(blocked.start(now: late) == nil && blocked.snapshot?.rideID == first, "repeated start cannot replace active session")
+        try foreign.write(to: blockedStore, options: .atomic)
+        blocked.finish(now: late)
+        let unchangedForeign = try Data(contentsOf: blockedStore)
+        expect(unchangedForeign == foreign, "finish cannot overwrite foreign owner")
+        expect(blocked.lastPersistenceError != nil, "foreign persistence failure visible")
         print("RideSessionEngine self-test passed")
     }
 }

@@ -117,12 +117,32 @@ final class RideSessionEngine {
     }
 
     @discardableResult
-    func start(now: Date = Date()) -> RideSessionSnapshot {
+    func start(now: Date = Date()) -> RideSessionSnapshot? {
         if let snapshot, hasPendingArchive { return snapshot }
-        var newSnapshot = RideSessionSnapshot(
+        if let snapshot {
+            // A completed empty session is the same explicit discard case
+            // as finishSession; no active/recoverable session may be replaced.
+            guard snapshot.phase == .finished, snapshot.samples.isEmpty else {
+                lastPersistenceError = "Vorherige Sitzung muss zuerst gesichert werden"
+                return nil
+            }
+            guard clearPersistedSession() else { return nil }
+        }
+        do {
+            try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            guard ownershipEvidence().permitsPersistence(rideID: nil) else {
+                lastPersistenceError = "Neue Fahrt gesperrt: vorhandene Sitzungsdatei nicht eindeutig frei"
+                return nil
+            }
+        } catch {
+            lastPersistenceError = error.localizedDescription
+            return nil
+        }
+        let newSnapshot = RideSessionSnapshot(
             schemaVersion: 1,
             rideID: UUID(),
-            phase: .preparing,
+            phase: .recording,
             startedAt: now,
             stateChangedAt: now,
             endedAt: nil,
@@ -139,9 +159,12 @@ final class RideSessionEngine {
         )
         snapshot = newSnapshot
         persist(force: true, now: now)
-        newSnapshot.phase = .recording
-        snapshot = newSnapshot
-        persist(force: true, now: now)
+        guard lastPersistenceError == nil else {
+            // Do not announce a recording whose first durable write failed.
+            // A file that may have survived is protected by the next ownership check.
+            snapshot = nil
+            return nil
+        }
         return newSnapshot
     }
 
@@ -350,6 +373,10 @@ final class RideSessionEngine {
                 at: storeURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+            guard ownershipEvidence().permitsPersistence(rideID: snapshot.rideID) else {
+                lastPersistenceError = "Sitzungsdatei gehört nicht eindeutig zur aktuellen Fahrt"
+                return
+            }
             try encoder.encode(snapshot).write(to: storeURL, options: .atomic)
             lastPersistedAt = now
             lastPersistenceError = nil
@@ -361,6 +388,13 @@ final class RideSessionEngine {
     private func loadRecoverableSession(now: Date) {
         guard FileManager.default.fileExists(atPath: storeURL.path) else { return }
         do {
+            let parent = try FileManager.default.attributesOfItem(atPath: storeURL.deletingLastPathComponent().path)
+            let file = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+            guard parent[.type] as? FileAttributeType == .typeDirectory,
+                  file[.type] as? FileAttributeType == .typeRegular else {
+                lastPersistenceError = "Sitzungsdatei nicht regulär"
+                return
+            }
             var loaded = try decoder.decode(
                 RideSessionSnapshot.self,
                 from: Data(contentsOf: storeURL)
@@ -374,7 +408,7 @@ final class RideSessionEngine {
             }
             if loaded.phase == .idle { return }
             if loaded.phase == .finished || loaded.phase == .finishing {
-                guard !loaded.samples.isEmpty else { return }
+                // Keep empty completed snapshots identifiable as well.
                 // Crash between finish and archive must never reopen the ride or
                 // count the subsequent downtime as extra activity.
                 loaded.phase = .finished
