@@ -95,6 +95,34 @@ enum RideArchiveSelfTest {
             archiveExpect(firstBytes == Data("first".utf8), "selected GPX unchanged")
             archiveExpect(secondBytes == Data("second".utf8), "other GPX unchanged")
         }
+        let newID = UUID(), newStart = Date(timeIntervalSince1970: 1_800_000_000.123456)
+        let bytes = Data("synthetic GPX".utf8)
+        let destination = try RideArchiveGPXIdentity.resolve(rideID: newID, startedAt: newStart,
+            finalizedAt: nil, archive: threeRides, documents: documentsURL, gpxData: bytes)
+        archiveExpect(destination.fileName.contains(newID.uuidString.lowercased()), "full UUID in new name")
+        try bytes.write(to: destination.url)
+        let retry = try RideArchiveGPXIdentity.resolve(rideID: newID, startedAt: newStart,
+            finalizedAt: nil, archive: threeRides, documents: documentsURL, gpxData: bytes)
+        archiveExpect(!retry.needsWrite && retry.fileName == destination.fileName, "exact unindexed retry keeps file")
+        do {
+            _ = try RideArchiveGPXIdentity.resolve(rideID: newID, startedAt: newStart,
+                finalizedAt: nil, archive: threeRides, documents: documentsURL, gpxData: Data("different".utf8))
+            archiveExpect(false, "unindexed conflicting file must not be overwritten")
+        } catch {
+            let retained = try Data(contentsOf: destination.url)
+            archiveExpect(retained == bytes, "conflicting retry preserves original bytes")
+        }
+        let sameFinal = try RideArchiveGPXIdentity.resolve(rideID: finalized.rideID, startedAt: finalized.startedAt,
+            finalizedAt: finalized.finalizedAt, archive: threeRides, documents: documentsURL, gpxData: Data("first".utf8))
+        archiveExpect(sameFinal.fileName == finalized.gpxFileName && !sameFinal.needsWrite, "old finalized path and bytes preserved")
+        do {
+            _ = try RideArchiveGPXIdentity.resolve(rideID: finalized.rideID, startedAt: finalized.startedAt,
+                finalizedAt: nil, archive: threeRides, documents: documentsURL, gpxData: Data("first".utf8))
+            archiveExpect(false, "partial snapshot may not overwrite finalized GPX")
+        } catch {
+            let retained = try Data(contentsOf: firstGPX)
+            archiveExpect(retained == Data("first".utf8), "partial retry preserves finalized GPX")
+        }
         let afterDelete = try RideArchiveStore.delete(
             corrected,
             storeURL: storeURL,

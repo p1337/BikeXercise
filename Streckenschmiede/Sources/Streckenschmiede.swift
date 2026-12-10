@@ -481,10 +481,13 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
 
+        guard sessionEngine.clearPersistedSession() else {
+            status = "Route konnte nicht vollständig zurückgesetzt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
+            return
+        }
         autoPause.reset()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
-        sessionEngine.clearPersistedSession()
         resetDisplayedRideState()
         start()
         if active {
@@ -501,14 +504,20 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         syncFromSession(now: now)
         updateLocationMode()
         guard !sessionEngine.samples.isEmpty else {
-            sessionEngine.clearPersistedSession()
+            guard sessionEngine.clearPersistedSession() else {
+                status = "Leere Sitzung konnte nicht entfernt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
+                return false
+            }
             sessionPhase = .finished
             status = "Keine GPS-Daten"
             return true
         }
         do {
             exportURL = try writeDailyGPX(now: now)
-            sessionEngine.clearPersistedSession()
+            guard sessionEngine.clearPersistedSession() else {
+                status = "Fahrt archiviert; Sitzungsdatei konnte nicht entfernt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
+                return false
+            }
             sessionPhase = .finished
             status = "Tagesfahrt gesichert"
             return true
@@ -807,18 +816,22 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         dateFormatter.calendar = .autoupdatingCurrent
         dateFormatter.timeZone = .autoupdatingCurrent
         dateFormatter.dateFormat = "yyyy-MM-dd"
-        let day = dateFormatter.string(from: startedAt ?? now)
-        dateFormatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        let startedStamp = dateFormatter.string(from: snapshot.startedAt)
-        let shortRideID = snapshot.rideID.uuidString.lowercased().prefix(8)
+        let archive = try RideArchiveStore.load()
+        let existing = archive.first { $0.rideID == snapshot.rideID }
+        let day = existing?.dayIdentifier ?? dateFormatter.string(from: snapshot.startedAt)
         let documents = FileManager.default.urls(
             for: .documentDirectory,
             in: .userDomainMask
         ).first ?? FileManager.default.temporaryDirectory
-        let url = documents.appendingPathComponent(
-            "Fahrt-\(startedStamp)-\(shortRideID).gpx"
+        let destination = try RideArchiveGPXIdentity.resolve(
+            rideID: snapshot.rideID, startedAt: snapshot.startedAt,
+            finalizedAt: snapshot.phase == .finished ? snapshot.endedAt : nil,
+            archive: archive, documents: documents, gpxData: gpxData
         )
-        try gpxData.write(to: url, options: .atomic)
+        let url = destination.url
+        if destination.needsWrite {
+            try gpxData.write(to: url, options: .atomic)
+        }
         let durations = sessionEngine.durations(at: now)
         let entry = RideArchiveEntry(
             dayIdentifier: day,

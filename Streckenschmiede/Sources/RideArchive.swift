@@ -203,3 +203,97 @@ enum RideArchiveStore {
         )
     }
 }
+
+/// Resolve the authoritative GPX path before writing. A retry for an existing
+/// ride keeps its recorded name, and a new ride uses a full UUID in UTC.
+/// The archive/session owner serializes this with writes and deletions.
+enum RideArchiveGPXIdentity {
+    struct Destination: Equatable {
+        let fileName: String
+        let url: URL
+        let needsWrite: Bool
+    }
+
+    private static func error(_ message: String) -> NSError {
+        NSError(domain: "BikeXercise.RideArchiveIdentity", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private static func validName(_ name: String) -> Bool {
+        (name.hasPrefix("Fahrt-") || name.hasPrefix("Tagesfahrt-"))
+            && name.hasSuffix(".gpx") && name.utf8.count <= 255
+            && !name.contains("..") && !name.contains("/")
+            && !name.contains("\\") && !name.contains("\0")
+            && URL(fileURLWithPath: name).lastPathComponent == name
+    }
+
+    static func resolve(rideID: UUID, startedAt: Date, finalizedAt: Date?,
+                        archive: [RideArchiveEntry], documents: URL,
+                        gpxData: Data, fileManager: FileManager = .default) throws -> Destination {
+        guard startedAt.timeIntervalSinceReferenceDate.isFinite,
+              finalizedAt.map({ $0.timeIntervalSinceReferenceDate.isFinite && $0 >= startedAt }) ?? true,
+              !gpxData.isEmpty, archive.allSatisfy(\.isValid),
+              Set(archive.map(\.rideID)).count == archive.count,
+              Set(archive.map(\.gpxFileName)).count == archive.count,
+              let parent = try? fileManager.attributesOfItem(atPath: documents.path),
+              parent[.type] as? FileAttributeType == .typeDirectory else {
+            throw error("Ungültiger Archivzustand")
+        }
+        let existing = archive.first { $0.rideID == rideID }
+        let name: String
+        if let existing {
+            // Legacy names remain stable even after time zone changes.
+            guard archiveDate(startedAt) == archiveDate(existing.startedAt) else {
+                throw error("Abweichender Fahrtbeginn")
+            }
+            if let end = existing.finalizedAt {
+                guard let proposedEnd = finalizedAt,
+                      archiveDate(proposedEnd) == archiveDate(end) else {
+                    throw error("Abgeschlossene Fahrt hat eine andere Identität")
+                }
+            }
+            name = existing.gpxFileName
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+            let stamp = formatter.string(from: startedAt)
+            guard !stamp.isEmpty else { throw error("Ungültiger Fahrtbeginn") }
+            name = "Fahrt-\(stamp)-\(rideID.uuidString.lowercased()).gpx"
+        }
+        guard validName(name), !archive.contains(where: { $0.rideID != rideID && $0.gpxFileName == name }) else {
+            throw error("GPX-Dateiname bereits zugeordnet oder ungültig")
+        }
+        let root = documents.standardizedFileURL
+        let url = root.appendingPathComponent(name, isDirectory: false)
+        guard url.deletingLastPathComponent().standardizedFileURL.path == root.path else {
+            throw error("Ungültiger GPX-Pfad")
+        }
+        let attributes: [FileAttributeKey: Any]
+        do { attributes = try fileManager.attributesOfItem(atPath: url.path) }
+        catch {
+            let e = error as NSError
+            guard e.domain == NSCocoaErrorDomain,
+                  e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError else { throw error }
+            return .init(fileName: name, url: url, needsWrite: true)
+        }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw error("GPX-Dateistatus nicht sicher prüfbar")
+        }
+        if let size = attributes[.size] as? NSNumber, size.uint64Value == UInt64(gpxData.count),
+           try Data(contentsOf: url) == gpxData {
+            return .init(fileName: name, url: url, needsWrite: false)
+        }
+        // Only a known active archive row may replace its intermediate GPX.
+        guard let existing, existing.finalizedAt == nil else {
+            throw error("GPX-Inhalt widerspricht Archividentität; Original bleibt erhalten")
+        }
+        return .init(fileName: name, url: url, needsWrite: true)
+    }
+
+    private static func archiveDate(_ value: Date) -> Date {
+        Date(timeIntervalSince1970: (value.timeIntervalSince1970 * 1000) / 1000)
+    }
+}

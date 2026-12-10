@@ -280,16 +280,17 @@ final class RideSessionEngine {
         persist(force: true, now: now)
     }
 
-    func clearPersistedSession() {
-        snapshot = nil
-        lastPersistedAt = nil
+    @discardableResult
+    func clearPersistedSession() -> Bool {
         do {
-            if FileManager.default.fileExists(atPath: storeURL.path) {
-                try FileManager.default.removeItem(at: storeURL)
-            }
+            try RideSessionFileClearPolicy.removePersistedFile(at: storeURL)
+            snapshot = nil
+            lastPersistedAt = nil
             lastPersistenceError = nil
+            return true
         } catch {
             lastPersistenceError = error.localizedDescription
+            return false
         }
     }
 
@@ -395,5 +396,28 @@ final class RideSessionEngine {
             + cos(latitude1) * cos(latitude2)
             * sin(longitudeDelta / 2) * sin(longitudeDelta / 2)
         return radius * 2 * atan2(sqrt(a), sqrt(1 - a))
+    }
+}
+
+/// Only a regular active-session file may be removed. Missing is success;
+/// an inaccessible, symlink or directory path is not. The session owner
+/// clears in-memory state only after this returns.
+enum RideSessionFileClearPolicy {
+    private static func isMissing(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == NSCocoaErrorDomain
+            && (e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError)
+    }
+
+    static func removePersistedFile(at url: URL, fileManager: FileManager = .default) throws {
+        let attributes: [FileAttributeKey: Any]
+        do { attributes = try fileManager.attributesOfItem(atPath: url.path) }
+        catch { if isMissing(error) { return }; throw error }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw NSError(domain: "BikeXercise.SessionClear", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Aktive Sitzungsdatei hat einen unerwarteten Dateityp"])
+        }
+        do { try fileManager.removeItem(at: url) }
+        catch { if isMissing(error) { return }; throw error }
     }
 }

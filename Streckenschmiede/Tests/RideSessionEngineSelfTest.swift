@@ -106,6 +106,22 @@ enum RideSessionEngineSelfTest {
         recovered.finish(now: base.addingTimeInterval(35))
         expect(recovered.durations(at: base.addingTimeInterval(35)).ridingSeconds == 15, "continued riding time")
         expect(recovered.lastPersistenceError == nil, "atomic persistence")
+        let clearStore = root.appendingPathComponent("clear-test.json")
+        let clearEngine = RideSessionEngine(storeURL: clearStore, now: base)
+        clearEngine.start(now: base)
+        expect(clearEngine.append(sample(latitude: 48, timestamp: base.addingTimeInterval(1)), now: base.addingTimeInterval(1)), "clear test first point")
+        clearEngine.finish(now: base.addingTimeInterval(30))
+        let pendingBefore = clearEngine.snapshot
+        try FileManager.default.removeItem(at: clearStore)
+        try FileManager.default.createDirectory(at: clearStore, withIntermediateDirectories: false)
+        let unrelated = clearStore.appendingPathComponent("unrelated.txt")
+        try Data("keep".utf8).write(to: unrelated)
+        expect(!clearEngine.clearPersistedSession(), "unexpected directory must not be cleared")
+        expect(clearEngine.snapshot == pendingBefore && clearEngine.hasPendingArchive, "failed clear retains pending ride")
+        expect(FileManager.default.fileExists(atPath: unrelated.path), "failed clear preserves unrelated file")
+        expect(clearEngine.start(now: late).rideID == pendingBefore?.rideID, "failed clear blocks replacing pending archive")
+        try FileManager.default.removeItem(at: clearStore)
+        expect(clearEngine.clearPersistedSession() && clearEngine.snapshot == nil, "successful retry clears memory")
         print("RideSessionEngine self-test passed")
     }
 }
