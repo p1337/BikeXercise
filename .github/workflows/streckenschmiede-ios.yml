@@ -95,6 +95,8 @@ jobs:
           done
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveInventorySelfTest.swift -o "$RUNNER_TEMP/ride-archive-inventory-tests"
           "$RUNNER_TEMP/ride-archive-inventory-tests"
+      - name: Test isolated native original archive owner candidate
+        run: bash Streckenschmiede/scripts/test_archive_owner.sh "$GITHUB_WORKSPACE"
       - name: Test bounded foreground archive retry and SQLite path preflight
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/ArchiveForegroundRetryPolicy.swift Streckenschmiede/Tests/ArchiveForegroundRetryPolicySelfTest.swift -o "$RUNNER_TEMP/archive-foreground-retry-tests"
