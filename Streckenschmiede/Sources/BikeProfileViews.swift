@@ -1088,6 +1088,8 @@ struct RiderProfileView: View {
     @State private var healthMessage = ""
     @State private var healthRequestID = UUID()
     @State private var loaded = false
+    @State private var visible = false
+    @State private var healthReview: RiderHealthImportReview?
     @State private var message = ""
     @State private var loadFailed = false
     @State private var validationError: RiderProfileInputError?
@@ -1098,6 +1100,7 @@ struct RiderProfileView: View {
     @State private var maximum = ""
     @State private var equipment = ""
     @State private var showBirthPicker = false
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focus: RiderProfileInputField?
 
     var body: some View {
@@ -1110,12 +1113,17 @@ struct RiderProfileView: View {
                     birthDateRow
                 }
                 Section("Apple Health – optional") {
-                    Text("Freigegebene, verfügbare Profilwerte werden automatisch in freie Felder übernommen. Manuelle Werte und bewusst gelöschte Felder bleiben unverändert.")
+                    Text("Freie Felder können automatisch aus Apple Health vorausgefüllt werden. Mit der ausdrücklichen Übernahme kannst du auch bereits gespeicherte Werte ersetzen. Du siehst die verfügbaren Werte vor dem Speichern; fehlende Werte bleiben erhalten. Automatische Aktualisierung ist separat je Health-Messwert wählbar.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Profilwerte aus Apple Health erlauben") {
-                        Task { await refreshProfileHealth(request: true) }
+                    Button("Werte aus Apple Health übernehmen") {
+                        focus = nil
+                        Task { await requestExplicitHealthImport() }
                     }
-                    .disabled(!loaded || loadFailed || healthBusy)
+                    .disabled(!loaded || loadFailed || healthBusy || !manuallyTouched.isEmpty || healthReview != nil)
+                    if !manuallyTouched.isEmpty {
+                        Text("Bitte offene Eingaben zuerst speichern oder verwerfen.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     if healthBusy { ProgressView("Apple Health wird gelesen …") }
                     if !healthMessage.isEmpty { Text(healthMessage).font(.caption) }
                 }
@@ -1143,25 +1151,30 @@ struct RiderProfileView: View {
             }
         }
         .navigationTitle("Fahrerprofil")
+        .onAppear { visible = true }
         .task {
+            guard !Task.isCancelled else { return }
+            visible = true
             load()
             await refreshProfileHealth(request: false)
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && visible { Task { await refreshProfileHealth(request: false) } }
+        }
         .onDisappear {
+            visible = false
             // Late HealthKit callbacks must not save after leaving the editor.
             healthRequestID = UUID()
             healthBusy = false
         }
+        .sheet(item: $healthReview) { review in
+            RiderHealthImportReviewSheet(review: review) { selected in
+                confirmExplicitHealthImport(review, selected: selected)
+            }
+        }
         .sheet(isPresented: $showBirthPicker) {
             RiderBirthDatePicker(initial: draft.birthDate, legacyYear: draft.birthYear) { value in
-                do {
-                    try draft.setBirthDate(value)
-                    manuallyTouched.insert(.birthDate)
-                    if validationError?.field == .birthDate { validationError = nil }
-                    message = ""
-                } catch let error as RiderProfileInputError {
-                    validationError = error
-                } catch { message = error.localizedDescription }
+                commitBirthDate(value)
             }
         }
     }
@@ -1210,20 +1223,19 @@ struct RiderProfileView: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("Geburtsdatum auswählen")
             .accessibilityValue(draft.birthDate?.germanLabel ?? draft.birthYear.map { "Nur Jahr \($0)" } ?? "Nicht gesetzt")
+            .disabled(!loaded || loadFailed)
+            Text("Die ausdrückliche Bestätigung speichert nur das Geburtsdatum sofort. Andere Eingaben bleiben bis zum Speichern des Fahrerprofils unverändert im Entwurf.")
+                .font(.caption).foregroundStyle(.secondary)
             if draft.birthDate == nil, draft.birthYear != nil {
                 Text("Altes Profil: Tag und Monat sind nicht bekannt.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if draft.birthDate != nil || draft.birthYear != nil {
-                Button("Geburtsdatum löschen", role: .destructive) {
-                    do {
-                        try draft.setBirthDate(nil)
-                        manuallyTouched.insert(.birthDate)
-                        if validationError?.field == .birthDate { validationError = nil }
-                        message = ""
-                    } catch { message = error.localizedDescription }
+                Button("Geburtsdatum löschen und speichern", role: .destructive) {
+                    _ = commitBirthDate(nil)
                 }
                 .buttonStyle(.borderless)
+                .disabled(!loaded || loadFailed)
             }
             sourceLabel(.birthDate)
             fieldError(.birthDate)
@@ -1241,12 +1253,107 @@ struct RiderProfileView: View {
             } else if let reading = RiderHealthPrefillPersistence.sourceReading(current: draft, field: field, now: now, today: today) {
                 Text("Apple Health · \(reading.sourceName) · \(reading.measuredAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(.secondary)
+                let selected = RiderHealthPrefillPersistence.automaticRefreshEnabled(current: draft, field: field, now: now, today: today)
+                Button {
+                    setHealthRefresh(field, enabled: !selected)
+                } label: {
+                    Label(selected ? "Auto-Aktualisierung aktiv – ausschalten" : "Automatisch aktualisieren", systemImage: selected ? "checkmark.circle" : "arrow.triangle.2.circlepath")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!manuallyTouched.isEmpty || healthBusy || !loaded || loadFailed)
+                .accessibilityValue(selected ? "Aktiv" : "Aus")
             }
         }
     }
 
+    @MainActor private func setHealthRefresh(_ field: RiderProfileInputField, enabled: Bool) {
+        guard loaded, !loadFailed, !healthBusy, healthReview == nil, manuallyTouched.isEmpty else { return }
+        do {
+            let disk = try RiderProfileStore.load()
+            let now = Date()
+            let updated = try RiderHealthPrefillPersistence.setAutomaticRefresh(expected: baseline, current: disk,
+                field: field, enabled: enabled, now: now, today: RiderBirthDate.localDay(now))
+            try RiderProfileStore.save(updated)
+            baseline = updated
+            draft.healthPrefill = updated.healthPrefill
+            healthMessage = enabled ? "Automatische Aktualisierung aktiviert." : "Automatische Aktualisierung deaktiviert. Der letzte Wert bleibt erhalten."
+            if enabled { Task { await refreshProfileHealth(request: false) } }
+        } catch { healthMessage = error.localizedDescription }
+    }
+
+    @MainActor private func requestExplicitHealthImport() async {
+        guard visible, loaded, !loadFailed, !healthBusy, healthReview == nil,
+              manuallyTouched.isEmpty, !Task.isCancelled else { return }
+        let adapter = RiderHealthReadAdapter()
+        guard adapter.isAvailable else { healthMessage = "Apple Health ist nicht verfügbar."; return }
+        let requestID = UUID()
+        healthRequestID = requestID
+        healthBusy = true
+        defer { if healthRequestID == requestID { healthBusy = false } }
+        do {
+            let expected = try RiderProfileStore.load()
+            guard expected == baseline else { throw RiderHealthPrefillPersistenceError.staleSnapshot }
+            // Exactly the five relevant profile fields, not unrelated data.
+            let fields = RiderHealthPrefillPersistence.healthFields
+            try await adapter.requestReadAccess(fields: fields)
+            guard healthRequestID == requestID, visible, !Task.isCancelled else { return }
+            let snapshot = await adapter.read(fields: fields, now: Date())
+            guard healthRequestID == requestID, visible, !Task.isCancelled else { return }
+            let current = try RiderProfileStore.load()
+            let now = Date()
+            guard baseline == expected else { throw RiderHealthPrefillPersistenceError.staleSnapshot }
+            let preview = try RiderHealthPrefillPersistence.explicitImport(expected: expected, current: current,
+                transient: manuallyTouched, selected: fields, readings: snapshot.readings, birth: snapshot.birth,
+                now: now, today: RiderBirthDate.localDay(now))
+            guard !preview.applied.isEmpty else {
+                healthMessage = "Keine verwendbaren Health-Profilwerte verfügbar. Fehlende, nicht freigegebene oder widersprüchliche Werte bleiben unverändert."
+                return
+            }
+            // This preview has no persistence side effects.
+            healthReview = RiderHealthImportReview(expected: expected, snapshot: snapshot, preview: preview)
+        } catch {
+            guard healthRequestID == requestID, !Task.isCancelled else { return }
+            if let known = error as? RiderHealthPrefillPersistenceError { healthMessage = known.localizedDescription }
+            else { healthMessage = "Apple Health konnte nicht gelesen werden. Gespeicherte Werte bleiben unverändert." }
+        }
+    }
+
+    @MainActor private func confirmExplicitHealthImport(_ review: RiderHealthImportReview, selected: Set<RiderProfileInputField>) {
+        guard loaded, !loadFailed, !healthBusy, healthReview?.id == review.id, !selected.isEmpty else { return }
+        defer { healthReview = nil }
+        do {
+            guard selected.isSubset(of: review.preview.applied), baseline == review.expected else {
+                throw RiderHealthPrefillPersistenceError.staleSnapshot
+            }
+            let disk = try RiderProfileStore.load()
+            let now = Date()
+            let merged = try RiderHealthPrefillPersistence.explicitImport(expected: review.expected, current: disk,
+                transient: manuallyTouched, selected: selected, readings: review.snapshot.readings,
+                birth: review.snapshot.birth, now: now, today: RiderBirthDate.localDay(now))
+            // No partial/unpreviewed write if confirmation conditions changed.
+            guard merged.applied == selected else { throw RiderHealthPrefillPersistenceError.staleSnapshot }
+            try RiderProfileStore.save(merged.profile)
+            let p = merged.profile
+            baseline = p
+            draft = p
+            weight = p.weightKg.map { String($0) } ?? ""
+            height = p.heightCm.map { String($0) } ?? ""
+            ftp = p.ftpWatts.map { String($0) } ?? ""
+            rest = p.restingHeartRate.map { String($0) } ?? ""
+            maximum = p.maximumHeartRate.map { String($0) } ?? ""
+            equipment = p.equipmentKg.map { String($0) } ?? ""
+            manuallyTouched.removeAll()
+            validationError = nil
+            healthMessage = "\(merged.applied.count) bestätigte Profilwerte aus Apple Health übernommen und gespeichert."
+        } catch {
+            if let known = error as? RiderHealthPrefillPersistenceError { healthMessage = known.localizedDescription }
+            else { healthMessage = "Fahrerprofil konnte nicht gespeichert werden. Die bisherigen Werte bleiben erhalten." }
+        }
+    }
+
     @MainActor private func refreshProfileHealth(request: Bool) async {
-        guard loaded, !loadFailed, !healthBusy else { return }
+        guard visible, loaded, !loadFailed, !healthBusy, healthReview == nil, !Task.isCancelled else { return }
         let adapter = RiderHealthReadAdapter()
         guard adapter.isAvailable else { healthMessage = "Apple Health ist nicht verfügbar."; return }
         let requestID = UUID()
@@ -1259,7 +1366,7 @@ struct RiderProfileView: View {
             guard disk == baseline else { throw RiderHealthPrefillPersistenceError.staleSnapshot }
             let fields = try RiderHealthPrefillPersistence.fieldsToRead(current: disk, transient: manuallyTouched,
                 now: initial, today: RiderBirthDate.localDay(initial))
-            guard !fields.isEmpty else { healthMessage = "Keine freien Profilfelder für die automatische Übernahme."; return }
+            guard !fields.isEmpty else { healthMessage = "Keine freien oder zur Aktualisierung ausgewählten Profilfelder."; return }
             if request { try await adapter.requestReadAccess(fields: fields) }
             guard healthRequestID == requestID, !Task.isCancelled else { return }
             let snapshot = await adapter.read(fields: fields, now: Date())
@@ -1270,7 +1377,7 @@ struct RiderProfileView: View {
                 transient: manuallyTouched, readings: snapshot.readings, birth: snapshot.birth,
                 now: now, today: RiderBirthDate.localDay(now))
             guard !merged.applied.isEmpty else {
-                healthMessage = "Keine verfügbaren Health-Werte für freie Profilfelder. Die Werte können fehlen oder nicht freigegeben sein."
+                healthMessage = "Keine neuen verfügbaren Health-Werte für freie oder zur Aktualisierung ausgewählte Profilfelder. Fehlende oder nicht freigegebene Werte bleiben unverändert."
                 return
             }
             // Synchronous save and baseline update on the same actor. Preserve
@@ -1284,7 +1391,7 @@ struct RiderProfileView: View {
             if merged.applied.contains(.restingHeartRate) { draft.restingHeartRate = p.restingHeartRate; rest = p.restingHeartRate.map { String($0) } ?? "" }
             if merged.applied.contains(.birthDate) { draft.birthDate = p.birthDate; draft.birthYear = p.birthYear }
             draft.healthPrefill = p.healthPrefill
-            healthMessage = "\(merged.applied.count) Profilfeld(er) automatisch aus Apple Health übernommen und gespeichert."
+            healthMessage = "\(merged.applied.count) Profilfeld(er) automatisch aus Apple Health übernommen oder aktualisiert und gespeichert."
             if !snapshot.failed.isEmpty { healthMessage += " Weitere Werte waren nicht verfügbar." }
         } catch {
             guard healthRequestID == requestID, !Task.isCancelled else { return }
@@ -1293,6 +1400,32 @@ struct RiderProfileView: View {
             } else {
                 healthMessage = "Apple Health konnte nicht gelesen oder das Fahrerprofil nicht gespeichert werden. Manuelle Werte bleiben erhalten."
             }
+        }
+    }
+
+    @discardableResult
+    private func commitBirthDate(_ date: RiderBirthDate?) -> Bool {
+        guard loaded, !loadFailed else { return false }
+        do {
+            let disk = try RiderProfileStore.load()
+            let now = Date()
+            let updated = try RiderHealthPrefillPersistence.confirmedBirthDate(expected: baseline, current: disk,
+                date: date, now: now, today: RiderBirthDate.localDay(now))
+            try RiderProfileStore.save(updated)
+            // Invalidate a previously issued read before it can apply a stale result.
+            healthRequestID = UUID()
+            healthBusy = false
+            baseline = updated
+            draft.birthDate = updated.birthDate
+            draft.birthYear = updated.birthYear
+            draft.healthPrefill = updated.healthPrefill
+            manuallyTouched.remove(.birthDate)
+            if validationError?.field == .birthDate { validationError = nil }
+            message = date == nil ? "Geburtsdatum gelöscht und gespeichert." : "Geburtsdatum gespeichert."
+            return true
+        } catch {
+            message = error.localizedDescription
+            return false
         }
     }
 
@@ -1352,6 +1485,85 @@ struct RiderProfileView: View {
     }
 }
 
+private struct RiderHealthImportReview: Identifiable {
+    let id = UUID()
+    let expected: RiderProfile
+    let snapshot: RiderHealthReadSnapshot
+    let preview: RiderHealthPersistedMerge
+}
+
+private struct RiderHealthImportReviewSheet: View {
+    let review: RiderHealthImportReview
+    let onConfirm: (Set<RiderProfileInputField>) -> Void
+    @State private var selection: Set<RiderProfileInputField>
+    @Environment(\.dismiss) private var dismiss
+
+    init(review: RiderHealthImportReview, onConfirm: @escaping (Set<RiderProfileInputField>) -> Void) {
+        self.review = review
+        self.onConfirm = onConfirm
+        _selection = State(initialValue: review.preview.applied)
+    }
+
+    private func title(_ field: RiderProfileInputField) -> String {
+        switch field {
+        case .weight: return "Gewicht"
+        case .height: return "Größe"
+        case .ftp: return "Cycling-FTP"
+        case .restingHeartRate: return "Ruhepuls"
+        case .birthDate: return "Geburtsdatum"
+        default: return field.rawValue
+        }
+    }
+
+    private func display(_ p: RiderProfile, _ f: RiderProfileInputField) -> String {
+        switch f {
+        case .weight: return p.weightKg.map { "\($0) kg" } ?? "Nicht hinterlegt"
+        case .height: return p.heightCm.map { "\($0) cm" } ?? "Nicht hinterlegt"
+        case .ftp: return p.ftpWatts.map { "\($0) W" } ?? "Nicht hinterlegt"
+        case .restingHeartRate: return p.restingHeartRate.map { "\($0) bpm" } ?? "Nicht hinterlegt"
+        case .birthDate: return p.birthDate?.germanLabel ?? p.birthYear.map { "Nur Jahr \($0)" } ?? "Nicht hinterlegt"
+        default: return "—"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Wähle die tatsächlich verfügbaren Werte aus. Nur ausgewählte Felder werden beim Bestätigen ersetzt. Es werden keine Gesundheitsdaten geschrieben oder übertragen.")
+                        .font(.caption)
+                    ForEach(review.preview.applied.sorted(by: { $0.rawValue < $1.rawValue }), id: \.self) { field in
+                        Toggle(isOn: Binding(get: { selection.contains(field) }, set: { enabled in
+                            if enabled { selection.insert(field) } else { selection.remove(field) }
+                        })) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(title(field)).font(.headline)
+                                Text("Bisher: " + display(review.expected, field)).font(.caption)
+                                Text("Apple Health: " + display(review.preview.profile, field)).font(.subheadline)
+                                if let reading = review.preview.profile.healthPrefill?.readings[field.rawValue] {
+                                    Text(reading.sourceName + " · " + reading.measuredAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if field == .birthDate, let birth = review.preview.profile.healthPrefill?.birth {
+                                    Text("Abgerufen am " + birth.retrievedAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button("Ausgewählte Werte übernehmen und speichern") { onConfirm(selection) }
+                        .disabled(selection.isEmpty)
+                    Text("Eine einmalige Übernahme aktiviert keine laufenden Aktualisierungen. Diese kannst du später pro Health-Messwert einstellen.").font(.caption)
+                }
+            }
+            .navigationTitle("Apple Health übernehmen")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } } }
+        }
+    }
+}
+
 /// The date displayed when opened is a suggestion, not a stored birth date.
 /// Only the explicit confirmation mutates the parent draft.
 private struct RiderBirthDatePicker: View {
@@ -1359,11 +1571,12 @@ private struct RiderBirthDatePicker: View {
     let minimum: Date
     let maximum: Date
     let isSuggestion: Bool
-    let onConfirm: (RiderBirthDate) -> Void
+    let onConfirm: (RiderBirthDate) -> Bool
     @State private var selection: Date
+    @State private var saveFailed = false
     @Environment(\.dismiss) private var dismiss
 
-    init(initial: RiderBirthDate?, legacyYear: Int?, onConfirm: @escaping (RiderBirthDate) -> Void) {
+    init(initial: RiderBirthDate?, legacyYear: Int?, onConfirm: @escaping (RiderBirthDate) -> Bool) {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = .current
         let now = Date()
@@ -1395,12 +1608,15 @@ private struct RiderBirthDatePicker: View {
                     Text("Das angezeigte Datum ist nur ein Auswahlvorschlag. Tag, Monat und Jahr bitte bewusst auswählen und übernehmen.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Button("Geburtsdatum übernehmen") {
+                Button("Geburtsdatum übernehmen und speichern") {
                     let date = RiderBirthDate.localDay(selection, timeZone: calendar.timeZone)
-                    onConfirm(date)
-                    dismiss()
+                    if onConfirm(date) { dismiss() } else { saveFailed = true }
                 }
                 .disabled(!RiderBirthDate.localDay(selection, timeZone: calendar.timeZone).isValid(on: RiderBirthDate.localDay()))
+                if saveFailed {
+                    Text("Das Geburtsdatum konnte nicht gespeichert werden. Das bisherige Profil bleibt unverändert. Bitte erneut versuchen oder das Profil neu öffnen.")
+                        .font(.caption).foregroundStyle(.red)
+                }
             }
             .navigationTitle("Geburtsdatum")
             .navigationBarTitleDisplayMode(.inline)

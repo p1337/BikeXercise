@@ -180,6 +180,8 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/AutoPauseController.swift Streckenschmiede/Sources/GPSEvidenceAutoPause.swift Streckenschmiede/Tests/GPSEvidenceAutoPauseSelfTest.swift -o "$RUNNER_TEMP/gps-autopause-tests"
           "$RUNNER_TEMP/gps-autopause-tests"
+          xcrun swiftc Streckenschmiede/Sources/AutoPauseController.swift Streckenschmiede/Sources/GPSEvidenceAutoPause.swift Streckenschmiede/Tests/AutoPauseMonotonicSelfTest.swift -o "$RUNNER_TEMP/monotonic-autopause-tests"
+          "$RUNNER_TEMP/monotonic-autopause-tests"
       - name: Test autopause GPS sampling policy
         run: |
           xcrun swiftc Streckenschmiede/Sources/AutoPauseSamplingPolicy.swift Streckenschmiede/Tests/AutoPauseSamplingPolicySelfTest.swift -o "$RUNNER_TEMP/autopause-sampling-tests"
@@ -220,6 +222,12 @@ jobs:
           "$RUNNER_TEMP/RiderHealthPrefillCoreSelfTest"
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthPrefillPersistenceSelfTest.swift -o "$RUNNER_TEMP/RiderHealthPrefillPersistenceSelfTest"
           "$RUNNER_TEMP/RiderHealthPrefillPersistenceSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthAutomaticRefreshSelfTest.swift -o "$RUNNER_TEMP/RiderHealthAutomaticRefreshSelfTest"
+          "$RUNNER_TEMP/RiderHealthAutomaticRefreshSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderHealthExplicitImportSelfTest.swift -o "$RUNNER_TEMP/RiderHealthExplicitImportSelfTest"
+          "$RUNNER_TEMP/RiderHealthExplicitImportSelfTest"
+          xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderBirthDateCommitSelfTest.swift -o "$RUNNER_TEMP/RiderBirthDateCommitSelfTest"
+          "$RUNNER_TEMP/RiderBirthDateCommitSelfTest"
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/RiderHealthLatestGroupPolicy.swift Streckenschmiede/Tests/RiderHealthLatestGroupPolicySelfTest.swift -o "$RUNNER_TEMP/RiderHealthLatestGroupPolicySelfTest"
           "$RUNNER_TEMP/RiderHealthLatestGroupPolicySelfTest"
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/RiderHealthLatestGroupPolicy.swift Streckenschmiede/Sources/RiderHealthReadAdapter.swift Streckenschmiede/Tests/RiderHealthReadAdapterDisabledSelfTest.swift -o "$RUNNER_TEMP/RiderHealthReadAdapterDisabledSelfTest"

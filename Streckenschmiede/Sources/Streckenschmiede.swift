@@ -87,6 +87,23 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     var isRecording: Bool { sessionPhase == .recording }
     var isPaused: Bool { sessionPhase == .paused }
     var isAutoPaused: Bool { isPaused && autoPause.isAutomaticallyPaused }
+    var autoPauseDiagnostic: AutoPauseDiagnostic { autoPause.diagnostic }
+    var autoPauseDiagnosticReason: String {
+        switch autoPauseDiagnostic.reason {
+        case .reset: return "Noch kein Stillstandsnachweis"
+        case .disabled: return "Funktion deaktiviert"
+        case .invalidFix: return "GPS-Messung nicht ausreichend"
+        case .staleFix: return "GPS-Messung zu alt"
+        case .duplicateOrOutOfOrder: return "Doppelte oder verspätete GPS-Messung"
+        case .gpsGap: return "GPS-Unterbrechung"
+        case .uncertainSpeed: return "Geschwindigkeit nicht eindeutig unter der Pausengrenze"
+        case .positionMoved: return "Positionsänderung außerhalb der Messunsicherheit"
+        case .stationary: return "Stillstandsnachweis wird geprüft"
+        case .moving: return "Bewegung nachgewiesen"
+        case .paused: return "Automatisch pausiert"
+        case .resumed: return "Automatisch fortgesetzt"
+        }
+    }
     var recoveryAvailable: Bool { sessionPhase == .recoveryRequired }
     var hasRideData: Bool {
         points > 0
@@ -338,10 +355,25 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func startElapsedTimer() {
         elapsedTimer?.invalidate()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            self?.syncDurations(now: Date())
+            guard let self else { return }
+            let now = Date()
+            if self.isRecording && self.isAutoPauseEnabledForRide &&
+               self.autoPause.tick(uptime: ProcessInfo.processInfo.systemUptime,
+                                   configuration: self.autoPauseConfiguration) == .pause {
+                self.applyAutomaticPause(now: now)
+            }
+            self.syncDurations(now: now)
         }
         elapsedTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func applyAutomaticPause(now: Date) {
+        guard isRecording, autoPause.isAutomaticallyPaused else { return }
+        sessionEngine.pause(now: now)
+        syncFromSession(now: now)
+        updateLocationMode()
+        status = "Auto-Pause · Bewegung startet wieder"
     }
 
     private func startLocationUpdates() { updateLocationMode() }
@@ -574,7 +606,13 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             $0.horizontalAccuracy >= 0
                 && $0.horizontalAccuracy < 100
                 && abs($0.timestamp.timeIntervalSinceNow) < 30
-        }) else { return }
+        }) else {
+            if active {
+                _ = autoPause.evaluate(fix: nil, now: Date(), configuration: autoPauseConfiguration,
+                                       uptime: ProcessInfo.processInfo.systemUptime)
+            }
+            return
+        }
         currentCoordinate = point.coordinate
         currentLocationTimestamp = point.timestamp
         currentHorizontalAccuracy = point.horizontalAccuracy
@@ -592,15 +630,13 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
                               speedAccuracyMetersPerSecond: point.speedAccuracy,
                               timestamp: point.timestamp),
             now: Date(),
-            configuration: autoPauseConfiguration
+            configuration: autoPauseConfiguration,
+            uptime: ProcessInfo.processInfo.systemUptime
         )
         let didAutoResume = autoPauseAction == .resume && isPaused
         switch autoPauseAction {
         case .pause where isRecording:
-            sessionEngine.pause(now: Date())
-            syncFromSession(now: Date())
-            updateLocationMode()
-            status = "Auto-Pause · Bewegung startet wieder"
+            applyAutomaticPause(now: Date())
             return
         case .resume where isPaused:
             gradeEstimator.reset()
@@ -648,6 +684,10 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if active {
+            _ = autoPause.evaluate(fix: nil, now: Date(), configuration: autoPauseConfiguration,
+                                   uptime: ProcessInfo.processInfo.systemUptime)
+        }
         sessionEngine.markHealthSpeedCoverageGap()
         sessionEngine.persistHealthSpeedEvidenceIfDue(now: Date())
         let locationError = error as? CLError
@@ -3839,6 +3879,23 @@ struct SettingsView: View {
                     Text("Stoppt die Fahrzeit erst nach anhaltendem Stillstand. Bewegung setzt die automatische Tagesfahrt selbstständig fort.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    DisclosureGroup("GPS-Diagnose (lokal)") {
+                        LabeledContent("Aufzeichnung", value: ride.isRecording ? "Läuft" : (ride.isPaused ? "Pausiert" : "Inaktiv"))
+                        LabeledContent("Funktion für diese Fahrt", value: ride.isAutoPauseEnabledForRide ? "Ein" : "Aus")
+                        LabeledContent("Grund", value: ride.autoPauseDiagnosticReason)
+                        LabeledContent("Nachgewiesene Stillstandsdauer", value: String(format: "%.1f s", ride.autoPauseDiagnostic.stationarySeconds))
+                        if let age = ride.autoPauseDiagnostic.fixAge {
+                            LabeledContent("Alter GPS-Messung", value: String(format: "%.1f s", age))
+                        }
+                        if let accuracy = ride.autoPauseDiagnostic.horizontalAccuracy {
+                            LabeledContent("Positionsgenauigkeit", value: String(format: "%.1f m", accuracy))
+                        }
+                        if let accuracy = ride.autoPauseDiagnostic.speedAccuracy {
+                            LabeledContent("Geschwindigkeitsgenauigkeit", value: String(format: "%.2f m/s", accuracy))
+                        }
+                        Text("Keine Koordinaten oder Diagnosewerte werden exportiert. Bei fehlendem GPS bleibt die Bewegung unbekannt.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Text(outdoorRecordingMode == OutdoorRecordingMode.manual.rawValue
                      ? "Nur Fahrt starten beginnt eine neue Aufzeichnung. Navigation und Live-Position bleiben verfügbar. Laufende Fahrten bleiben beim Moduswechsel erhalten."
