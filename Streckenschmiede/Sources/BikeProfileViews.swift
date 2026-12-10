@@ -354,6 +354,9 @@ private struct BikeProfileEditorView: View {
     @State private var gearingEdited = false
     @State private var gearingNotice: String?
     @State private var confirmCassetteReset = false
+    @State private var confirmSprocketRemoval = false
+    @State private var removalIndex: Int?
+    @State private var removalSnapshot: [String] = []
     @State private var photoJPEG: Data?
     @State private var photoSelection: PhotosPickerItem?
     @State private var showingCamera = false
@@ -727,13 +730,65 @@ private struct BikeProfileEditorView: View {
             ForEach(sprocketTeethTexts.indices, id: \.self) { index in
                 sprocketRow(index)
             }
-            if sprocketTeethTexts.count < BikeGearing.gearCountRange.upperBound {
-                Button {
-                    sprocketTeethTexts.append("")
-                    if usesCustomToothCounts { gearCount = sprocketTeethTexts.count }
-                    gearingEdited = true
-                } label: {
-                    Label("Ritzel hinzufügen", systemImage: "plus.circle")
+            Menu {
+                ForEach(0...sprocketTeethTexts.count, id: \.self) { position in
+                    if let bounds = CassetteEditingCore.insertionRange(sprocketTeethTexts, at: position,
+                                                                      countRange: BikeGearing.gearCountRange) {
+                        Button("Gang \(position + 1) · \(bounds.lowerBound)–\(bounds.upperBound) Z") {
+                            guard let updated = CassetteEditingCore.inserting(sprocketTeethTexts, at: position,
+                                                                            countRange: BikeGearing.gearCountRange) else { return }
+                            sprocketTeethTexts = updated
+                            if usesCustomToothCounts { gearCount = updated.count }
+                            gearingEdited = true
+                            gearingNotice = "Ritzel eingefügt. Vorhandene Zähnezahlen unverändert. Zum Übernehmen Profil speichern."
+                        }
+                    }
+                }
+            } label: {
+                Label("Ritzel hinzufügen", systemImage: "plus.circle")
+            }
+            .disabled(!(0...sprocketTeethTexts.count).contains { position in
+                CassetteEditingCore.insertionRange(sprocketTeethTexts, at: position,
+                                                   countRange: BikeGearing.gearCountRange) != nil
+            })
+            if !(0...sprocketTeethTexts.count).contains(where: { position in
+                CassetteEditingCore.insertionRange(sprocketTeethTexts, at: position,
+                                                   countRange: BikeGearing.gearCountRange) != nil
+            }) {
+                Text("Keine freie gültige Ritzelposition. Bitte Zahnfolge prüfen oder Gangzahlgrenze beachten.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Menu {
+                ForEach(sprocketTeethTexts.indices, id: \.self) { index in
+                    Button("Gang \(index + 1) · \(sprocketTeethTexts[index]) Z", role: .destructive) {
+                        requestSprocketRemoval(index)
+                    }
+                }
+            } label: {
+                Label("Ritzel entfernen", systemImage: "minus.circle")
+            }
+            .disabled(sprocketTeethTexts.count <= BikeGearing.gearCountRange.lowerBound)
+            .confirmationDialog("Ausgewähltes Ritzel entfernen?", isPresented: $confirmSprocketRemoval,
+                                titleVisibility: .visible) {
+                Button("Ritzel entfernen", role: .destructive) {
+                    if let index = removalIndex, removalSnapshot == sprocketTeethTexts,
+                       let updated = CassetteEditingCore.removing(sprocketTeethTexts, at: index,
+                                                                  countRange: BikeGearing.gearCountRange) {
+                        sprocketTeethTexts = updated
+                        if usesCustomToothCounts { gearCount = updated.count }
+                        gearingEdited = true
+                        gearingNotice = "Ritzel entfernt. Übrige Zähnezahlen unverändert. Zum Übernehmen Profil speichern."
+                    }
+                    removalIndex = nil
+                    removalSnapshot = []
+                }
+                Button("Abbrechen", role: .cancel) {
+                    removalIndex = nil
+                    removalSnapshot = []
+                }
+            } message: {
+                if let index = removalIndex, removalSnapshot.indices.contains(index) {
+                    Text("Gang \(index + 1), \(removalSnapshot[index]) Zähne. Die übrigen Ritzel bleiben erhalten.")
                 }
             }
             Button("Auf Standard zurücksetzen", role: .destructive) {
@@ -801,10 +856,7 @@ private struct BikeProfileEditorView: View {
                 Spacer(minLength: 0)
                 if sprocketTeethTexts.count > BikeGearing.gearCountRange.lowerBound {
                     Button(role: .destructive) {
-                        guard sprocketTeethTexts.indices.contains(index) else { return }
-                        sprocketTeethTexts.remove(at: index)
-                        if usesCustomToothCounts { gearCount = sprocketTeethTexts.count }
-                        gearingEdited = true
+                        requestSprocketRemoval(index)
                     } label: {
                         Image(systemName: "trash").frame(width: 44, height: 44)
                     }
@@ -825,6 +877,14 @@ private struct BikeProfileEditorView: View {
                     .font(.caption).foregroundStyle(.orange)
             }
         }
+    }
+
+    private func requestSprocketRemoval(_ index: Int) {
+        guard CassetteEditingCore.removing(sprocketTeethTexts, at: index,
+                                         countRange: BikeGearing.gearCountRange) != nil else { return }
+        removalIndex = index
+        removalSnapshot = sprocketTeethTexts
+        confirmSprocketRemoval = true
     }
 
     private func sprocketStep(_ index: Int, delta: Int) -> some View {

@@ -28,3 +28,31 @@ enum CassetteEditingCore {
         return String(current + delta)
     }
 }
+
+extension CassetteEditingCore {
+    static func insertionRange(_ values: [String], at index: Int, countRange: ClosedRange<Int>) -> ClosedRange<Int>? {
+        guard countRange.contains(values.count), values.count < countRange.upperBound,
+              (0...values.count).contains(index) else { return nil }
+        let parsed = values.compactMap(teeth)
+        guard parsed.count == values.count,
+              zip(parsed, parsed.dropFirst()).allSatisfy({ $0.0 > $0.1 }) else { return nil }
+        let lower = index == values.count ? 8 : parsed[index] + 1
+        let upper = index == 0 ? 100 : parsed[index - 1] - 1
+        return lower <= upper ? lower...upper : nil
+    }
+
+    static func inserting(_ values: [String], at index: Int, countRange: ClosedRange<Int>) -> [String]? {
+        guard let range = insertionRange(values, at: index, countRange: countRange) else { return nil }
+        var result = values
+        result.insert(String(range.lowerBound + (range.upperBound - range.lowerBound) / 2), at: index)
+        return result
+    }
+
+    static func removing(_ values: [String], at index: Int, countRange: ClosedRange<Int>) -> [String]? {
+        guard countRange.contains(values.count), values.count > countRange.lowerBound,
+              values.indices.contains(index) else { return nil }
+        var result = values
+        result.remove(at: index)
+        return result
+    }
+}

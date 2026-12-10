@@ -202,6 +202,8 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/CassetteEditingCore.swift Streckenschmiede/Tests/BikeProfileSelfTest.swift -o "$RUNNER_TEMP/bike-profile-tests"
           "$RUNNER_TEMP/bike-profile-tests"
+          xcrun swiftc Streckenschmiede/Sources/CassetteEditingCore.swift Streckenschmiede/Tests/CassetteInsertionSelfTest.swift -o "$RUNNER_TEMP/cassette-insertion-tests"
+          "$RUNNER_TEMP/cassette-insertion-tests"
       - name: Test rider birth date validation and migration
         run: |
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Tests/RiderProfileInputCoreSelfTest.swift -o "$RUNNER_TEMP/rider-input-tests"
