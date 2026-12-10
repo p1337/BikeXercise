@@ -48,6 +48,28 @@ enum UnifiedRideDBStoragePathPolicy {
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { throw Failure.invalidDirectory }
     }
 
+    /// SQLite NOFOLLOW rejects symlinks in any path component. Foundation's
+    /// URL normalization can remove /private on Darwin, reintroducing /var.
+    /// Resolve the existing directory with POSIX realpath, retain its raw path,
+    /// and never resolve the database filename itself.
+    static func canonicalDirectoryPath(_ root: URL) throws -> String {
+        try requireRealDirectory(root)
+        var before = stat()
+        guard root.path.withCString({ lstat($0, &before) }) == 0,
+              (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              let resolved = root.path.withCString({ realpath($0, nil) }) else {
+            throw Failure.invalidDirectory
+        }
+        defer { free(resolved) }
+        var after = stat()
+        guard lstat(resolved, &after) == 0,
+              (after.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              before.st_dev == after.st_dev, before.st_ino == after.st_ino else {
+            throw Failure.invalidDirectory
+        }
+        return String(cString: resolved)
+    }
+
     static func verify(root: URL, database: URL, fileManager: FileManager = .default) throws -> Evidence {
         let directory = root.standardizedFileURL
         guard root.isFileURL, database.isFileURL,

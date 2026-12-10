@@ -46,9 +46,9 @@ enum UnifiedRideStore {
         let root = try directory()
         let url = root.appendingPathComponent("rides.sqlite3")
         _ = try UnifiedRideDBStoragePathPolicy.verify(root: root, database: url)
-        let openURL = root.resolvingSymlinksInPath().appendingPathComponent("rides.sqlite3")
+        let openPath = try UnifiedRideDBStoragePathPolicy.canonicalDirectoryPath(root) + "/rides.sqlite3"
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(openURL.path, &handle,
+        guard sqlite3_open_v2(openPath, &handle,
             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
             let db = handle else {
             if let handle { sqlite3_close(handle) }

@@ -8,7 +8,8 @@ import SQLite3
         try fm.createDirectory(at: temporaryRoot, withIntermediateDirectories: false)
         // Darwin's temporary directory can use the /var -> /private/var OS alias.
         // Resolve only the test directory, not the database filename under test.
-        let root = temporaryRoot.resolvingSymlinksInPath()
+        let root = temporaryRoot
+        let rootPath = try UnifiedRideDBStoragePathPolicy.canonicalDirectoryPath(root)
         defer { try? fm.removeItem(at: root) }
         let db = root.appendingPathComponent("rides.sqlite3")
         let other = root.appendingPathComponent("synthetic-other.sqlite3")
@@ -24,7 +25,7 @@ import SQLite3
         func sqlite(_ url: URL, flags: Int32, sql: String) throws {
             var handle: OpaquePointer?
             defer { if let handle { sqlite3_close(handle) } }
-            let openStatus = sqlite3_open_v2(url.path, &handle, flags, nil)
+            let openStatus = sqlite3_open_v2(rootPath + "/" + url.lastPathComponent, &handle, flags, nil)
             guard openStatus == SQLITE_OK, let h = handle else {
                 throw NSError(domain: "fixture.sqlite.open", code: Int(openStatus),
                               userInfo: [NSLocalizedDescriptionKey: "SQLite synthetic open failed for \(url.lastPathComponent), flags \(flags)"])
@@ -87,11 +88,17 @@ import SQLite3
         try fm.createDirectory(at: otherDir, withIntermediateDirectories: false)
         let alias = root.appendingPathComponent("alias", isDirectory: true)
         try fm.createSymbolicLink(at: alias, withDestinationURL: otherDir)
+        rejected("canonical path rejects symlink root") { _ = try UnifiedRideDBStoragePathPolicy.canonicalDirectoryPath(alias) }
+        let child = otherDir.appendingPathComponent("child", isDirectory: true)
+        try fm.createDirectory(at: child, withIntermediateDirectories: false)
+        let childViaAlias = alias.appendingPathComponent("child", isDirectory: true)
+        check(try UnifiedRideDBStoragePathPolicy.canonicalDirectoryPath(childViaAlias) == UnifiedRideDBStoragePathPolicy.canonicalDirectoryPath(child), "real ancestor alias resolved without changing directory identity")
         rejected("symlink root") { _ = try UnifiedRideDBStoragePathPolicy.verify(root: alias, database: alias.appendingPathComponent("rides.sqlite3")) }
         rejected("escaped database path") { _ = try UnifiedRideDBStoragePathPolicy.verify(root: root, database: otherDir.appendingPathComponent("rides.sqlite3")) }
         rejected("wrong database basename") { _ = try UnifiedRideDBStoragePathPolicy.verify(root: root, database: other) }
         let missing = root.appendingPathComponent("absent", isDirectory: true)
         rejected("missing root") { _ = try UnifiedRideDBStoragePathPolicy.verify(root: missing, database: missing.appendingPathComponent("rides.sqlite3")) }
+        rejected("canonical path rejects absent directory") { _ = try UnifiedRideDBStoragePathPolicy.canonicalDirectoryPath(missing) }
         check(!fm.fileExists(atPath: missing.path), "missing root remains absent")
         check(try Data(contentsOf: db) == original, "all path tests preserve ordinary DB")
         print("\(count)/\(count) SQLite path preflight assertions passed (synthetic files)")
