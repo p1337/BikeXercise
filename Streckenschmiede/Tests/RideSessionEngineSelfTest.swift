@@ -188,6 +188,77 @@ enum RideSessionEngineSelfTest {
         let unchangedForeign = try Data(contentsOf: blockedStore)
         expect(unchangedForeign == foreign, "finish cannot overwrite foreign owner")
         expect(blocked.lastPersistenceError != nil, "foreign persistence failure visible")
+        // Actual large-session persistence with a valid owner, injected pre-write I/O
+        // failure, a burst of accepted GPS fixes, a wall-clock change and recovery.
+        let retryStore = root.appendingPathComponent("bounded-retry.json")
+        var uptime = 100.0
+        var failWrites = false
+        var writeAttempts = 0
+        let retry = RideSessionEngine(storeURL: retryStore, now: base,
+                                      persistenceUptime: { uptime },
+                                      writeSnapshot: { data, url in
+            writeAttempts += 1
+            if failWrites { throw NSError(domain: "SyntheticRideWriteFailure", code: 1) }
+            try data.write(to: url, options: .atomic)
+        })
+        expect(retry.start(now: base) != nil, "retry fixture starts")
+        for i in 1...6000 {
+            let time = base.addingTimeInterval(Double(i))
+            expect(retry.append(sample(latitude: 48 + Double(i) * 0.00005, timestamp: time), now: time),
+                   "long fixture accepts point")
+        }
+        let seededAt = base.addingTimeInterval(6000)
+        retry.persistNow(now: seededAt)
+        let priorBytes = try Data(contentsOf: retryStore)
+        let retryID = retry.snapshot!.rideID
+        expect(retry.ownershipEvidence() == .verified([retryID]), "long fixture valid owner")
+        expect(retry.lastPersistedAt == seededAt, "last successful checkpoint")
+        writeAttempts = 0
+        failWrites = true
+        for second in 1...60 {
+            uptime = 100 + Double(second)
+            for fix in 1...5 {
+                let index = (second - 1) * 5 + fix
+                let time = seededAt.addingTimeInterval(Double(index) / 5)
+                expect(retry.append(sample(latitude: 48.3 + Double(index) * 0.00004, timestamp: time), now: time),
+                       "batch accepts measurement during write outage")
+                retry.persistHealthSpeedEvidenceIfDue(now: time)
+            }
+        }
+        expect(writeAttempts == 12, "one periodic write attempt per five seconds despite outage")
+        expect(retry.samples.count == 6300, "accepted samples retained in memory")
+        expect(retry.lastPersistenceError != nil, "write failure remains visible")
+        expect(retry.lastPersistedAt == seededAt, "failed attempt is not a successful checkpoint")
+        let bytesAfterFailure = try Data(contentsOf: retryStore)
+        expect(bytesAfterFailure == priorBytes, "previous durable checkpoint unchanged")
+        uptime = 161
+        retry.persistHealthSpeedEvidenceIfDue(now: base.addingTimeInterval(-3600))
+        expect(writeAttempts == 12, "wall clock rollback cannot change monotonic cadence")
+        uptime = 165
+        failWrites = false
+        retry.persistHealthSpeedEvidenceIfDue(now: seededAt.addingTimeInterval(65))
+        expect(writeAttempts == 13 && retry.lastPersistenceError == nil, "periodic recovery")
+        expect(retry.lastPersistedAt == seededAt.addingTimeInterval(65), "recovery checkpoint confirmed")
+        let recoveredBytes = try Data(contentsOf: retryStore)
+        let retryDecoder = JSONDecoder()
+        retryDecoder.dateDecodingStrategy = .millisecondsSince1970
+        let recoveredSnapshot = try retryDecoder.decode(RideSessionSnapshot.self, from: recoveredBytes)
+        expect(recoveredSnapshot.rideID == retryID && recoveredSnapshot.samples.count == 6300, "recovery persists all accepted points")
+        uptime = 166
+        failWrites = true
+        retry.finish(now: seededAt.addingTimeInterval(66))
+        expect(writeAttempts == 15, "forced finishing and finish bypass periodic interval")
+        var completionRejected = false
+        do { try retry.requireDurableFinishedSnapshot(now: seededAt.addingTimeInterval(66)) }
+        catch { completionRejected = true }
+        expect(completionRejected && retry.hasPendingArchive, "failed completion cannot release archive")
+        let bytesAfterFinishFailure = try Data(contentsOf: retryStore)
+        expect(bytesAfterFinishFailure == recoveredBytes, "forced failure retains prior durable data")
+        failWrites = false
+        try retry.requireDurableFinishedSnapshot(now: seededAt.addingTimeInterval(66))
+        let retryRelaunch = RideSessionEngine(storeURL: retryStore, now: seededAt.addingTimeInterval(90))
+        expect(retryRelaunch.phase == .finished && retryRelaunch.samples.count == 6300 &&
+               retryRelaunch.snapshot?.rideID == retryID, "single completed ride survives relaunch")
         print("RideSessionEngine self-test passed")
     }
 }

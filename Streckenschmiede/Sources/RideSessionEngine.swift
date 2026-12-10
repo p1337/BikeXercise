@@ -90,6 +90,21 @@ struct RideSessionSnapshot: Codable, Equatable {
     var healthPauseTimeline: HealthRidePauseTimeline? = nil
 }
 
+/// Gate periodic persistence by monotonic attempt time, not successful writes.
+/// Forced transitions still attempt persistence immediately.
+struct RidePersistenceCadence {
+    private var lastAttemptUptime: TimeInterval?
+
+    mutating func beginAttempt(force: Bool, uptime: TimeInterval) -> Bool {
+        guard uptime.isFinite, uptime >= 0 else { return false }
+        if !force, let previous = lastAttemptUptime, uptime - previous < 5 { return false }
+        lastAttemptUptime = uptime
+        return true
+    }
+
+    mutating func reset() { lastAttemptUptime = nil }
+}
+
 /// Owns all ride state transitions, timers, metrics and the recoverable on-disk snapshot.
 /// LocationCore supplies measurements but never changes the state independently.
 final class RideSessionEngine {
@@ -99,7 +114,10 @@ final class RideSessionEngine {
     private let storeURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
-    private var lastPersistedAt: Date?
+    private(set) var lastPersistedAt: Date?
+    private var persistenceCadence = RidePersistenceCadence()
+    private let persistenceUptime: () -> TimeInterval
+    private let writeSnapshot: (Data, URL) throws -> Void
 
     var phase: RideSessionPhase { snapshot?.phase ?? .idle }
     var hasRecovery: Bool { phase == .recoveryRequired }
@@ -107,8 +125,14 @@ final class RideSessionEngine {
     var hasPendingArchive: Bool { phase == .finished && !samples.isEmpty }
     var samples: [RideSample] { snapshot?.samples ?? [] }
 
-    init(storeURL: URL? = nil, now: Date = Date()) {
+    init(storeURL: URL? = nil, now: Date = Date(),
+         persistenceUptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         writeSnapshot: @escaping (Data, URL) throws -> Void = { data, url in
+             try data.write(to: url, options: .atomic)
+         }) {
         self.storeURL = storeURL ?? Self.defaultStoreURL()
+        self.persistenceUptime = persistenceUptime
+        self.writeSnapshot = writeSnapshot
         encoder = JSONEncoder()
         decoder = JSONDecoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
@@ -347,6 +371,7 @@ final class RideSessionEngine {
             try RideSessionFileClearPolicy.removePersistedFile(at: storeURL)
             snapshot = nil
             lastPersistedAt = nil
+            persistenceCadence.reset()
             lastPersistenceError = nil
             return true
         } catch {
@@ -367,7 +392,13 @@ final class RideSessionEngine {
 
     private func persist(force: Bool, now: Date) {
         guard let snapshot else { return }
-        if !force, let lastPersistedAt, now.timeIntervalSince(lastPersistedAt) < 5 { return }
+        let uptime = persistenceUptime()
+        guard uptime.isFinite, uptime >= 0 else {
+            lastPersistenceError = "Sitzungssicherung: monotone Zeit nicht verfügbar"
+            return
+        }
+        // Reserve the interval before any expensive ownership read or write, even on failure.
+        guard persistenceCadence.beginAttempt(force: force, uptime: uptime) else { return }
         do {
             try FileManager.default.createDirectory(
                 at: storeURL.deletingLastPathComponent(),
@@ -377,7 +408,7 @@ final class RideSessionEngine {
                 lastPersistenceError = "Sitzungsdatei gehört nicht eindeutig zur aktuellen Fahrt"
                 return
             }
-            try encoder.encode(snapshot).write(to: storeURL, options: .atomic)
+            try writeSnapshot(encoder.encode(snapshot), storeURL)
             lastPersistedAt = now
             lastPersistenceError = nil
         } catch {
