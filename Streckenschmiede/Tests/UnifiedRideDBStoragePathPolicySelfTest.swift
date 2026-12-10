@@ -4,8 +4,11 @@ import SQLite3
 @main enum StoragePathSelfTest {
     static func main() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        let temporaryRoot = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: temporaryRoot, withIntermediateDirectories: false)
+        // Darwin's temporary directory can use the /var -> /private/var OS alias.
+        // Resolve only the test directory, not the database filename under test.
+        let root = temporaryRoot.resolvingSymlinksInPath()
         defer { try? fm.removeItem(at: root) }
         let db = root.appendingPathComponent("rides.sqlite3")
         let other = root.appendingPathComponent("synthetic-other.sqlite3")
@@ -21,9 +24,15 @@ import SQLite3
         func sqlite(_ url: URL, flags: Int32, sql: String) throws {
             var handle: OpaquePointer?
             defer { if let handle { sqlite3_close(handle) } }
-            guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK,
-                  let h = handle, sqlite3_exec(h, sql, nil, nil, nil) == SQLITE_OK else {
-                throw NSError(domain: "fixture", code: 1)
+            let openStatus = sqlite3_open_v2(url.path, &handle, flags, nil)
+            guard openStatus == SQLITE_OK, let h = handle else {
+                throw NSError(domain: "fixture.sqlite.open", code: Int(openStatus),
+                              userInfo: [NSLocalizedDescriptionKey: "SQLite synthetic open failed for \(url.lastPathComponent), flags \(flags)"])
+            }
+            let execStatus = sqlite3_exec(h, sql, nil, nil, nil)
+            guard execStatus == SQLITE_OK else {
+                throw NSError(domain: "fixture.sqlite.exec", code: Int(execStatus),
+                              userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(h))])
             }
         }
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
