@@ -26,20 +26,6 @@ struct HealthOriginalGPXFingerprint: Codable, Equatable {
         }
     }
 
-    private static func digest(_ data: Data) -> Data {
-        #if canImport(Darwin)
-        return Data(SHA256.hash(data: data))
-        #elseif canImport(Glibc) && BX_FINGERPRINT_LINUX_SELFTEST
-        var result = [UInt8](repeating: 0, count: 32)
-        data.withUnsafeBytes { bytes in
-            result.withUnsafeMutableBufferPointer { output in
-                _ = COpenSSL.SHA256(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, output.baseAddress)
-            }
-        }
-        return Data(result)
-        #endif
-    }
-
     /// Caller must serialize filesystem operations with the existing ride
     /// owner. An inaccessible or changed file is not evidence of absence.
     /// A single-link regular file, bounded bytes and stable inode are required.
@@ -70,17 +56,35 @@ struct HealthOriginalGPXFingerprint: Codable, Equatable {
         }
         guard before.st_size > 0, before.st_size <= maximumBytes else { throw Failure.sizeLimit }
         let size = Int(before.st_size)
-        var bytes = Data(); bytes.reserveCapacity(size)
-        while bytes.count < size {
-            guard let chunk = try file.read(upToCount: min(size - bytes.count, 64 * 1024)), !chunk.isEmpty else { throw Failure.readChanged }
-            bytes.append(chunk)
+        #if canImport(Darwin)
+        var hasher = SHA256()
+        #elseif canImport(Glibc) && BX_FINGERPRINT_LINUX_SELFTEST
+        var hasher = SHA256_CTX()
+        guard SHA256_Init(&hasher) == 1 else { throw Failure.readChanged }
+        #endif
+        var count = 0
+        while count < size {
+            guard let chunk = try file.read(upToCount: min(size - count, 64 * 1024)), !chunk.isEmpty else { throw Failure.readChanged }
+            #if canImport(Darwin)
+            hasher.update(data: chunk)
+            #elseif canImport(Glibc) && BX_FINGERPRINT_LINUX_SELFTEST
+            guard chunk.withUnsafeBytes({ SHA256_Update(&hasher, $0.baseAddress, $0.count) }) == 1 else { throw Failure.readChanged }
+            #endif
+            count += chunk.count
         }
         guard (try file.read(upToCount: 1))?.isEmpty ?? true else { throw Failure.readChanged }
         var after = stat(), path = stat()
         guard fstat(fd, &after) == 0,
               name.withCString({ fstatat(parentFD, $0, &path, AT_SYMLINK_NOFOLLOW) }) == 0,
               sameFile(before, after), sameFile(after, path) else { throw Failure.readChanged }
-        return Self(kind: .present, byteCount: size, sha256: digest(bytes))
+        #if canImport(Darwin)
+        let digest = Data(hasher.finalize())
+        #elseif canImport(Glibc) && BX_FINGERPRINT_LINUX_SELFTEST
+        var result = [UInt8](repeating: 0, count: 32)
+        guard result.withUnsafeMutableBufferPointer({ SHA256_Final($0.baseAddress, &hasher) }) == 1 else { throw Failure.readChanged }
+        let digest = Data(result)
+        #endif
+        return Self(kind: .present, byteCount: size, sha256: digest)
     }
 
     private static func sameFile(_ a: stat, _ b: stat) -> Bool {

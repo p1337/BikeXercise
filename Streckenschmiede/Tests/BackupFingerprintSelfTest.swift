@@ -17,6 +17,21 @@ import SQLite3
   check(fingerprint.isValid && fingerprint.kind == .present && fingerprint.byteCount==3,"present")
   let hex=fingerprint.sha256?.map{String(format:"%02x",$0)}.joined()
   check(hex=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA256 test vector")
+  let boundary = root.appendingPathComponent("boundary.gpx")
+  let vectors: [(Int, String)] = [
+   (65535, "9f797b60edaf440d5831da53c35f4d4847a2f55adc64cfe887a7bcfcd9eca495"),
+   (65536, "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31"),
+   (65537, "3266304f31be278d06c3bd3eb9aa3e00c59bedec0a890de466568b0b90b0e01f"),
+   (67108863, "db1c8b00542f319ab452fcf272ff7b9013a1751e1e05c73bf64c4521f2baee63"),
+   (67108864, "3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351")]
+  for (size, expected) in vectors {
+   precondition(fm.createFile(atPath:boundary.path,contents:Data()))
+   let writer = try FileHandle(forWritingTo:boundary)
+   try writer.truncate(atOffset:UInt64(size)); try writer.close()
+   let observed = try HealthOriginalGPXFingerprint.capture(boundary)
+   check(observed.byteCount == size && observed.sha256?.map{String(format:"%02x",$0)}.joined() == expected,"streaming boundary hash")
+   try fm.removeItem(at:boundary)
+  }
   let verified=HealthOriginalRemovalIdentity(rideID:id,gpxFileName:name,fingerprint:fingerprint)
   let archive=[id:name]
   func recover(_ i:HealthOriginalRemovalIdentity,_ protected:Set<UUID>=[])throws->HealthOriginalRemovalRecovery.Result{
@@ -78,6 +93,12 @@ import SQLite3
   check(try HealthOriginalSamplesChunkTable.pendingRemovalIdentities(db)==[verified],"failed retry preserves fingerprint")
   try HealthOriginalSamplesChunkTable.resolveRemoval(db,identity:verified,evidence:.confirmedAbsentFromValidArchive)
   check(try HealthOriginalSamplesChunkTable.pendingRemovalIdentities(db).isEmpty,"verified removal clears intent")
+  try HealthOriginalSamplesChunkTable.beginRemoval(db,identity:verified)
+  let key=id.uuidString.lowercased()
+  let malformed="CAST(X'\(Data((key+"\0extra").utf8).map{String(format:"%02x",$0)}.joined())' AS TEXT)"
+  let sql="INSERT INTO health_original_rides(ride_id,state,header) VALUES(\(malformed),2,NULL); INSERT INTO health_original_removal_intents(ride_id,payload) SELECT \(malformed),payload FROM health_original_removal_intents WHERE ride_id='\(key)'"
+  precondition(sqlite3_exec(db,sql,nil,nil,nil)==SQLITE_OK)
+  rejects("NUL-containing SQLite key rejected") {_ = try HealthOriginalSamplesChunkTable.pendingRemovalIdentities(db)}
   print("\(n)/\(n) GPX fingerprint, recovery and SQLite intent assertions passed")
  }
 }

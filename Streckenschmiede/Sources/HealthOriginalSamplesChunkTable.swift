@@ -340,7 +340,8 @@ enum HealthOriginalSamplesChunkTable {
         var identities: [HealthOriginalRemovalIdentity] = []
         while true {
             let step = sqlite3_step(stmt); if step == SQLITE_DONE { break }
-            guard step == SQLITE_ROW, let raw = sqlite3_column_text(stmt,0),
+            guard step == SQLITE_ROW, sqlite3_column_type(stmt,0) == SQLITE_TEXT,
+                  sqlite3_column_bytes(stmt,0) == 36, let raw = sqlite3_column_text(stmt,0),
                   let id = UUID(uuidString: String(cString: raw)),
                   String(cString: raw) == id.uuidString.lowercased() else { throw failure("Invalid pending removal identity") }
             guard let identity = try removalIdentity(db,rideID:id) else { throw failure("Missing pending file identity") }
