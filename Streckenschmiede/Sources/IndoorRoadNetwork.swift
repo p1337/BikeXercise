@@ -97,12 +97,20 @@ enum IndoorRouteCommitPolicy {
             $0 + IndoorDeadEndRecovery.distance($1.0, $1.1)
         }
         guard length.isFinite, length >= 12 else { return false }
-        let end = min(40, length)
-        let samples = [4.0, 8, 12, 20, 30, end].filter { $0 <= end }
-        return samples.allSatisfy { offset in
+        func stations(_ path: [CLLocationCoordinate2D]) -> [Double] {
+            var result = [0.0]
+            for (p, q) in zip(path, path.dropFirst()) {
+                result.append((result.last ?? 0) + IndoorDeadEndRecovery.distance(p, q))
+            }
+            return result
+        }
+        let routeStations = stations(route)
+        let mandatory = stations(branch) + routeStations.map { $0 - junctionAhead }.filter { $0 >= 0 && $0 <= length }
+        return VerifiedRoadContinuation.matchesFullDeparture(branchLength: length,
+            availableRoute: (routeStations.last ?? 0) - junctionAhead, mandatoryStations: mandatory) { offset in
             guard let actual = coordinate(on: route, at: junctionAhead + offset),
-                  let expected = coordinate(on: branch, at: offset) else { return false }
-            return IndoorDeadEndRecovery.distance(actual, expected) <= 3
+                  let expected = coordinate(on: branch, at: offset) else { return nil }
+            return IndoorDeadEndRecovery.distance(actual, expected)
         }
     }
 
@@ -390,7 +398,13 @@ struct IndoorRoadNetwork {
         let branches: [IndoorTurnDirection: Branch]
         var alternatives: [Branch] = []
         var isRoundabout: Bool = false
+        var verifiedStraightEntry: Int64? = nil
+        var verifiedStraightWay: Int64? = nil
         var allBranches: [Branch] { alternatives.isEmpty ? Array(branches.values) : alternatives }
+        var verifiedStraight: Branch? {
+            guard let verifiedStraightEntry, !isRoundabout else { return nil }
+            return allBranches.first { $0.entryNodeID == verifiedStraightEntry && $0.direction == .straight }
+        }
         var isT: Bool {
             !isRoundabout && branches[.straight] == nil && branches[.left] != nil && branches[.right] != nil
         }
@@ -829,12 +843,14 @@ struct IndoorRoadNetwork {
     }
 
     /// Follow actual connected roads; recovery is handled by the ride.
-    private func walk(from junction: Int64, first: Edge, length: Double) -> [CLLocationCoordinate2D] {
+    private func walk(from junction: Int64, first: Edge, length: Double,
+                      verifiedOnly: Bool = false) -> [CLLocationCoordinate2D] {
         guard let a = nodes[junction], let b = nodes[first.to] else { return [] }
         var path = [a, b]
         var visited: Set<Int64> = [junction, first.to]
         var current = first.to
         var activeWay = first.way
+        var incomingNode = junction
         var heading = bearing(a, b)
         var traveled = distance(a, b)
         while traveled < length && path.count < 1500 {
@@ -859,10 +875,32 @@ struct IndoorRoadNetwork {
             let straight = ordered.first {
                 abs(delta(heading, bearing(last, $0.1))) <= 35
             }
-            guard let next = straight ?? viable.first ?? ordered.first else { break }
+            let next: (Edge, CLLocationCoordinate2D, Double)?
+            if verifiedOnly {
+                let proof = (outgoing[current] ?? []).compactMap { edge -> VerifiedRoadContinuation.Candidate? in
+                    guard !visited.contains(edge.to), let p = nodes[edge.to], distance(last, p) > 0.2 else { return nil }
+                    return .init(node: edge.to, way: edge.way, angle: delta(heading, bearing(last, p)), roundabout: edge.roundabout)
+                }
+                if proof.contains(where: { $0.roundabout }) {
+                    next = nil // The live directed ring maneuver owns the exit.
+                } else if Set(proof.map { $0.node }).count == 1 {
+                    next = ordered.first // Sole legal natural curve, never a reversal.
+                } else {
+                    let preferred = VerifiedRoadContinuation.preferredStraight(
+                        incoming: .init(node: incomingNode, way: activeWay), candidates: proof)
+                    let matching = ordered.filter { $0.0.to == preferred }
+                    let same = matching.filter { $0.0.way == activeWay }
+                    if !same.isEmpty { next = same.first }
+                    else { next = Set(matching.map { $0.0.way }).count == 1 ? matching.first : nil }
+                }
+            } else {
+                next = straight ?? viable.first ?? ordered.first
+            }
+            guard let next else { break }
             let segment = distance(last, next.1)
             heading = bearing(last, next.1)
             traveled += segment
+            incomingNode = current
             current = next.0.to
             activeWay = next.0.way
             visited.insert(current)
@@ -1021,15 +1059,54 @@ struct IndoorRoadNetwork {
                 guard matchesDeparture else { continue }
             }
             let planned = hasAfter ? IndoorTurnDirection.classify(delta(approach, bearing(matched, after))) : nil
+            // Relaxed map matching above can offer manual choices, but only
+            // a sampled, directed incoming edge authorizes automatic travel.
+            var incomingProof: [VerifiedRoadContinuation.Incoming] = []
+            let m = local(matched, relativeTo: junction)
+            if ahead >= 0.5, position.error <= 0.75 {
+                for neighbor in neighbors[id] ?? [] {
+                    guard let origin = nodes[neighbor] else { continue }
+                    let p = local(origin, relativeTo: junction)
+                    let probe = min(3, ahead, hypot(p.0, p.1))
+                    guard probe >= 0.5 else { continue }
+                    let q = local(point(at: ahead - probe), relativeTo: junction)
+                    guard VerifiedRoadContinuation.provesIncoming(origin: .init(x: p.0, y: p.1),
+                        before: .init(x: q.0, y: q.1), matched: .init(x: m.0, y: m.1)) else { continue }
+                    for edge in outgoing[neighbor] ?? [] where edge.to == id && !edge.roundabout {
+                        incomingProof.append(.init(node: neighbor, way: edge.way))
+                    }
+                }
+            }
+            let incoming = VerifiedRoadContinuation.uniqueIncoming(incomingProof)
+            let actualHeading = incoming.flatMap { nodes[$0.node] }.map { bearing($0, junction) } ?? approach
+            let outgoingProof = (outgoing[id] ?? []).compactMap { edge -> VerifiedRoadContinuation.Candidate? in
+                guard let endpoint = nodes[edge.to], distance(junction, endpoint) >= 0.3 else { return nil }
+                return .init(node: edge.to, way: edge.way, angle: delta(actualHeading, bearing(junction, endpoint)), roundabout: edge.roundabout)
+            }
+            let preferredNode = VerifiedRoadContinuation.preferredStraight(incoming: incoming, candidates: outgoingProof)
+            let preferredWays = Set(outgoingProof.filter { $0.node == preferredNode }.map { $0.way })
+            let verifiedWay: Int64?
+            if let incoming, preferredWays.contains(incoming.way) { verifiedWay = incoming.way }
+            else { verifiedWay = preferredWays.count == 1 ? preferredWays.first : nil }
+            let verifiedEntry = verifiedWay == nil ? nil : preferredNode
+            let verifiedChange = verifiedEntry.flatMap { nodes[$0] }.map { delta(approach, bearing(junction, $0)) }
             var candidates: [(edge: Edge, direction: IndoorTurnDirection, error: Double)] = []
             for edge in outgoing[id] ?? [] {
                 guard let endpoint = nodes[edge.to], distance(junction, endpoint) >= 0.3 else { continue }
                 let change = delta(approach, bearing(junction, endpoint))
-                guard let direction = IndoorTurnDirection.classify(change),
-                      direction == .straight || leadsBeyondEntrance(from: id, first: edge) else { continue }
+                guard var direction = IndoorTurnDirection.classify(change) else { continue }
+                if edge.to == verifiedEntry && edge.way == verifiedWay { direction = .straight }
+                else if direction == .straight, let verifiedChange {
+                    let relative = delta(verifiedChange, change)
+                    if abs(relative) >= 5 { direction = relative < 0 ? .left : .right }
+                }
+                guard direction == .straight || leadsBeyondEntrance(from: id, first: edge) else { continue }
                 candidates.append((edge, direction, abs(change - direction.command)))
             }
             candidates.sort {
+                let a = $0.edge.to == verifiedEntry && $0.edge.way == verifiedWay
+                let b = $1.edge.to == verifiedEntry && $1.edge.way == verifiedWay
+                if a != b { return a }
                 if $0.direction.rawValue != $1.direction.rawValue {
                     return $0.direction.rawValue < $1.direction.rawValue
                 }
@@ -1040,7 +1117,8 @@ struct IndoorRoadNetwork {
             var alternatives: [Branch] = []
             var entries = Set<Int64>()
             for candidate in candidates where entries.insert(candidate.edge.to).inserted {
-                let path = walk(from: id, first: candidate.edge, length: branchLength)
+                let isVerified = candidate.edge.to == verifiedEntry && candidate.edge.way == verifiedWay
+                let path = walk(from: id, first: candidate.edge, length: branchLength, verifiedOnly: isVerified)
                 guard path.count > 1, distance(path[0], path[1]) > 0.3 else { continue }
                 let branch = Branch(junction: junction, distanceAhead: ahead,
                     coordinates: path, direction: candidate.direction, entryNodeID: candidate.edge.to)
@@ -1050,7 +1128,7 @@ struct IndoorRoadNetwork {
             guard !branches.isEmpty else { continue }
             result.append(Junction(id: id, coordinate: junction, distanceAhead: ahead,
                 approachHeading: approach, planned: planned, branches: branches,
-                alternatives: alternatives))
+                alternatives: alternatives, verifiedStraightEntry: verifiedEntry, verifiedStraightWay: verifiedWay))
             if result.count >= 12 { break }
         }
         return result
@@ -1078,16 +1156,19 @@ struct IndoorRoadNetwork {
     }
 
     func bufferedBranch(at junction: Junction, branch: Branch,
-                        length: Double = 1_150) -> Branch? {
+                        length: Double = 1_150, verifiedOnly: Bool = false) -> Branch? {
         guard branch.coordinates.count > 1 else { return nil }
         // Never reconstruct a ring exit from its shared first edge.
         if branch.roundabout != nil { return branch }
         let next = branch.coordinates[1]
         guard let edge = (outgoing[junction.id] ?? []).first(where: {
             guard let p = nodes[$0.to] else { return false }
+            if verifiedOnly {
+                guard $0.to == junction.verifiedStraightEntry, $0.way == junction.verifiedStraightWay else { return false }
+            }
             return distance(p, next) < 0.3
         }) else { return branch }
-        let path = walk(from: junction.id, first: edge, length: length)
+        let path = walk(from: junction.id, first: edge, length: length, verifiedOnly: verifiedOnly)
         guard path.count >= branch.coordinates.count else { return branch }
         return Branch(junction: junction.coordinate, distanceAhead: junction.distanceAhead,
                       coordinates: path, direction: branch.direction, entryNodeID: edge.to)
@@ -1127,6 +1208,47 @@ struct IndoorRoadNetwork {
         guard let best else { return nil }
         let path = [best.snap] + walk(from: best.node, first: best.edge, length: length).dropFirst()
         return path.count > 1 ? path : nil
+    }
+
+    /// Extend only the bicycle-legal directed graph edge proven by the existing
+    /// endpoint and its actual preceding geometry. No arbitrary road projection.
+    func verifiedForwardPath(from endpoint: CLLocationCoordinate2D,
+                             previousRoute: [CLLocationCoordinate2D],
+                             length: Double = 1150) -> [CLLocationCoordinate2D]? {
+        guard CLLocationCoordinate2DIsValid(endpoint), length.isFinite, length > 0,
+              distance(center, endpoint) < coverageRadius - 70,
+              let last = previousRoute.last, distance(last, endpoint) <= 0.01,
+              let prior = previousRoute.dropLast().reversed().first(where: { distance($0, endpoint) >= 0.5 }) else { return nil }
+        let d = distance(prior, endpoint)
+        guard d.isFinite, d >= 0.5 else { return nil }
+        let fraction = min(3, d) / d
+        let before = CLLocationCoordinate2D(latitude: endpoint.latitude + (prior.latitude-endpoint.latitude)*fraction,
+            longitude: endpoint.longitude + (prior.longitude-endpoint.longitude)*fraction)
+        let localBefore = local(before, relativeTo: endpoint)
+        var evidence: [VerifiedRoadEndpoint.Edge] = []
+        for (id, a) in nodes {
+            let p = local(a, relativeTo: endpoint)
+            for edge in outgoing[id] ?? [] {
+                guard let b = nodes[edge.to] else { continue }
+                let q = local(b, relativeTo: endpoint)
+                guard min(p.0,q.0) <= 4, max(p.0,q.0) >= -4,
+                      min(p.1,q.1) <= 4, max(p.1,q.1) >= -4 else { continue }
+                evidence.append(.init(id:.init(source:id,target:edge.to,way:edge.way),
+                    a:.init(x:p.0,y:p.1),b:.init(x:q.0,y:q.1),roundabout:edge.roundabout))
+            }
+        }
+        guard let proof = VerifiedRoadEndpoint.select(before:.init(x:localBefore.0,y:localBefore.1),edges:evidence),
+              let edge = (outgoing[proof.continuation.source] ?? []).first(where: {
+                  $0.to == proof.continuation.target && $0.way == proof.continuation.way && !$0.roundabout
+              }) else { return nil }
+        let walked = walk(from:proof.continuation.source,first:edge,length:length,verifiedOnly:true)
+        guard walked.count > 1, let first = walked.first, let second = walked.dropFirst().first else { return nil }
+        if proof.startsAtVertex {
+            guard distance(first,endpoint) <= 0.75 else { return nil }
+        }
+        guard distance(endpoint,second)>0.3 else { return nil }
+        let path = [endpoint] + walked.dropFirst()
+        return IndoorRouteCommitPolicy.limitedPrefix(path, meters:length)
     }
 
     /// Provisional rolling free-ride route. The decision at a T junction

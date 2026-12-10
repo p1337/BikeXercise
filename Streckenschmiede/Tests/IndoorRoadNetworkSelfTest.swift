@@ -88,6 +88,31 @@ enum IndoorRoadNetworkSelfTest {
                "stale completion cannot confirm a missing request")
         expect(IndoorRouteCommitPolicy.isTurnConfirmed(hasRequest: true, completionDistance: 20, completionIndex: nil),
                "only installed geometry confirms the requested turn")
+        // Same connected road bends right while a minor fork heads almost straight.
+        let forkData = Data("""
+        {"elements":[
+          {"id":901,"nodes":[9011,9012,9013],"geometry":[{"lat":48.0,"lon":9.0},{"lat":48.001,"lon":9.0},{"lat":48.003,"lon":9.000635}],"tags":{"highway":"residential"}},
+          {"id":902,"nodes":[9012,9014,9015],"geometry":[{"lat":48.001,"lon":9.0},{"lat":48.003,"lon":8.999896},{"lat":48.020,"lon":8.999}],"tags":{"highway":"residential"}}
+        ]}
+        """.utf8)
+        let forkGraph = try IndoorRoadNetwork.decode(forkData, center: origin)
+        let minor = CLLocationCoordinate2D(latitude:48.003, longitude:8.999896)
+        let main = CLLocationCoordinate2D(latitude:48.003, longitude:9.000635)
+        let fork = forkGraph.junctions(on:[origin,junction,minor],approachHeading:0).first
+        expect(fork?.verifiedStraight?.entryNodeID == 9013, "known road beats shallower side fork")
+        let verifiedEnd = forkGraph.verifiedForwardPath(from:junction,previousRoute:[origin,junction])
+        expect(verifiedEnd?.contains(where:{ IndoorDeadEndRecovery.distance($0,main)<1 }) == true,
+               "rolling endpoint follows proven incoming way rather than nearer angle")
+        expect(forkGraph.verifiedForwardPath(from:junction,previousRoute:[junction]) == nil,
+               "rolling endpoint without incoming proof stays unchanged")
+        expect(graph.verifiedForwardPath(from:junction,previousRoute:[origin,junction]) == nil,
+               "unresolved T holds instead of an automatic lateral turn")
+        let shortCommon = CLLocationCoordinate2D(latitude:48.00141,longitude:9)
+        let longStraight = CLLocationCoordinate2D(latitude:48.0028,longitude:9)
+        let longLeft = CLLocationCoordinate2D(latitude:48.0028,longitude:8.9995)
+        expect(!IndoorRouteCommitPolicy.matchesDeparture(route:[origin,junction,shortCommon,longLeft],
+            junctionAhead:IndoorDeadEndRecovery.distance(origin,junction),branch:[junction,shortCommon,longStraight]),
+            "45-meter common prefix does not confirm wrong branch")
         let junctionDistance = IndoorDeadEndRecovery.distance(origin, junction)
         let north = CLLocationCoordinate2D(latitude: 48.003, longitude: 9)
         expect(IndoorRouteCommitPolicy.matchesDeparture(route: route, junctionAhead: junctionDistance,

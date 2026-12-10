@@ -126,7 +126,11 @@ jobs:
           "$RUNNER_TEMP/valhalla-gate-tests"
       - name: Test live indoor junction and open-world decisions
         run: |
-          xcrun swiftc Streckenschmiede/Sources/IndoorRoadNetwork.swift Streckenschmiede/Tests/IndoorRoadNetworkSelfTest.swift -o "$RUNNER_TEMP/indoor-road-tests"
+          xcrun swiftc Streckenschmiede/Sources/VerifiedRoadContinuation.swift Streckenschmiede/Tests/VerifiedRoadContinuationSelfTest.swift -o "$RUNNER_TEMP/verified-road-continuation-tests"
+          "$RUNNER_TEMP/verified-road-continuation-tests"
+          xcrun swiftc Streckenschmiede/Sources/VerifiedRoadContinuation.swift Streckenschmiede/Sources/VerifiedRoadEndpoint.swift Streckenschmiede/Tests/VerifiedRoadEndpointSelfTest.swift -o "$RUNNER_TEMP/verified-road-endpoint-tests"
+          "$RUNNER_TEMP/verified-road-endpoint-tests"
+          xcrun swiftc Streckenschmiede/Sources/VerifiedRoadContinuation.swift Streckenschmiede/Sources/VerifiedRoadEndpoint.swift Streckenschmiede/Sources/IndoorRoadNetwork.swift Streckenschmiede/Tests/IndoorRoadNetworkSelfTest.swift -o "$RUNNER_TEMP/indoor-road-tests"
           "$RUNNER_TEMP/indoor-road-tests"
       - name: Test ride session state and recovery
         run: |
