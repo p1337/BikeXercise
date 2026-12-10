@@ -84,6 +84,7 @@ enum RideArchiveStore {
         guard entry.isValid else { throw archiveError("Ungültiger Historieneintrag") }
         let url = storeURL ?? defaultStoreURL()
         var entries = try load(storeURL: url)
+        try requireCapacity(for: entry.rideID, in: entries)
         if entries.contains(where: { $0.rideID == entry.rideID && $0.finalizedAt != nil }),
            entry.finalizedAt == nil {
             throw archiveError("Eine abgeschlossene Fahrt darf nicht durch einen Zwischenstand ersetzt werden")
@@ -91,11 +92,18 @@ enum RideArchiveStore {
         entries.removeAll { $0.rideID == entry.rideID }
         entries.append(entry)
         entries.sort { $0.startedAt > $1.startedAt }
-        if entries.count > maximumEntries {
-            entries.removeLast(entries.count - maximumEntries)
-        }
         try persist(entries, to: url)
         return entries
+    }
+
+    /// The existing resource bound is not permission to silently evict an
+    /// older indexed ride (or a new backfill) and orphan private GPX/SQLite data.
+    /// Existing entries remain editable even when capacity is exhausted.
+    static func requireCapacity(for rideID: UUID, in entries: [RideArchiveEntry]) throws {
+        guard entries.count <= maximumEntries,
+              entries.count < maximumEntries || entries.contains(where: { $0.rideID == rideID }) else {
+            throw archiveError("Fahrtenarchiv voll – vorhandene Fahrten bleiben erhalten")
+        }
     }
 
     @discardableResult
@@ -264,6 +272,10 @@ enum RideArchiveGPXIdentity {
               parent[.type] as? FileAttributeType == .typeDirectory else {
             throw error("Ungültiger Archivzustand")
         }
+        // The serialized session owner calls resolve before writing GPX.
+        // Preflight here as well as at upsert, so capacity cannot create a
+        // known-unindexable new GPX file on the normal finalization path.
+        try RideArchiveStore.requireCapacity(for: rideID, in: archive)
         let existing = archive.first { $0.rideID == rideID }
         let name: String
         if let existing {

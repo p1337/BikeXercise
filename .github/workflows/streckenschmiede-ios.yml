@@ -209,6 +209,10 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveSelfTest.swift -o "$RUNNER_TEMP/ride-archive-tests"
           "$RUNNER_TEMP/ride-archive-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/ArchiveRetentionSelfTest.swift -o "$RUNNER_TEMP/archive-retention-tests"
+          "$RUNNER_TEMP/archive-retention-tests"
+          xcrun swiftc Streckenschmiede/Sources/RideHistoryDeletionPolicy.swift Streckenschmiede/Tests/RideHistoryDeletionPolicySelfTest.swift -o "$RUNNER_TEMP/history-ownership-tests"
+          "$RUNNER_TEMP/history-ownership-tests"
       - name: Test ride statistics, periods, buckets and records
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |

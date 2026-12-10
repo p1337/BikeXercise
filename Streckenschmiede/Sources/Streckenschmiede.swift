@@ -562,8 +562,10 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func deleteHistoryEntry(_ entry: RideArchiveEntry) {
-        if active, entry.rideID == rideID {
-            status = "Die aktuell laufende Tagesfahrt kann erst nach ihrem Abschluss gelöscht werden"
+        guard RideHistoryDeletionPolicy.allowsDeletion(rideID: entry.rideID,
+                snapshotRideID: sessionEngine.snapshot?.rideID,
+                activeRideID: active ? rideID : nil) else {
+            status = "Die aktuelle oder noch nicht vollständig archivierte Fahrt kann nicht aus der Historie gelöscht werden"
             return
         }
         do {
