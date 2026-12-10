@@ -58,7 +58,8 @@ enum RideArchiveStore {
 
     static func load(storeURL: URL? = nil) throws -> [RideArchiveEntry] {
         let url = storeURL ?? defaultStoreURL()
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        // An unreadable or nonregular archive is not an empty archive.
+        guard try regularFileExistsForDeletion(at: url, fileManager: .default) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         let envelope = try decoder.decode(
@@ -124,10 +125,7 @@ enum RideArchiveStore {
         }
         // A stable backup name is required for subsequent durable removal recovery.
         // Never overwrite or remove an unexplained backup, symlink or directory.
-        let backupURL = parent.appendingPathComponent(
-            ".bikexercise-delete-\(current.rideID.uuidString.lowercased()).gpx",
-            isDirectory: false
-        )
+        let backupURL = deletionBackupURL(rideID: current.rideID, documents: parent)
         guard try !regularFileExistsForDeletion(at: backupURL, fileManager: fileManager) else {
             throw archiveError("Ungeklärte GPX-Löschsicherung vorhanden")
         }
@@ -159,7 +157,11 @@ enum RideArchiveStore {
         }
     }
 
-    private static func regularFileExistsForDeletion(at url: URL, fileManager: FileManager) throws -> Bool {
+    fileprivate static func deletionBackupURL(rideID: UUID, documents: URL) -> URL {
+        documents.appendingPathComponent(".bikexercise-delete-\(rideID.uuidString.lowercased()).gpx", isDirectory: false)
+    }
+
+    fileprivate static func regularFileExistsForDeletion(at url: URL, fileManager: FileManager) throws -> Bool {
         let attributes: [FileAttributeKey: Any]
         do { attributes = try fileManager.attributesOfItem(atPath: url.path) }
         catch {
@@ -290,6 +292,11 @@ enum RideArchiveGPXIdentity {
             throw error("GPX-Dateiname bereits zugeordnet oder ungültig")
         }
         let root = documents.standardizedFileURL
+        // An interrupted deletion may leave a known backup. Do not recreate
+        // or rewrite the GPX until that state has been explicitly reconciled.
+        guard try !RideArchiveStore.regularFileExistsForDeletion(
+            at: RideArchiveStore.deletionBackupURL(rideID: rideID, documents: root),
+            fileManager: fileManager) else { throw error("Ungeklärte GPX-Löschsicherung vorhanden") }
         let url = root.appendingPathComponent(name, isDirectory: false)
         guard url.deletingLastPathComponent().standardizedFileURL.path == root.path else {
             throw error("Ungültiger GPX-Pfad")

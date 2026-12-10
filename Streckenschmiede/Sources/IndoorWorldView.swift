@@ -2697,7 +2697,7 @@ struct IndoorWorldView: View {
         if let p = riderPosition ?? current { updateCamera(p) }
     }
     @ViewBuilder private func demoKey(_ key: DemoKey, symbol: String, color: Color = .orange, label: String,
-                         powerOnly: Bool = false) -> some View {
+                         powerOnly: Bool = false, symbolSize: CGFloat = 19) -> some View {
         let control = Button {
             if powerOnly { powerButton(key) } else { pressDemo(key) }
         } label: {
@@ -2706,7 +2706,7 @@ struct IndoorWorldView: View {
                 let lit = remaining > 0 && Int(remaining * 10) % 2 == 0
                 let feedbackColor: Color = completedControlFlashes[key] == true ? .green : .orange
                 Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: symbolSize, weight: .semibold))
                     .foregroundStyle(lit ? Color.white : color)
                     .frame(width: 44, height: 44)
                     .modifier(RideGlassControl())
@@ -2889,12 +2889,12 @@ struct IndoorWorldView: View {
                 demoKey(.zoomOut, symbol: "minus.magnifyingglass", label: "Herauszoomen")
                 demoKey(.zoomIn, symbol: "plus.magnifyingglass", label: "Hineinzoomen")
             }
-            demoKey(.straight, symbol: "arrow.up", label: "Geradeaus / Abbiegung abbrechen")
-            HStack(spacing: 64) {
-                demoKey(.left, symbol: "arrow.left", label: "Links abbiegen")
-                demoKey(.right, symbol: "arrow.right", label: "Rechts abbiegen")
+            demoKey(.straight, symbol: "arrow.up", label: "Geradeaus / Abbiegung abbrechen", symbolSize: 21.5)
+            HStack(spacing: 44) {
+                demoKey(.left, symbol: "arrow.left", label: "Links abbiegen", symbolSize: 21.5)
+                demoKey(.right, symbol: "arrow.right", label: "Rechts abbiegen", symbolSize: 21.5)
             }
-            demoKey(.uTurn, symbol: "arrow.uturn.down", label: "180 Grad wenden")
+            demoKey(.uTurn, symbol: "arrow.uturn.down", label: "180 Grad wenden", symbolSize: 21.5)
             speedControlButtons
         }
         .fixedSize(horizontal: true, vertical: false)

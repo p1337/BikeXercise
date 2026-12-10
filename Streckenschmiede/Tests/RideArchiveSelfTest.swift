@@ -147,7 +147,58 @@ enum RideArchiveSelfTest {
             archiveExpect(true, "corrupt archive rejected")
         }
         try verifyDeletionFileTypes()
+        try verifyRecoveryGuards()
         print("Ride archive self-test passed")
+    }
+
+    private static func verifyRecoveryGuards() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("archive-guard-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = root.appendingPathComponent("archive.json"), id = UUID(), otherID = UUID()
+        let t = Date(timeIntervalSince1970: 1_800_000_000), data = Data("synthetic original".utf8)
+        let backup = root.appendingPathComponent(".bikexercise-delete-\(id.uuidString.lowercased()).gpx")
+        let otherBackup = root.appendingPathComponent(".bikexercise-delete-\(otherID.uuidString.lowercased()).gpx")
+        let path = root.appendingPathComponent("Fahrt-test.gpx")
+        let entry = RideArchiveEntry(dayIdentifier:"synthetic", rideID:id, startedAt:t, updatedAt:t,
+            distanceMeters:0,totalSeconds:0,ridingSeconds:0,pausedSeconds:0,maximumSpeedKmh:0,ascentMeters:0,descentMeters:0,pointCount:0,gpxFileName:path.lastPathComponent,finalizedAt:t)
+        var n=0
+        func check(_ condition: Bool, _ why: String) { guard condition else { fatalError(why) }; n+=1 }
+        func fails(_ why:String,_ run:()throws->Void) {do{try run()}catch{n+=1;return};fatalError(why)}
+        func resolve(_ archive:[RideArchiveEntry]) throws -> RideArchiveGPXIdentity.Destination {try RideArchiveGPXIdentity.resolve(rideID:id,startedAt:t,finalizedAt:t,archive:archive,documents:root,gpxData:data)}
+        check(try RideArchiveStore.load(storeURL:store).isEmpty,"fresh archive allowed")
+        try fm.createDirectory(at:store,withIntermediateDirectories:false)
+        fails("directory archive must fail") {_ = try RideArchiveStore.load(storeURL:store)}
+        try fm.removeItem(at:store)
+        try fm.createSymbolicLink(at:store,withDestinationURL:root.appendingPathComponent("missing"))
+        fails("dangling archive link is not empty") {_ = try RideArchiveStore.load(storeURL:store)}
+        fails("upsert must not overwrite dangling link") {_ = try RideArchiveStore.upsert(entry,storeURL:store)}
+        check(try fm.destinationOfSymbolicLink(atPath:store.path).hasSuffix("missing"),"link retained")
+        try fm.removeItem(at:store)
+        try RideArchiveStore.upsert(entry,storeURL:store)
+        try data.write(to:path)
+        try data.write(to:otherBackup)
+        check(try !resolve([entry]).needsWrite,"unrelated backup does not block")
+        try fm.moveItem(at:path,to:backup)
+        fails("backup blocks missing GPX recreation") {_ = try resolve([entry])}
+        check(!fm.fileExists(atPath:path.path),"original remains absent")
+        check(try Data(contentsOf:backup)==data,"backup untouched")
+        fails("backup also blocks unindexed retry") {_ = try resolve([])}
+        try data.write(to:path)
+        fails("both original and backup present is ambiguous") {_ = try resolve([entry])}
+        check(try Data(contentsOf:path)==data,"original unchanged")
+        try fm.removeItem(at:backup)
+        try fm.createSymbolicLink(at:backup,withDestinationURL:root.appendingPathComponent("missing"))
+        fails("dangling backup not absence") {_ = try resolve([entry])}
+        try fm.removeItem(at:backup)
+        try fm.createDirectory(at:backup,withIntermediateDirectories:false)
+        fails("directory backup not absence") {_ = try resolve([entry])}
+        try fm.removeItem(at:backup)
+        check(try !resolve([entry]).needsWrite,"safe retry after reconciliation")
+        try fm.removeItem(at:path)
+        check(try resolve([entry]).needsWrite,"known missing regular GPX can be restored without backup")
+        print("\(n)/\(n) archive recovery guards passed")
     }
 
     private static func verifyDeletionFileTypes() throws {
