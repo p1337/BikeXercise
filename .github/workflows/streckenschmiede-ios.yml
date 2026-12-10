@@ -93,6 +93,8 @@ jobs:
             xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalGPXFingerprint.swift Streckenschmiede/Sources/HealthOriginalRemovalRecovery.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalInventoryDB.swift Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Sources/UnifiedRideDBAccessGate.swift "Streckenschmiede/Tests/$test.swift" -lsqlite3 -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveInventorySelfTest.swift -o "$RUNNER_TEMP/ride-archive-inventory-tests"
+          "$RUNNER_TEMP/ride-archive-inventory-tests"
       - name: Test bounded foreground archive retry and SQLite path preflight
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/ArchiveForegroundRetryPolicy.swift Streckenschmiede/Tests/ArchiveForegroundRetryPolicySelfTest.swift -o "$RUNNER_TEMP/archive-foreground-retry-tests"

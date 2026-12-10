@@ -339,7 +339,7 @@ private struct UnifiedRideCard: View {
                                 }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
                             }
                             ForEach(other.clips) { clip in
-                                NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: item.id) } label: {
+                                NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: other.id) } label: {
                                     Label(clip.fileName, systemImage: "video.fill").lineLimit(1)
                                 }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
                             }

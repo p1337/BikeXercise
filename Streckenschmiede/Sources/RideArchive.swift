@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 struct RideArchiveEntry: Codable, Equatable, Identifiable {
     let dayIdentifier: String
@@ -74,6 +79,75 @@ enum RideArchiveStore {
             throw archiveError("Ungültige Fahrtenhistorie")
         }
         return envelope.entries.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    /// A missing index is not evidence of an empty archive. This bounded,
+    /// read-only inventory is for a serialized private archive owner; it
+    /// does not authorize mutations or guarantee safety against other processes.
+    static func loadVerifiedForInventory(storeURL: URL? = nil,
+                                         maximumBytes: Int = 32 * 1024 * 1024) throws -> [RideArchiveEntry] {
+        let url = storeURL ?? defaultStoreURL()
+        let name = url.lastPathComponent
+        guard url.isFileURL, !name.isEmpty, name != ".", name != "..", !name.contains("\0"),
+              maximumBytes > 0, maximumBytes <= 32 * 1024 * 1024 else {
+            throw archiveError("Ungültiger Inventurpfad oder Limit")
+        }
+        let parent = url.deletingLastPathComponent()
+        let parentFD = parent.path.withCString { open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) }
+        guard parentFD >= 0 else { throw archiveError("Archivordner nicht verifiziert") }
+        defer { _ = close(parentFD) }
+        var parentBefore = stat()
+        guard fstat(parentFD, &parentBefore) == 0 else { throw archiveError("Archivordner nicht verifiziert") }
+        let fd = name.withCString { openat(parentFD, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+        guard fd >= 0 else { throw archiveError("Archivindex nicht verifiziert") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var before = stat()
+        guard fstat(fd, &before) == 0, (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              before.st_nlink == 1, before.st_size > 0, before.st_size <= maximumBytes else {
+            throw archiveError("Archivindex ungültig oder zu groß")
+        }
+        let size = Int(before.st_size)
+        var bytes = Data()
+        while bytes.count < size {
+            guard let chunk = try handle.read(upToCount: min(size - bytes.count, 64 * 1024)), !chunk.isEmpty else {
+                throw archiveError("Archivindex unvollständig")
+            }
+            bytes.append(chunk)
+        }
+        let extra = try handle.read(upToCount: 1)
+        var after = stat(), path = stat(), parentAfter = stat()
+        guard extra?.isEmpty ?? true,
+              fstat(fd, &after) == 0,
+              name.withCString({ fstatat(parentFD, $0, &path, AT_SYMLINK_NOFOLLOW) }) == 0,
+              parent.path.withCString({ lstat($0, &parentAfter) }) == 0,
+              (parentAfter.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              parentBefore.st_dev == parentAfter.st_dev, parentBefore.st_ino == parentAfter.st_ino,
+              sameInventoryFile(before, after), sameInventoryFile(after, path) else {
+            throw archiveError("Archivindex während der Inventur geändert")
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let envelope = try decoder.decode(RideArchiveEnvelope.self, from: bytes)
+        guard envelope.schemaVersion == 1, envelope.entries.count <= maximumEntries,
+              envelope.entries.allSatisfy(\.isValid),
+              Set(envelope.entries.map(\.rideID)).count == envelope.entries.count,
+              Set(envelope.entries.map(\.gpxFileName)).count == envelope.entries.count else {
+            throw archiveError("Ungültige Fahrtenhistorie")
+        }
+        return envelope.entries.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    private static func sameInventoryFile(_ a: stat, _ b: stat) -> Bool {
+        guard a.st_dev == b.st_dev, a.st_ino == b.st_ino, a.st_size == b.st_size,
+              a.st_nlink == 1, b.st_nlink == 1, (b.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return false }
+        #if canImport(Darwin)
+        return a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec
+            && a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
+        #else
+        return a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec
+            && a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec
+        #endif
     }
 
     @discardableResult
