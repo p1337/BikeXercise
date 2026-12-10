@@ -93,6 +93,14 @@ jobs:
             xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalInventoryDB.swift Streckenschmiede/Sources/UnifiedRideDBAccessGate.swift "Streckenschmiede/Tests/$test.swift" -lsqlite3 -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done
+      - name: Test bounded foreground archive retry and SQLite path preflight
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/ArchiveForegroundRetryPolicy.swift Streckenschmiede/Tests/ArchiveForegroundRetryPolicySelfTest.swift -o "$RUNNER_TEMP/archive-foreground-retry-tests"
+          "$RUNNER_TEMP/archive-foreground-retry-tests"
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/ArchiveRetryStorageFailurePolicy.swift Streckenschmiede/Tests/ArchiveRetryStorageFailurePolicySelfTest.swift -o "$RUNNER_TEMP/archive-retry-storage-tests"
+          "$RUNNER_TEMP/archive-retry-storage-tests"
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Tests/UnifiedRideDBStoragePathPolicySelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/ride-db-path-tests"
+          "$RUNNER_TEMP/ride-db-path-tests"
       - name: Test free beta access state model
         run: |
           xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Tests/BetaAccessSelfTest.swift -o "$RUNNER_TEMP/beta-access-tests"

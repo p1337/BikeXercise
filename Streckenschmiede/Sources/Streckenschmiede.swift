@@ -73,7 +73,9 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var isManuallyStopped = false
     private let location = CLLocationManager()
     private let sessionEngine: RideSessionEngine
-    private var archiveRetryGate = RideArchiveRetryGate()
+    private var archiveRetryPolicy = ArchiveForegroundRetryPolicy()
+    private var archiveRetryTimer: Timer?
+    private var scheduledArchiveRetryTicket: ArchiveForegroundRetryPolicy.Ticket?
     @Published private(set) var hasUnsavedSession = false
     var hasArchiveAwaitingSave: Bool { sessionEngine.snapshot?.phase == .finished }
     private let autoPause = GPSEvidenceAutoPause()
@@ -81,7 +83,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     private enum PendingAction { case newRide, explicitNewRide, recoveredRide }
     private var pendingActionAfterAuthorization: PendingAction?
     private var elapsedTimer: Timer?
-    private var applicationIsActive = true
+    private var applicationIsActive = false
     private var sensorSnapshotProvider: ((Date) -> RideSensorSnapshot)?
     private static let manualStopDateKey = "rideManualStopDate"
     private static let manualStopRideIDKey = "rideManualStopRideID"
@@ -233,6 +235,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     func setApplicationActive(_ isActive: Bool) {
         applicationIsActive = isActive
+        refreshArchiveRetryTimer()
         if isActive {
             activateDailyTracking()
         } else {
@@ -511,11 +514,24 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     @discardableResult
-    private func finishSession(now: Date = Date(), automatic: Bool = false) -> Bool {
+    private func finishSession(now: Date = Date(), automatic: Bool = false,
+                               retryTicket: ArchiveForegroundRetryPolicy.Ticket? = nil) -> Bool {
         defer { refreshPersistenceWarning() }
-        guard let owner = sessionEngine.snapshot?.rideID,
-              archiveRetryGate.begin(rideID: owner, automatic: automatic,
-                                     uptime: ProcessInfo.processInfo.systemUptime) else { return false }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let actualOwner = sessionEngine.snapshot?.rideID
+        archiveRetryPolicy.context(owner: actualOwner, pending: hasArchiveAwaitingSave,
+                                   foreground: applicationIsActive, now: uptime)
+        let trigger: ArchiveForegroundRetryPolicy.Trigger
+        if let retryTicket { trigger = .timer(retryTicket) }
+        else { trigger = automatic ? .automaticEvent : .explicitUser }
+        guard let owner = actualOwner,
+              let attempt = archiveRetryPolicy.begin(owner: owner, trigger: trigger, now: uptime) else { return false }
+        var retryOutcome: ArchiveForegroundRetryPolicy.Outcome = .unsafeOrUnclassified
+        defer {
+            archiveRetryPolicy.complete(attempt, outcome: retryOutcome,
+                pending: sessionEngine.snapshot?.rideID == owner && hasArchiveAwaitingSave,
+                now: ProcessInfo.processInfo.systemUptime)
+        }
         autoPause.reset()
         guard let completed = sessionEngine.finish(now: now), completed.phase == .finished else { return false }
         elapsedTimer?.invalidate()
@@ -525,23 +541,28 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         guard !sessionEngine.samples.isEmpty else {
             guard sessionEngine.clearPersistedSession() else {
                 status = "Leere Sitzung konnte nicht entfernt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
+                retryOutcome = archiveRetryFailure(sessionEngine.lastPersistenceUnderlyingError, owner: owner)
                 return false
             }
             sessionPhase = .finished
             status = "Keine GPS-Daten"
+            retryOutcome = .saved
             return true
         }
         do {
             exportURL = try writeDailyGPX(now: now)
             guard sessionEngine.clearPersistedSession() else {
                 status = "Fahrt archiviert; Sitzungsdatei konnte nicht entfernt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
+                retryOutcome = archiveRetryFailure(sessionEngine.lastPersistenceUnderlyingError, owner: owner)
                 return false
             }
             sessionPhase = .finished
             status = "Tagesfahrt gesichert"
+            retryOutcome = .saved
             return true
         } catch {
             status = "Fahrt konnte nicht archiviert werden; bleibt zur Wiederholung gespeichert: " + error.localizedDescription
+            retryOutcome = archiveRetryFailure(error, owner: owner)
             return false
         }
     }
@@ -615,12 +636,40 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    private func archiveRetryFailure(_ error: Error?, owner: UUID) -> ArchiveForegroundRetryPolicy.Outcome {
+        guard sessionEngine.snapshot?.rideID == owner, hasArchiveAwaitingSave,
+              ArchiveRetryStorageFailurePolicy.allowsAutomaticRetry(error),
+              sessionEngine.ownershipEvidence() == .verified([owner]) else { return .unsafeOrUnclassified }
+        return .transientStorageFailure
+    }
+
+    private func refreshArchiveRetryTimer() {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        archiveRetryPolicy.context(owner: sessionEngine.snapshot?.rideID,
+            pending: hasArchiveAwaitingSave, foreground: applicationIsActive, now: uptime)
+        let next = archiveRetryPolicy.ticket
+        guard next != scheduledArchiveRetryTicket else { return }
+        archiveRetryTimer?.invalidate()
+        archiveRetryTimer = nil
+        scheduledArchiveRetryTicket = next
+        guard let next else { return }
+        let timer = Timer(timeInterval: max(0.001, next.due - uptime), repeats: false) { [weak self] _ in
+            guard let self, self.scheduledArchiveRetryTicket == next else { return }
+            self.archiveRetryTimer = nil
+            self.scheduledArchiveRetryTicket = nil
+            _ = self.finishSession(automatic: true, retryTicket: next)
+        }
+        archiveRetryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func refreshPersistenceWarning() {
         let pending = RideArchiveRetryGate.needsWarning(
             archiveAwaitingSave: hasArchiveAwaitingSave,
             persistenceFailed: sessionEngine.lastPersistenceError != nil
         )
         if hasUnsavedSession != pending { hasUnsavedSession = pending }
+        refreshArchiveRetryTimer()
     }
 
     func persistNow() {
@@ -1216,7 +1265,7 @@ struct MainView: View {
             ride.useSensorSnapshotProvider { timestamp in
                 sensors.recordingSnapshot(at: timestamp)
             }
-            ride.activateDailyTracking()
+            ride.setApplicationActive(scenePhase == .active)
             prefetchOutdoorOSM()
         }
         .onChange(of: ride.currentLocationTimestamp) { _, _ in prefetchOutdoorOSM() }

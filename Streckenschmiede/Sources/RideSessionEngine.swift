@@ -129,7 +129,10 @@ struct RideArchiveRetryGate {
 /// LocationCore supplies measurements but never changes the state independently.
 final class RideSessionEngine {
     private(set) var snapshot: RideSessionSnapshot?
-    private(set) var lastPersistenceError: String?
+    private(set) var lastPersistenceUnderlyingError: NSError?
+    private(set) var lastPersistenceError: String? {
+        didSet { lastPersistenceUnderlyingError = nil }
+    }
 
     private let storeURL: URL
     private let encoder: JSONEncoder
@@ -181,6 +184,7 @@ final class RideSessionEngine {
             }
         } catch {
             lastPersistenceError = error.localizedDescription
+            lastPersistenceUnderlyingError = error as NSError
             return nil
         }
         let newSnapshot = RideSessionSnapshot(
@@ -372,8 +376,9 @@ final class RideSessionEngine {
         guard lastPersistenceError == nil,
               DurableRideSnapshotVerification.verify(expected: snapshot, storeURL: storeURL,
                                                      encoder: encoder, decoder: decoder) else {
-            throw NSError(domain: "BikeXercise.SessionArchive", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: lastPersistenceError ?? "Abgeschlossene Sitzung nicht dauerhaft bestätigt"])
+            var details: [String: Any] = [NSLocalizedDescriptionKey: lastPersistenceError ?? "Abgeschlossene Sitzung nicht dauerhaft bestätigt"]
+            if let cause = lastPersistenceUnderlyingError { details[NSUnderlyingErrorKey] = cause }
+            throw NSError(domain: "BikeXercise.SessionArchive", code: 2, userInfo: details)
         }
     }
 
@@ -396,6 +401,7 @@ final class RideSessionEngine {
             return true
         } catch {
             lastPersistenceError = error.localizedDescription
+            lastPersistenceUnderlyingError = error as NSError
             return false
         }
     }
@@ -433,6 +439,7 @@ final class RideSessionEngine {
             lastPersistenceError = nil
         } catch {
             lastPersistenceError = error.localizedDescription
+            lastPersistenceUnderlyingError = error as NSError
         }
     }
 
@@ -496,6 +503,7 @@ final class RideSessionEngine {
             persist(force: true, now: now)
         } catch {
             lastPersistenceError = error.localizedDescription
+            lastPersistenceUnderlyingError = error as NSError
         }
     }
 

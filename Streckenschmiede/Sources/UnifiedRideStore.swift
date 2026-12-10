@@ -30,6 +30,7 @@ enum UnifiedRideStore {
             in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("BikeXercise", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try UnifiedRideDBStoragePathPolicy.requireRealDirectory(root)
         var protected = root
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -42,10 +43,13 @@ enum UnifiedRideStore {
     }
 
     private static func withUnlockedDB<T>(_ work: (OpaquePointer) throws -> T) throws -> T {
-        let url = try directory().appendingPathComponent("rides.sqlite3")
+        let root = try directory()
+        let url = root.appendingPathComponent("rides.sqlite3")
+        _ = try UnifiedRideDBStoragePathPolicy.verify(root: root, database: url)
+        let openURL = root.resolvingSymlinksInPath().appendingPathComponent("rides.sqlite3")
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &handle,
-            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+        guard sqlite3_open_v2(openURL.path, &handle,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
             let db = handle else {
             if let handle { sqlite3_close(handle) }
             throw failure("Datenbank konnte nicht geöffnet werden")
@@ -123,7 +127,9 @@ enum UnifiedRideStore {
                 throw failure("Anwendungsdatenverzeichnis nicht verfügbar")
             }
             let root = support.appendingPathComponent("BikeXercise", isDirectory: true)
-            return try HealthOriginalInventoryDB.pending(at: root.appendingPathComponent("rides.sqlite3"))
+            let url = root.appendingPathComponent("rides.sqlite3")
+            _ = try UnifiedRideDBStoragePathPolicy.verify(root: root, database: url)
+            return try HealthOriginalInventoryDB.pending(at: url)
         }
     }
 
