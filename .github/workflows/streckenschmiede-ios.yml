@@ -381,6 +381,10 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/SelectedRideReplaySource.swift Streckenschmiede/Tests/SelectedRideReplaySourceSelfTest.swift -o "$RUNNER_TEMP/selected-replay-tests"
           "$RUNNER_TEMP/selected-replay-tests"
+      - name: Test immutable selected history revision
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/SelectedRideReplaySource.swift Streckenschmiede/Sources/SelectedRideReplaySnapshot.swift Streckenschmiede/Tests/SelectedRideReplaySnapshotSelfTest.swift -o "$RUNNER_TEMP/selected-replay-revision-tests"
+          "$RUNNER_TEMP/selected-replay-revision-tests"
       - name: Test time-coupled and distance-driven ride video playback
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideVideoPlaybackCore.swift Streckenschmiede/Tests/RideVideoPlaybackCoreSelfTest.swift -o "$RUNNER_TEMP/ride-video-playback-tests"

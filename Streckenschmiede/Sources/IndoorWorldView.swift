@@ -11,12 +11,19 @@ struct IndoorWorldView: View {
     @ObservedObject var sensors: SensorHub
     @Environment(\.scenePhase) private var scenePhase
     var initialRouteURL: URL? = nil
+    var initialRouteSnapshot: SelectedRideReplaySnapshot? = nil
     var recordedVideo: RecordedVideoTrainingSelection? = nil
     var libraryRouteID: String? = nil
     @State private var libraryTraining = LibraryTrainingRecorder()
     @State private var trainingLastTick: Double = 0
     @State private var trainingDistanceOrigin: Double = 0
     @State private var initialRouteLoaded = false
+    @State private var activeReplaySnapshot: SelectedRideReplaySnapshot?
+
+    private var activeLibraryRouteID: String? {
+        // A newly imported route must not inherit the historical source identity.
+        initialRouteSnapshot == nil ? libraryRouteID : activeReplaySnapshot?.source.recordID
+    }
     @State private var realVideoCourse: RealVideoDistanceCourse?
     @State private var holdsVideoAccess = false
     @State private var videoSeekInFlight = false
@@ -544,7 +551,7 @@ struct IndoorWorldView: View {
                     if !demo {
                         trainingDistanceOrigin = accumulated
                         trainingLastTick = ProcessInfo.processInfo.systemUptime
-                        libraryTraining.begin(routeID: libraryRouteID ?? recordedVideo.map { "local-" + $0.entry.rideID.uuidString },
+                        libraryTraining.begin(routeID: activeLibraryRouteID ?? recordedVideo.map { "local-" + $0.entry.rideID.uuidString },
                             title: mode.rawValue, mode: mode == .video ? "Video" : "Indoor")
                     }
                     running = true
@@ -605,7 +612,11 @@ struct IndoorWorldView: View {
             } catch { message = error.localizedDescription }
         }
         .onAppear {
-            if let initialRouteURL, !initialRouteLoaded {
+            if !initialRouteLoaded, let snapshot = initialRouteSnapshot {
+                initialRouteLoaded = true
+                activeReplaySnapshot = snapshot
+                installIndoorRoute(snapshot.document)
+            } else if let initialRouteURL, !initialRouteLoaded {
                 initialRouteLoaded = true
                 do { try loadIndoorRoute(initialRouteURL) }
                 catch { message = error.localizedDescription; routeError = true }
@@ -907,6 +918,11 @@ struct IndoorWorldView: View {
 
     private func loadIndoorRoute(_ url: URL) throws {
         let doc = try RideRouteFileLoader.loadDocument(url)
+        activeReplaySnapshot = nil
+        installIndoorRoute(doc)
+    }
+
+    private func installIndoorRoute(_ doc: GPXDocument) {
         installPhysicsElevations(doc.primaryRoutePoints)
         stopLocalRoadTasks()
         points = doc.primaryRoutePoints.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }

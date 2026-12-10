@@ -470,15 +470,17 @@ private struct SelectedRideReplayView: View {
     @ObservedObject var ride: RideTracker
     @ObservedObject var sensors: SensorHub
     let source: SelectedRideReplaySource
-    @State private var resolvedURL: URL?
-    @State private var unavailable = false
+    @State private var resolvedSnapshot: SelectedRideReplaySnapshot?
+    @State private var unavailableSource: SelectedRideReplaySource?
+    @State private var loadGeneration = UUID()
 
     var body: some View {
         Group {
-            if let resolvedURL {
+            if let snapshot = resolvedSnapshot, snapshot.source == source {
                 IndoorWorldView(mode: .route, sensors: sensors,
-                                initialRouteURL: resolvedURL, libraryRouteID: source.recordID)
-            } else if unavailable {
+                                initialRouteSnapshot: snapshot, libraryRouteID: snapshot.source.recordID)
+                    .id(snapshot.source.recordID + ":" + snapshot.revisionSHA256)
+            } else if unavailableSource == source {
                 ContentUnavailableView("Strecke nicht verfügbar", systemImage: "map",
                     description: Text("Die ausgewählte Fahrt hat keine lesbare GPS-Strecke."))
             } else {
@@ -489,24 +491,31 @@ private struct SelectedRideReplayView: View {
     }
 
     @MainActor private func resolveRoute() async {
-        guard resolvedURL == nil, !unavailable else { return }
+        guard !Task.isCancelled, resolvedSnapshot?.source != source else { return }
+        let generation = UUID()
+        loadGeneration = generation
+        unavailableSource = nil
         let selected = source
         let localURL = selected.localRideID.flatMap { id in
             ride.rideHistory.first(where: { $0.rideID == id }).flatMap { ride.historyGPXURL(for: $0) }
         }
         do {
-            let url = try await Task.detached(priority: .utility) {
+            let worker = Task.detached(priority: .utility) {
+                try Task.checkCancellation()
                 let url = try selected.resolve(local: { _ in localURL },
                                                 stored: { try UnifiedRideStore.playbackURL(id: $0) })
-                let points = try GPXParser.load(url)
-                guard points.count >= 2 else { throw SelectedRideReplaySource.Failure.unavailable }
-                return url
-            }.value
-            guard !Task.isCancelled else { return }
-            resolvedURL = url
+                return try SelectedRideReplaySnapshot.load(source: selected, url: url) { data in
+                    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                }
+            }
+            let snapshot = try await withTaskCancellationHandler(operation: {
+                try await worker.value
+            }, onCancel: { worker.cancel() })
+            guard !Task.isCancelled, loadGeneration == generation, snapshot.source == selected else { return }
+            resolvedSnapshot = snapshot
         } catch {
-            guard !Task.isCancelled else { return }
-            unavailable = true
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            unavailableSource = selected
         }
     }
 }
