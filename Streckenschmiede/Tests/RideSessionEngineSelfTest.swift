@@ -148,6 +148,28 @@ enum RideSessionEngineSelfTest {
         try validOwnerData.write(to: ownerStore, options: .atomic)
         expect(ownerEngine.clearPersistedSession(), "clear test fixture")
         expect(ownerEngine.ownershipEvidence() == .verified([]), "confirmed empty after clear")
+        let durableStore = root.appendingPathComponent("durable-finish.json")
+        let durable = RideSessionEngine(storeURL: durableStore, now: base)
+        durable.start(now: base)
+        expect(durable.append(sample(latitude: 48, timestamp: base.addingTimeInterval(1)), now: base.addingTimeInterval(1)), "durable sample")
+        durable.finish(now: base.addingTimeInterval(30))
+        try durable.requireDurableFinishedSnapshot(now: late)
+        let durableBytes = try Data(contentsOf: durableStore)
+        let otherStore = root.appendingPathComponent("other-finish.json")
+        let other = RideSessionEngine(storeURL: otherStore, now: base)
+        other.start(now: base)
+        let foreign = try Data(contentsOf: otherStore)
+        try foreign.write(to: durableStore, options: .atomic)
+        var rejected = false
+        do { try durable.requireDurableFinishedSnapshot(now: late) } catch { rejected = true }
+        expect(rejected, "foreign owner blocks archive")
+        expect(!durable.clearPersistedSession(), "foreign owner blocks clear")
+        let stillForeign = try Data(contentsOf: durableStore)
+        expect(stillForeign == foreign, "foreign snapshot preserved")
+        expect(durable.hasPendingArchive, "finished snapshot retained")
+        try durableBytes.write(to: durableStore, options: .atomic)
+        try durable.requireDurableFinishedSnapshot(now: late)
+        expect(durable.clearPersistedSession(), "valid owner can clear")
         print("RideSessionEngine self-test passed")
     }
 }

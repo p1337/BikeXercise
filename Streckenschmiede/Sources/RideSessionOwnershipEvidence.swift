@@ -42,3 +42,25 @@ enum RideSessionOwnershipEvidence: Equatable {
         return !ids.contains(rideID)
     }
 }
+
+/// The archive writer must prove that the exact current snapshot survives a
+/// roundtrip through durable storage before publishing GPX/index entries.
+/// The caller serializes snapshot changes and passes the existing date codec.
+enum DurableRideSnapshotVerification {
+    static func verify<Snapshot: Codable & Equatable>(
+        expected: Snapshot, storeURL: URL, encoder: JSONEncoder,
+        decoder: JSONDecoder, fileManager: FileManager = .default
+    ) -> Bool {
+        do {
+            let parent = try fileManager.attributesOfItem(atPath: storeURL.deletingLastPathComponent().path)
+            let attributes = try fileManager.attributesOfItem(atPath: storeURL.path)
+            guard parent[.type] as? FileAttributeType == .typeDirectory,
+                  attributes[.type] as? FileAttributeType == .typeRegular else { return false }
+            // Compare with the canonical decoded representation, not an
+            // in-memory Date that may differ at sub-millisecond precision.
+            let canonical = try decoder.decode(Snapshot.self, from: encoder.encode(expected))
+            let saved = try decoder.decode(Snapshot.self, from: Data(contentsOf: storeURL))
+            return saved == canonical
+        } catch { return false }
+    }
+}

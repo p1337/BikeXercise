@@ -828,6 +828,9 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
                 userInfo: [NSLocalizedDescriptionKey: "Keine Tagesfahrt vorhanden"]
             )
         }
+        if snapshot.phase == .finished {
+            try sessionEngine.requireDurableFinishedSnapshot(now: now)
+        }
         let gpxData = try currentRideGPXData()
         let dateFormatter = DateFormatter()
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")

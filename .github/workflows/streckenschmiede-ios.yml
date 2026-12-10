@@ -138,6 +138,8 @@ jobs:
           "$RUNNER_TEMP/ride-session-tests"
           xcrun swiftc Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Tests/RideSessionOwnershipEvidenceSelfTest.swift -o "$RUNNER_TEMP/ride-session-owner-tests"
           "$RUNNER_TEMP/ride-session-owner-tests"
+          xcrun swiftc Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Tests/DurableRideSnapshotVerificationSelfTest.swift -o "$RUNNER_TEMP/durable-ride-snapshot-tests"
+          "$RUNNER_TEMP/durable-ride-snapshot-tests"
           xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideResetUnindexedFilePolicy.swift Streckenschmiede/Tests/RideResetUnindexedFilePolicySelfTest.swift -o "$RUNNER_TEMP/ride-reset-identity-tests"
           "$RUNNER_TEMP/ride-reset-identity-tests"
       - name: Test ride sensor recording and GPX persistence

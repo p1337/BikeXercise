@@ -289,12 +289,37 @@ final class RideSessionEngine {
         })
     }
 
+    /// Finalization is retryable, but may not publish a finished archive or
+    /// discard the only copy of accepted samples after a failed session save.
+    func requireDurableFinishedSnapshot(now: Date) throws {
+        guard let snapshot, snapshot.phase == .finished, snapshot.endedAt != nil,
+              ownershipEvidence() == .verified([snapshot.rideID]) else {
+            throw NSError(domain: "BikeXercise.SessionArchive", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Abgeschlossene Sitzungsidentität unklar"])
+        }
+        if DurableRideSnapshotVerification.verify(expected: snapshot, storeURL: storeURL,
+                                                    encoder: encoder, decoder: decoder) {
+            return
+        }
+        persist(force: true, now: now)
+        guard lastPersistenceError == nil,
+              DurableRideSnapshotVerification.verify(expected: snapshot, storeURL: storeURL,
+                                                     encoder: encoder, decoder: decoder) else {
+            throw NSError(domain: "BikeXercise.SessionArchive", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: lastPersistenceError ?? "Abgeschlossene Sitzung nicht dauerhaft bestätigt"])
+        }
+    }
+
     func persistNow(now: Date = Date()) {
         persist(force: true, now: now)
     }
 
     @discardableResult
     func clearPersistedSession() -> Bool {
+        guard ownershipEvidence() == .verified(Set([snapshot?.rideID].compactMap { $0 })) else {
+            lastPersistenceError = "Sitzungsdatei gehört nicht eindeutig zur aktuellen Fahrt"
+            return false
+        }
         do {
             try RideSessionFileClearPolicy.removePersistedFile(at: storeURL)
             snapshot = nil
