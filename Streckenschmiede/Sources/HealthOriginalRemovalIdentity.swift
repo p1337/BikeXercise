@@ -5,6 +5,11 @@ import Foundation
 struct HealthOriginalRemovalIdentity: Codable, Equatable {
     let rideID: UUID
     let gpxFileName: String
+    let fingerprint: HealthOriginalGPXFingerprint?
+
+    init(rideID: UUID, gpxFileName: String, fingerprint: HealthOriginalGPXFingerprint? = nil) {
+        self.rideID = rideID; self.gpxFileName = gpxFileName; self.fingerprint = fingerprint
+    }
     var backupFileName: String {
         ".bikexercise-delete-\(rideID.uuidString.lowercased()).gpx"
     }
@@ -15,6 +20,7 @@ struct HealthOriginalRemovalIdentity: Codable, Equatable {
             && !gpxFileName.contains("..") && !gpxFileName.contains("/")
             && !gpxFileName.contains("\\") && !gpxFileName.contains("\0")
             && URL(fileURLWithPath:gpxFileName).lastPathComponent == gpxFileName
+            && (fingerprint?.isValid ?? true)
     }
 
     enum FileState: Equatable { case regular, absent, unknown }
@@ -32,6 +38,29 @@ struct HealthOriginalRemovalIdentity: Codable, Equatable {
                   e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError else { return .unknown }
             return .absent
         }
+    }
+
+    /// Recovery of a durable removal intent additionally requires proof of
+    /// the pre-removal GPX bytes. Path-only legacy intents remain pending.
+    func removalEvidence(verifiedArchiveFileNames: [UUID:String]?, documents: URL,
+                         protectedSessionIDs: Set<UUID>, sessionStateVerified: Bool,
+                         fileManager: FileManager = .default) -> HealthOriginalArchiveDeletionEvidence {
+        guard let fingerprint, fingerprint.isValid else { return .unknown }
+        let candidate = evidence(verifiedArchiveFileNames: verifiedArchiveFileNames, documents: documents,
+                                 protectedSessionIDs: protectedSessionIDs, sessionStateVerified: sessionStateVerified,
+                                 fileManager: fileManager)
+        let gpx = documents.appendingPathComponent(gpxFileName, isDirectory: false)
+        let backup = documents.appendingPathComponent(backupFileName, isDirectory: false)
+        switch candidate {
+        case .archiveAndGPXPresent:
+            guard fingerprint.kind == .present, fingerprint.matches(gpx),
+                  HealthOriginalGPXFingerprint.absent.matches(backup) else { return .unknown }
+        case .confirmedAbsentFromValidArchive:
+            guard HealthOriginalGPXFingerprint.absent.matches(gpx),
+                  HealthOriginalGPXFingerprint.absent.matches(backup) else { return .unknown }
+        case .unknown: return .unknown
+        }
+        return candidate
     }
 
     /// nil archive map means unreadable/missing archive, not zero rides.

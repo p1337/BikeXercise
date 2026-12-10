@@ -89,8 +89,8 @@ jobs:
           "$RUNNER_TEMP/health-export-coordinator-tests"
       - name: Test original ride archive storage and read-only inventory
         run: |
-          for test in HealthOriginalNativeCoreSelfTest HealthOriginalInventoryDBSelfTest HealthOriginalPendingIntentIntegritySelfTest; do
-            xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalInventoryDB.swift Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Sources/UnifiedRideDBAccessGate.swift "Streckenschmiede/Tests/$test.swift" -lsqlite3 -o "$RUNNER_TEMP/$test"
+          for test in HealthOriginalNativeCoreSelfTest HealthOriginalInventoryDBSelfTest HealthOriginalPendingIntentIntegritySelfTest BackupFingerprintSelfTest; do
+            xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalGPXFingerprint.swift Streckenschmiede/Sources/HealthOriginalRemovalRecovery.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalInventoryDB.swift Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Sources/UnifiedRideDBAccessGate.swift "Streckenschmiede/Tests/$test.swift" -lsqlite3 -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done
       - name: Test bounded foreground archive retry and SQLite path preflight
