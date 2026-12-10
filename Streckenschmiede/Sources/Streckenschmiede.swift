@@ -832,7 +832,8 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             pointCount: snapshot.samples.count,
             gpxFileName: url.lastPathComponent,
             finalizedAt: snapshot.phase == .finished ? snapshot.endedAt : nil,
-            healthSpeedEvidence: snapshot.healthSpeedEvidence
+            healthSpeedEvidence: snapshot.healthSpeedEvidence,
+            healthPauseTimeline: snapshot.healthPauseTimeline
         )
         rideHistory = try RideArchiveStore.upsert(entry)
         return url

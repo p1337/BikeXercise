@@ -67,12 +67,16 @@ jobs:
           "$RUNNER_TEMP/terrain-projection-tests"
       - name: Test raw Health export speed evidence and persistence
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Tests/HealthRideSpeedCaptureSelfTest.swift -o "$RUNNER_TEMP/health-speed-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Tests/HealthRideSpeedCaptureSelfTest.swift -o "$RUNNER_TEMP/health-speed-tests"
           "$RUNNER_TEMP/health-speed-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Tests/HealthSpeedCoverageSelfTest.swift -o "$RUNNER_TEMP/health-speed-coverage-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Tests/HealthSpeedCoverageSelfTest.swift -o "$RUNNER_TEMP/health-speed-coverage-tests"
           "$RUNNER_TEMP/health-speed-coverage-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthSpeedPersistenceSelfTest.swift -o "$RUNNER_TEMP/health-speed-persistence-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthSpeedPersistenceSelfTest.swift -o "$RUNNER_TEMP/health-speed-persistence-tests"
           "$RUNNER_TEMP/health-speed-persistence-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Tests/HealthRidePauseTimelineTest.swift -o "$RUNNER_TEMP/health-pause-timeline-tests"
+          "$RUNNER_TEMP/health-pause-timeline-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthPausePersistenceSelfTest.swift -o "$RUNNER_TEMP/health-pause-persistence-tests"
+          "$RUNNER_TEMP/health-pause-persistence-tests"
       - name: Test Health export reconciliation and durable SQLite claims
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Tests/HealthExportReconciliationSelfTest.swift -o "$RUNNER_TEMP/health-export-reconciliation-tests"
@@ -124,17 +128,17 @@ jobs:
           "$RUNNER_TEMP/indoor-road-tests"
       - name: Test ride session state and recovery
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Tests/RideSessionEngineSelfTest.swift -o "$RUNNER_TEMP/ride-session-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Tests/RideSessionEngineSelfTest.swift -o "$RUNNER_TEMP/ride-session-tests"
           "$RUNNER_TEMP/ride-session-tests"
       - name: Test ride sensor recording and GPX persistence
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/ride-sensor-recording-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/ride-sensor-recording-tests"
           "$RUNNER_TEMP/ride-sensor-recording-tests"
       - name: Test robust GPS grade estimation
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideGradeEstimator.swift Streckenschmiede/Tests/RideGradeEstimatorSelfTest.swift -o "$RUNNER_TEMP/ride-grade-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideGradeEstimator.swift Streckenschmiede/Tests/RideGradeEstimatorSelfTest.swift -o "$RUNNER_TEMP/ride-grade-tests"
           "$RUNNER_TEMP/ride-grade-tests"
       - name: Test robust GPX 1.0 and 1.1 import and export
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
@@ -197,12 +201,12 @@ jobs:
           "$RUNNER_TEMP/daily-ride-tests"
       - name: Test persistent ride history and separate same-day rides
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveSelfTest.swift -o "$RUNNER_TEMP/ride-archive-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveSelfTest.swift -o "$RUNNER_TEMP/ride-archive-tests"
           "$RUNNER_TEMP/ride-archive-tests"
       - name: Test ride statistics, periods, buckets and records
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideStatisticsCore.swift Streckenschmiede/Tests/RideStatisticsCoreSelfTest.swift -o "$RUNNER_TEMP/ride-statistics-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideStatisticsCore.swift Streckenschmiede/Tests/RideStatisticsCoreSelfTest.swift -o "$RUNNER_TEMP/ride-statistics-tests"
           "$RUNNER_TEMP/ride-statistics-tests"
       - name: Test persistent bike profiles and wheel sizing
         run: |

@@ -18,6 +18,8 @@ struct RideArchiveEntry: Codable, Equatable, Identifiable {
     var finalizedAt: Date? = nil
     // Missing in legacy archives. Evidence alone never authorizes HealthKit export.
     var healthSpeedEvidence: HealthRideSpeedCapture? = nil
+    // Exact pause events, optional for old and recovery-interrupted rides.
+    var healthPauseTimeline: HealthRidePauseTimeline? = nil
 
     var id: UUID { rideID }
 

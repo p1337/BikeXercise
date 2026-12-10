@@ -76,6 +76,8 @@ struct RideSessionSnapshot: Codable, Equatable {
     var samples: [RideSample]
     // Optional for v1 snapshots written before raw evidence capture.
     var healthSpeedEvidence: HealthRideSpeedCapture? = nil
+    // Legacy snapshots intentionally retain unknown pause provenance.
+    var healthPauseTimeline: HealthRidePauseTimeline? = nil
 }
 
 /// Owns all ride state transitions, timers, metrics and the recoverable on-disk snapshot.
@@ -122,7 +124,8 @@ final class RideSessionEngine {
             ascentMeters: 0,
             descentMeters: 0,
             samples: [],
-            healthSpeedEvidence: HealthRideSpeedCapture()
+            healthSpeedEvidence: HealthRideSpeedCapture(),
+            healthPauseTimeline: HealthRidePauseTimeline(startedAt: now)
         )
         snapshot = newSnapshot
         persist(force: true, now: now)
@@ -134,6 +137,7 @@ final class RideSessionEngine {
 
     func pause(now: Date = Date()) {
         guard phase == .recording else { return }
+        snapshot?.healthPauseTimeline?.pause(at: now)
         snapshot?.healthSpeedEvidence?.closeRecordingInterval(at: now)
         advanceCurrentPhase(to: now)
         snapshot?.phase = .paused
@@ -144,6 +148,8 @@ final class RideSessionEngine {
 
     func resume(now: Date = Date()) {
         guard phase == .paused || phase == .recoveryRequired else { return }
+        if phase == .recoveryRequired { snapshot?.healthPauseTimeline?.markUnknownInterruption() }
+        else { snapshot?.healthPauseTimeline?.resume(at: now) }
         snapshot?.healthSpeedEvidence?.beginRecordingInterval()
         advanceCurrentPhase(to: now)
         snapshot?.phase = .recording
@@ -158,6 +164,7 @@ final class RideSessionEngine {
             return snapshot
         }
         if phase == .recording { snapshot?.healthSpeedEvidence?.closeRecordingInterval(at: now) }
+        snapshot?.healthPauseTimeline?.finish(at: now)
         advanceCurrentPhase(to: now)
         snapshot?.phase = .finishing
         snapshot?.latestSpeedKmh = 0
@@ -346,6 +353,7 @@ final class RideSessionEngine {
             }
             // A crash/relaunch cannot certify observation coverage in the interruption.
             loaded.healthSpeedEvidence?.markCoverageGap()
+            loaded.healthPauseTimeline?.markUnknownInterruption()
             loaded.phase = .recoveryRequired
             loaded.latestSpeedKmh = 0
             loaded.stateChangedAt = now
