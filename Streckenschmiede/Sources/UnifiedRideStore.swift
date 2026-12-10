@@ -23,6 +23,7 @@ struct LibraryRideRecord: Codable, Identifiable {
 
 enum UnifiedRideStore {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private static let accessGate = UnifiedRideDBAccessGate()
 
     static func directory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory,
@@ -37,6 +38,10 @@ enum UnifiedRideStore {
     }
 
     private static func withDB<T>(_ work: (OpaquePointer) throws -> T) throws -> T {
+        try accessGate.withConnection { try withUnlockedDB(work) }
+    }
+
+    private static func withUnlockedDB<T>(_ work: (OpaquePointer) throws -> T) throws -> T {
         let url = try directory().appendingPathComponent("rides.sqlite3")
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle,
@@ -83,6 +88,42 @@ enum UnifiedRideStore {
     static func resetHealthExportDefinitelyNotSubmitted(expected: StoredHealthExportCheckpoint) throws -> StoredHealthExportCheckpoint? {
         try withDB { db in
             try HealthExportCheckpointTable.resetDefinitelyNotSubmitted(db, expected: expected)
+        }
+    }
+
+    // Private local archival access only. No HealthKit authorization or writes.
+    // Production callers must first enforce session ownership, retention and
+    // durable archive/removal identity; do not activate from this bridge alone.
+    static func saveHealthOriginalSamples(_ record: HealthRideOriginalSamples) throws {
+        try withDB { db in try HealthOriginalSamplesChunkTable.save(db, record: record) }
+    }
+
+    static func healthOriginalSamples(rideID: UUID) throws -> HealthOriginalSamplesState {
+        try withDB { db in try HealthOriginalSamplesChunkTable.read(db, rideID: rideID) }
+    }
+
+    static func beginHealthOriginalRemoval(_ identity: HealthOriginalRemovalIdentity) throws {
+        try withDB { db in try HealthOriginalSamplesChunkTable.beginRemoval(db, identity: identity) }
+    }
+
+    static func resolveHealthOriginalRemoval(_ identity: HealthOriginalRemovalIdentity,
+                                             evidence: HealthOriginalArchiveDeletionEvidence) throws {
+        try withDB { db in try HealthOriginalSamplesChunkTable.resolveRemoval(db, identity: identity, evidence: evidence) }
+    }
+
+    static func pendingHealthOriginalRemovals() throws -> [HealthOriginalRemovalIdentity] {
+        try withDB { db in try HealthOriginalSamplesChunkTable.pendingRemovalIdentities(db) }
+    }
+
+    /// Opportunistic read-only inventory. Do not call directory(): it creates
+    /// directories and changes backup attributes, which is not read-only.
+    static func pendingHealthOriginalRemovalsReadOnly() throws -> [HealthOriginalRemovalIdentity] {
+        try accessGate.tryInventory {
+            guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+                throw failure("Anwendungsdatenverzeichnis nicht verfügbar")
+            }
+            let root = support.appendingPathComponent("BikeXercise", isDirectory: true)
+            return try HealthOriginalInventoryDB.pending(at: root.appendingPathComponent("rides.sqlite3"))
         }
     }
 
