@@ -338,6 +338,14 @@ private struct UnifiedRideCard: View {
                                     Label("Fahrtdaten und Diagramme", systemImage: "chart.xyaxis.line")
                                 }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
                             }
+                            if other.record.hasRoute,
+                               let source = SelectedRideReplaySource(recordID: other.id, localRideID: other.entry?.rideID) {
+                                NavigationLink {
+                                    SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
+                                } label: {
+                                    Label("Strecke nachfahren", systemImage: "play.circle")
+                                }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
+                            }
                             ForEach(other.clips) { clip in
                                 NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: other.id) } label: {
                                     Label(clip.fileName, systemImage: "video.fill").lineLimit(1)
@@ -390,8 +398,11 @@ private struct UnifiedRideCard: View {
                     Label("Details und Diagramme", systemImage: "chart.xyaxis.line").frame(maxWidth: .infinity, minHeight: 36)
                 }.buttonStyle(.plain).foregroundStyle(.orange)
             }
-            if let fileURL {
-                NavigationLink { IndoorWorldView(mode: .route, sensors: sensors, initialRouteURL: fileURL, libraryRouteID: item.id) } label: {
+            if r.hasRoute,
+               let source = SelectedRideReplaySource(recordID: item.id, localRideID: item.entry?.rideID) {
+                NavigationLink {
+                    SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
+                } label: {
                     Label("Strecke nachfahren", systemImage: "play.circle").frame(maxWidth: .infinity, minHeight: 42)
                 }.buttonStyle(.plain).foregroundStyle(.orange)
             }
@@ -452,6 +463,53 @@ private struct UnifiedRideCard: View {
     }
 }
 
+
+/// Resolve the selected history row again on entry. Never use a group member's
+/// cached preview URL as a fallback for a missing original.
+private struct SelectedRideReplayView: View {
+    @ObservedObject var ride: RideTracker
+    @ObservedObject var sensors: SensorHub
+    let source: SelectedRideReplaySource
+    @State private var resolvedURL: URL?
+    @State private var unavailable = false
+
+    var body: some View {
+        Group {
+            if let resolvedURL {
+                IndoorWorldView(mode: .route, sensors: sensors,
+                                initialRouteURL: resolvedURL, libraryRouteID: source.recordID)
+            } else if unavailable {
+                ContentUnavailableView("Strecke nicht verfügbar", systemImage: "map",
+                    description: Text("Die ausgewählte Fahrt hat keine lesbare GPS-Strecke."))
+            } else {
+                ProgressView("Strecke wird geladen …")
+            }
+        }
+        .task(id: source.recordID) { await resolveRoute() }
+    }
+
+    @MainActor private func resolveRoute() async {
+        guard resolvedURL == nil, !unavailable else { return }
+        let selected = source
+        let localURL = selected.localRideID.flatMap { id in
+            ride.rideHistory.first(where: { $0.rideID == id }).flatMap { ride.historyGPXURL(for: $0) }
+        }
+        do {
+            let url = try await Task.detached(priority: .utility) {
+                let url = try selected.resolve(local: { _ in localURL },
+                                                stored: { try UnifiedRideStore.playbackURL(id: $0) })
+                let points = try GPXParser.load(url)
+                guard points.count >= 2 else { throw SelectedRideReplaySource.Failure.unavailable }
+                return url
+            }.value
+            guard !Task.isCancelled else { return }
+            resolvedURL = url
+        } catch {
+            guard !Task.isCancelled else { return }
+            unavailable = true
+        }
+    }
+}
 
 private struct TrainingHistoryRow: View {
     let training: LibraryTrainingSession
