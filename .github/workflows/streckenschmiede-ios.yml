@@ -96,15 +96,19 @@ jobs:
           "$RUNNER_TEMP/camera-transport-tests"
       - name: Test watt-driven indoor acceleration and coasting
         run: |
-          xcrun swiftc Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/IndoorPowerPhysicsSelfTest.swift -o "$RUNNER_TEMP/indoor-power-tests"
+          xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/IndoorPowerPhysicsSelfTest.swift -o "$RUNNER_TEMP/indoor-power-tests"
           "$RUNNER_TEMP/indoor-power-tests"
+          xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Tests/IndoorDemoDrivetrainSelfTest.swift -o "$RUNNER_TEMP/demo-drivetrain-tests"
+          "$RUNNER_TEMP/demo-drivetrain-tests"
+          xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/IndoorDemoPowerIntegrationSelfTest.swift -o "$RUNNER_TEMP/demo-drivetrain-integration-tests"
+          "$RUNNER_TEMP/demo-drivetrain-integration-tests"
       - name: Test video motion gating and integrated travel
         run: |
-          xcrun swiftc Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Sources/IndoorVideoMotionPolicy.swift Streckenschmiede/Tests/IndoorVideoMotionSelfTest.swift -o "$RUNNER_TEMP/indoor-video-motion-tests"
+          xcrun swiftc Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Sources/IndoorVideoMotionPolicy.swift Streckenschmiede/Tests/IndoorVideoMotionSelfTest.swift -o "$RUNNER_TEMP/indoor-video-motion-tests"
           "$RUNNER_TEMP/indoor-video-motion-tests"
       - name: Test active-route elevation windows and request policy
         run: |
-          xcrun swiftc Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/RoadElevationWindowSelfTest.swift -o "$RUNNER_TEMP/road-elevation-tests"
+          xcrun swiftc Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/IndoorDemoDrivetrain.swift Streckenschmiede/Sources/IndoorPowerPhysics.swift Streckenschmiede/Tests/RoadElevationWindowSelfTest.swift -o "$RUNNER_TEMP/road-elevation-tests"
           "$RUNNER_TEMP/road-elevation-tests"
       - name: Test provider-scoped elevation backoff and endpoint normalization
         run: |

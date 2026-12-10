@@ -6,14 +6,17 @@ import Foundation
 struct IndoorPowerPhysics {
     var metersPerSecond: Double = 0
     private(set) var lastTravelMeters: Double = 0
+    private(set) var lastDemoDrivetrainOutput: IndoorDemoDrivetrain.Output?
     var massKg: Double = 90
     var rollingCoefficient: Double = 0.006
     var dragArea: Double = 0.40
     var efficiency: Double = 0.96
     var airDensity: Double = 1.225
 
-    mutating func step(watts: Double, grade: Double, seconds: Double) {
+    mutating func step(watts: Double, grade: Double, seconds: Double,
+                       demoDrivetrain: IndoorDemoDrivetrain? = nil) {
         lastTravelMeters = 0
+        lastDemoDrivetrainOutput = nil
         guard watts.isFinite, grade.isFinite, seconds.isFinite, seconds > 0,
               massKg.isFinite, massKg > 0,
               rollingCoefficient.isFinite, rollingCoefficient >= 0,
@@ -33,7 +36,15 @@ struct IndoorPowerPhysics {
             let dt = min(remaining, 0.02)
             // Low-speed regularization and finite launch force (350 N model
             // assumption); no equilibrium-speed lookup or virtual speed cap.
-            let drive = min(350, power / max(0.7, v))
+            let drive: Double
+            if let demoDrivetrain {
+                guard let output = demoDrivetrain.output(speedMetersPerSecond: v,
+                    requestedWatts: max(0, watts), efficiency: efficiency) else { return }
+                drive = output.driveForceNewtons
+            } else {
+                // Preserve the existing measured-power and unmodeled paths.
+                drive = min(350, power / max(0.7, v))
+            }
             let acceleration = (drive - gravity - rolling) / massKg
             let rawVelocity = v + acceleration * dt
             let freeVelocity = max(0, rawVelocity)
@@ -55,10 +66,12 @@ struct IndoorPowerPhysics {
         }
         metersPerSecond = v
         lastTravelMeters = travel
+        lastDemoDrivetrainOutput = demoDrivetrain?.output(speedMetersPerSecond: v,
+            requestedWatts: max(0, watts), efficiency: efficiency)
     }
 
     var kmh: Double { metersPerSecond * 3.6 }
-    mutating func reset() { metersPerSecond = 0; lastTravelMeters = 0 }
+    mutating func reset() { metersPerSecond = 0; lastTravelMeters = 0; lastDemoDrivetrainOutput = nil }
 
     /// A route/turn boundary is an actual virtual stop, not a speed limit.
     /// Keep the distance already traveled, but discard untraveled kinetic state.

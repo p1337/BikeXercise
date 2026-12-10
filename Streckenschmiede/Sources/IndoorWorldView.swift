@@ -148,6 +148,8 @@ struct IndoorWorldView: View {
     @State private var running = false
     @State private var demo = false
     @AppStorage("indoorDemoWatts") private var demoWatts = 150.0
+    @AppStorage("indoorDemoMaximumModelCadenceRPM") private var demoMaximumModelCadenceRPM = 160.0
+    @AppStorage("indoorDemoStallTorqueNm") private var demoStallTorqueNm = 100.0
     @AppStorage("indoorPhysicsMassKg") private var physicsMassKg = 90.0
     @State private var rideProfileMassKg: Double?
     @State private var rideProfileMassNote = ""
@@ -372,6 +374,15 @@ struct IndoorWorldView: View {
         return IndoorGradeProfile.grade(at: center, observations: observations)
     }
 
+    private var activeDemoDrivetrain: IndoorDemoDrivetrain? {
+        guard demo, let gearControl, let wheel = rideWheelCircumferenceMeters,
+              wheel.isFinite, wheel > 0, gearControl.ratio.isFinite, gearControl.ratio > 0,
+              (100...220).contains(demoMaximumModelCadenceRPM),
+              (20...180).contains(demoStallTorqueNm) else { return nil }
+        return IndoorDemoDrivetrain(wheelCircumferenceMeters: wheel, ratio: gearControl.ratio,
+            stallTorqueNm: demoStallTorqueNm, maximumModelCadenceRPM: demoMaximumModelCadenceRPM)
+    }
+
     private func advancePowerPhysics(now: Date, dt: Double) -> (meters: Double, grade: Double?) {
         guard fullscreen, running, !routing, !roadRecoveryPending else { return (0, nil) }
         if mode == .free && !guided && points.count < 2 {
@@ -391,7 +402,7 @@ struct IndoorWorldView: View {
         // The bike safely coasts without applied power until a fresh sample arrives.
         let gradeUsed = routeGrade
         powerPhysics.step(watts: demo ? demoWatts : (currentPowerWatts ?? 0),
-                          grade: gradeUsed ?? 0, seconds: dt)
+                          grade: gradeUsed ?? 0, seconds: dt, demoDrivetrain: activeDemoDrivetrain)
         return (powerPhysics.lastTravelMeters, gradeUsed)
     }
     private var canStartRide: Bool {
@@ -473,6 +484,15 @@ struct IndoorWorldView: View {
                         Slider(value: $physicsCrr, in: 0.002...0.020, step: 0.001)
                         Text(String(format: "Luftwiderstandsfläche CdA: %.2f m²", physicsCdA))
                         Slider(value: $physicsCdA, in: 0.20...0.80, step: 0.01)
+                        Text("Demo-Antrieb (Modell, keine Messung)").font(.subheadline.bold())
+                        Text(String(format: "Maximale Modellkadenz: %.0f rpm", demoMaximumModelCadenceRPM))
+                        Slider(value: $demoMaximumModelCadenceRPM, in: 100...220, step: 5)
+                            .disabled(running)
+                        Text(String(format: "Modell-Anfahrmoment: %.0f Nm", demoStallTorqueNm))
+                        Slider(value: $demoStallTorqueNm, in: 20...180, step: 5)
+                            .disabled(running)
+                        Text("Nur im Demomodus. Anfahrmoment und lineare Kadenzgrenze sind veränderbare Modellannahmen, keine gemessenen Leistungsgrenzen. Die Wattvorgabe ist die gewünschte Leistung; die Modellleistung kann geringer sein. Im Freilauf bleibt die Geschwindigkeit dynamisch. Ohne bekannten Radumfang bleibt das Basismodell aktiv.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Text("Ohne Höhenprofil wird die Ebene simuliert. Standardwerte sind Modellannahmen.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -1156,7 +1176,7 @@ struct IndoorWorldView: View {
                                     Text(message).font(.caption2.bold()).foregroundStyle(.orange)
                                 }
                                 if demo {
-                                    Text("MANUELL · \(Int(demoWatts.rounded())) W")
+                                    Text("VORGABE · \(Int(demoWatts.rounded())) W")
                                         .font(.headline.monospacedDigit()).foregroundStyle(.orange)
                                     if sensors.recordingSnapshot(at: Date()).powerWatts != nil {
                                         Button("Sensordaten verwenden") {
@@ -2783,13 +2803,22 @@ struct IndoorWorldView: View {
     }
 
     private var demoGearCaption: String {
-        guard running, let gearControl,
-              let rpm = IndoorGearKinematics.coupledCadenceRPM(speedKph: speed,
-                  wheelCircumferenceMeters: rideWheelCircumferenceMeters,
-                  ratio: gearControl.ratio, demoPowerWatts: demoWatts) else {
-            return "Demo · Modell-Trittfrequenz —"
+        guard running else { return "Demo · Modell-Trittfrequenz —" }
+        guard let model = activeDemoDrivetrain,
+              let output = model.output(speedMetersPerSecond: powerPhysics.metersPerSecond,
+                  requestedWatts: demoWatts, efficiency: powerPhysics.efficiency) else {
+            return "Demo · Basismodell · Kadenz unbekannt"
         }
-        return String(format: "Demo · %.0f rpm bei Kraftschluss", rpm)
+        if let rpm = output.coupledCadenceRPM {
+            return String(format: "Modell · %.0f rpm · %.0f W", rpm, output.deliveredCrankPowerWatts)
+        }
+        if output.driveForceNewtons > 0 {
+            return "Modell · Anfahren · 0 W"
+        }
+        if output.requiredCadenceRPM >= model.maximumModelCadenceRPM && demoWatts > 0 {
+            return String(format: "Freilauf · benötigt %.0f rpm · höher schalten", output.requiredCadenceRPM)
+        }
+        return "Freilauf · keine Antriebsleistung"
     }
 
     private var cassetteControl: some View {
