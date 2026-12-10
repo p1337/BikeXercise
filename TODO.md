@@ -298,6 +298,8 @@ Technische Schritte in ausführbarer Reihenfolge: (1) ungewollten Demo-Wechsel v
 
 ## P0 · BX-001 – Indoor-Tasten und Feedback [~]
 
+**P0 · 10.12.2026, 05:45 MEZ · Richtungssteuerkreuz kompakter (BX-001/T01):** Laut Roberts iPhone-Screenshot nur die vier Manövertasten (links, rechts, geradeaus, umdrehen) etwas enger gruppieren und ihre Pfeilsymbole etwas größer zeichnen. Raute und Positionen der Richtungen beibehalten; Zoom, Watt, Kassetten-Joystick, Fahrermarker und die Klick-, Touch- und Haptiklogik unverändert lassen. Richtwert: sichtbare Symbole etwa 10–15 % größer und Abstände moderat verkleinert, keine Überschneidungen; Trefferflächen mindestens 44 pt. Nicht mit dem Navigationspfeil auf der Karte verwechseln. Abnahme: Hochformat wie im Screenshot, dazu Querformat mit kleiner Minimap und schmales Display prüfen. Alle vier Manöver einzeln erreichbar, keine Nachbartaste oder Karte verdeckt. Im bestehenden stündlichen Lauf implementieren; vor geprüftem Release keine Nutzerabnahme.
+
 Code-Folgekorrektur: gemeinsame Eingabehaptik für Steuerbuttons und Click, auch Zoom-Grenzwerte, Leistung über bestehenden separaten Pfad; bestätigte Kehrtwende mit eigenem Manöverfeedback nach vorhandener Rückweggeometrie. Andere App-Bedienelemente und reale Geräteabnahme offen. Doppelkehrtwendenursache nach Video prüfen.
 
 **P0 Robert 08.12.2026 16:24:** Jeder Indoor-Steuerbutton (Touch, Click-Controller, auch unveränderte Grenzwerte) löst genau ein unmittelbares Eingabe-Haptikfeedback aus; jede ausgeführte manuelle oder automatische Kehrtwende zusätzlich ein eigenes deutliches Manöverfeedback, nicht pro Frame und nicht bei abgelehnter Wende. Pause, Zoom, Watt, Abbiegen und Umfahrung einbeziehen; iPhone-Hardwaretest.
