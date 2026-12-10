@@ -49,6 +49,27 @@ import SQLite3
         try Data(repeating: 0, count: 100).write(to: corrupt)
         fails("invalid SQLite header refused") { _ = try HealthOriginalInventoryDB.pending(at: corrupt) }
         check(try Data(contentsOf: corrupt).count == 100, "corrupt bytes unchanged")
+        try fm.removeItem(at: sidecar)
+        let hard = root.appendingPathComponent("hard.sqlite3")
+        try fm.linkItem(at: valid, to: hard)
+        fails("hard-linked database refused") { _ = try HealthOriginalInventoryDB.pending(at: hard) }
+        fails("original with multiple links refused") { _ = try HealthOriginalInventoryDB.pending(at: valid) }
+        check(try Data(contentsOf: valid) == validData, "hardlink target unchanged")
+        try fm.removeItem(at: hard)
+        let realParent = root.appendingPathComponent("real", isDirectory: true)
+        let realChild = realParent.appendingPathComponent("child", isDirectory: true)
+        try fm.createDirectory(at: realChild, withIntermediateDirectories: true)
+        let realDB = realChild.appendingPathComponent("valid.sqlite3")
+        let childID = try create(realDB, wal: false)
+        let parentAlias = root.appendingPathComponent("ancestorAlias", isDirectory: true)
+        try fm.createSymbolicLink(at: parentAlias, withDestinationURL: realParent)
+        let indirect = parentAlias.appendingPathComponent("child/valid.sqlite3")
+        let before = try Data(contentsOf: realDB)
+        check(try HealthOriginalInventoryDB.pending(at: indirect) == [childID], "real ancestor alias resolved")
+        let rootAlias = root.appendingPathComponent("rootAlias", isDirectory: true)
+        try fm.createSymbolicLink(at: rootAlias, withDestinationURL: realChild)
+        fails("symlink database directory refused") { _ = try HealthOriginalInventoryDB.pending(at: rootAlias.appendingPathComponent("valid.sqlite3")) }
+        check(try Data(contentsOf: realDB) == before && fm.contentsOfDirectory(atPath: realChild.path) == ["valid.sqlite3"], "canonical inventory left bytes and directory unchanged")
         print("\(n)/\(n) read-only database path guard assertions passed (real SQLite)")
     }
 }
