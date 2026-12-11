@@ -191,8 +191,7 @@ struct IndoorWorldView: View {
     @State private var rideGearRatios: [Double] = []
     @State private var rideWheelCircumferenceMeters: Double?
     @State private var roadTrainerSession: UUID?
-    @State private var roadTrainerStartIntent: UUID?
-    @State private var roadTrainerStartDeadline: TimeInterval?
+    @State private var roadTrainerStartIntent = IndoorTrainerStartIntent()
     @State private var roadTrainerLastMotionUptime: TimeInterval?
     @State private var roadTrainerLimitNote = ""
     @State private var gearHUD: String?
@@ -505,26 +504,42 @@ struct IndoorWorldView: View {
                         Button { changeRidePower(by: 25) } label: { Image(systemName: "plus.circle").font(.title2) }
                     }.buttonStyle(.plain)
                     Slider(value: $demoWatts, in: 0...1000, step: 25)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Leistung und Messwerte kommen von deinen Sensoren.")
+                        Text(sensors.trainerDeviceID == nil
+                             ? "D100 noch nicht für die Steuerung verbunden. Beim Start wird auf die Verbindung gewartet."
+                             : "Trainer: " + (sensors.trainerName ?? "D100"))
+                        Text("Fehlende Messwerte werden als fehlend angezeigt. Das Tempo auf der Karte wird aus deiner gemessenen Leistung berechnet.")
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
                 DisclosureGroup("Fahrphysik") {
                     VStack(alignment: .leading) {
-                        Text("Gesamtgewicht ohne vollständige Profile: \(Int(physicsMassKg)) kg")
-                        Text("Fahrer + aktives Fahrrad + Gepäck haben beim Start Vorrang. Fehlt nur das Radgewicht, werden 10 kg als Annahme verwendet. Bei ungültigem Profil oder fehlender Fahrermasse gilt das Modellgewicht.").font(.caption)
-                        Slider(value: $physicsMassKg, in: 35...250, step: 1)
-                        Text(String(format: "Rollwiderstand Crr: %.3f", physicsCrr))
+                        if let mass = rideProfileMassKg {
+                            Text(String(format: "Gesamtgewicht aus deinen Profilen: %.1f kg", mass))
+                            Text(rideProfileMassNote).font(.caption)
+                        } else {
+                            Text("Fahrergewicht im Profil nicht verfügbar.")
+                            Text(String(format: "Virtuelle Fahrphysik: %.0f kg Modellgewicht, kein gemessener Körperwert.", physicsMassKg))
+                                .font(.caption).foregroundStyle(.secondary)
+                            if demo { Slider(value: $physicsMassKg, in: 35...250, step: 1) }
+                        }
+                        Text(String(format: "Rollwiderstand im Fahrmodell: %.3f", physicsCrr))
                         Slider(value: $physicsCrr, in: 0.002...0.020, step: 0.001)
-                        Text(String(format: "Luftwiderstandsfläche CdA: %.2f m²", physicsCdA))
+                        Text(String(format: "Luftwiderstandsfläche im Fahrmodell: %.2f m²", physicsCdA))
                         Slider(value: $physicsCdA, in: 0.20...0.80, step: 0.01)
-                        Text("Demo-Antrieb (Modell, keine Messung)").font(.subheadline.bold())
-                        Text(String(format: "Maximale Modellkadenz: %.0f rpm", demoMaximumModelCadenceRPM))
-                        Slider(value: $demoMaximumModelCadenceRPM, in: 100...220, step: 5)
-                            .disabled(running)
-                        Text(String(format: "Modell-Anfahrmoment: %.0f Nm", demoStallTorqueNm))
-                        Slider(value: $demoStallTorqueNm, in: 20...180, step: 5)
-                            .disabled(running)
-                        Text("Nur im Demomodus. Anfahrmoment und lineare Kadenzgrenze sind veränderbare Modellannahmen, keine gemessenen Leistungsgrenzen. Die Wattvorgabe bestimmt auch das Anfahrmoment. Unterhalb 60 rpm (bzw. der halben Modell-Maximalkadenz, falls kleiner) ist die Leistung anfahrbedingt reduziert. Die Modellleistung kann geringer als die Wattvorgabe sein. Im Freilauf bleibt die Geschwindigkeit dynamisch. Ohne bekannten Radumfang bleibt das Basismodell aktiv.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text("Ohne Höhenprofil wird die Ebene simuliert. Standardwerte sind Modellannahmen.")
+                        if demo {
+                            Text("Demo-Antrieb (Modell, keine Messung)").font(.subheadline.bold())
+                            Text(String(format: "Maximale Modellkadenz: %.0f rpm", demoMaximumModelCadenceRPM))
+                            Slider(value: $demoMaximumModelCadenceRPM, in: 100...220, step: 5)
+                                .disabled(running)
+                            Text(String(format: "Modell-Anfahrmoment: %.0f Nm", demoStallTorqueNm))
+                            Slider(value: $demoStallTorqueNm, in: 20...180, step: 5)
+                                .disabled(running)
+                            Text("Nur im Demomodus. Anfahrmoment und lineare Kadenzgrenze sind veränderbare Modellannahmen, keine gemessenen Leistungsgrenzen. Die Wattvorgabe bestimmt auch das Anfahrmoment. Unterhalb 60 rpm (bzw. der halben Modell-Maximalkadenz, falls kleiner) ist die Leistung anfahrbedingt reduziert. Die Modellleistung kann geringer als die Wattvorgabe sein. Im Freilauf bleibt die Geschwindigkeit dynamisch. Ohne bekannten Radumfang bleibt das Basismodell aktiv.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("Die virtuelle Fahrbewegung nutzt ein Fahrmodell. Ohne Höhenprofil wird die Ebene simuliert.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -554,16 +569,7 @@ struct IndoorWorldView: View {
                     let bike = try? BikeProfileStore.load()
                     configureGearSelection(bike?.activeProfile?.effectiveGearing ?? .standard)
                     rideWheelCircumferenceMeters = bike?.activeProfile?.wheelCircumferenceMeters
-                    let resolution = bike.flatMap { store in
-                        rider?.resolvedMass(bikeWeight: store.activeProfile?.bikeWeightKilograms)
-                    }
-                    rideProfileMassKg = resolution?.kilograms
-                    if let resolution {
-                        rideProfileMassNote = String(format: "%.1f kg · %@", resolution.kilograms,
-                            resolution.usesAssumedBikeWeight ? "Rad: 10 kg angenommen" : "Fahrer + Rad + Gepäck")
-                    } else {
-                        rideProfileMassNote = String(format: "%.1f kg · Modellannahme", physicsMassKg)
-                    }
+                    updateRideProfileMass(rider: rider, bike: bike)
                     powerPhysics.reset()
                     lastPowerSample = .distantPast
                     currentPowerWatts = sensors.recordingSnapshot(at: Date()).powerWatts.map(Double.init)
@@ -577,11 +583,11 @@ struct IndoorWorldView: View {
                     }
                     running = true
                     fullscreen = true
-                    if !demo, let trainer = sensors.trainerDeviceID {
-                        // This button explicitly names the D100 connection.
-                        // Wait briefly for its initial telemetry, once only.
-                        roadTrainerStartIntent = trainer
-                        roadTrainerStartDeadline = ProcessInfo.processInfo.systemUptime + 10
+                    if !demo {
+                        // The explicit ride action also covers initial trainer
+                        // selection and late telemetry. Stop/disconnect still
+                        // cancel this one-shot request permanently.
+                        roadTrainerStartIntent.request(selectedTrainer: sensors.trainerDeviceID)
                     }
                     if let p = riderPosition ?? current {
                         refreshRoadNetwork(at: p)
@@ -590,7 +596,7 @@ struct IndoorWorldView: View {
                         } else { requestPanorama(p) }
                     }
                 } label: {
-                    Label(!demo && sensors.trainerDeviceID != nil ? "Fahrt mit D100 starten" : "Fahrt starten",
+                    Label(!demo ? "Fahrt mit D100 starten" : "Demofahrt starten",
                           systemImage: "play.fill")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 }.buttonStyle(RideGlassButtonStyle())
@@ -641,6 +647,7 @@ struct IndoorWorldView: View {
             } catch { message = error.localizedDescription }
         }
         .onAppear {
+            if !fullscreen, !running { refreshRideProfileMass() }
             if !initialRouteLoaded, let snapshot = initialRouteSnapshot {
                 initialRouteLoaded = true
                 activeReplaySnapshot = snapshot
@@ -679,6 +686,7 @@ struct IndoorWorldView: View {
                 return
             }
             // A scene transition resets presentation, never the active ride.
+            if !fullscreen, !running { refreshRideProfileMass() }
             lastTickUptime = ProcessInfo.processInfo.systemUptime
             if fullscreen, mode != .video {
                 cameraHeading = nil
@@ -694,9 +702,26 @@ struct IndoorWorldView: View {
             handleIndoorClick(input)
         }
         .onReceive(sensors.indoorClickInvalidations) { _ in cancelGearInputs() }
-        .onChange(of: sensors.trainerDeviceID) { _, _ in
+        .onChange(of: sensors.trainerDeviceID) { previous, current in
+            // The explicit start action may already have read the initial
+            // selection before SwiftUI delivers this callback. Do not stop
+            // the very session that the hub has just accepted for that ID.
+            if previous == nil, current != nil, sensors.trainerDeviceID == current,
+               let session = roadTrainerSession, sensors.roadTrainerSession == session {
+                return
+            }
+            if roadTrainerSession == nil,
+               roadTrainerStartIntent.preserveOnTrainerChange(from: previous, to: current) {
+                return
+            }
             endRoadTrainerControl("Trainer gewechselt oder getrennt")
             cancelGearInputs()
+        }
+        .onChange(of: sensors.trainerTransportReady) { wasReady, isReady in
+            if wasReady, !isReady {
+                endRoadTrainerControl("Trainerverbindung unterbrochen")
+                cancelGearInputs()
+            }
         }
         .onChange(of: sensors.roadTrainerSession) { _, session in
             if roadTrainerSession != nil && session != roadTrainerSession {
@@ -747,10 +772,11 @@ struct IndoorWorldView: View {
             return
         }
         do {
+            let sample = sensors.recordingSnapshot(at: now)
             try libraryTraining.tick(active: running && !routing,
                 distance: max(0, accumulated - trainingDistanceOrigin), speed: speed,
-                heartRate: sensors.recordingSnapshot(at: now).heartRateBpm.map(Double.init),
-                cadence: sensors.cadenceRpm, power: sensors.powerWatts.map(Double.init), now: now)
+                heartRate: sample.heartRateBpm.map(Double.init),
+                cadence: sample.cadenceRpm.map(Double.init), power: sample.powerWatts.map(Double.init), now: now)
         } catch { message = "Training konnte nicht gespeichert werden: " + error.localizedDescription }
     }
 
@@ -2724,6 +2750,23 @@ struct IndoorWorldView: View {
         gearHUD = nil
     }
 
+    private func refreshRideProfileMass() {
+        // Read persisted values only; never change sensor preferences or
+        // trainer ownership while presenting the ride setup.
+        updateRideProfileMass(rider: try? RiderProfileStore.load(), bike: try? BikeProfileStore.load())
+    }
+
+    private func updateRideProfileMass(rider: RiderProfile?, bike: BikeProfileLibrary?) {
+        let resolution = rider?.resolvedMass(bikeWeight: bike?.activeProfile?.bikeWeightKilograms)
+        rideProfileMassKg = resolution?.kilograms
+        if let resolution {
+            rideProfileMassNote = String(format: "%.1f kg · %@", resolution.kilograms,
+                resolution.usesAssumedBikeWeight ? "Fahrer + Gepäck; Rad: 10 kg angenommen" : "Fahrer + Rad + Gepäck")
+        } else {
+            rideProfileMassNote = String(format: "%.1f kg · Modellannahme, Profilgewicht fehlt", physicsMassKg)
+        }
+    }
+
     private var roadTrainerRideIssue: String? {
         guard fullscreen, running, !demo, scenePhase == .active else {
             return "Für eine laufende Fahrt mit Sensordaten verfügbar"
@@ -2775,8 +2818,6 @@ struct IndoorWorldView: View {
     }
 
     private func beginRoadTrainerControl() {
-        roadTrainerStartIntent = nil
-        roadTrainerStartDeadline = nil
         guard roadTrainerRideIssue == nil, let gear = gearControl else { return }
         let simulation = sensors.roadTrainerUsesSimulation ? currentRoadTrainerSimulation() : nil
         let load = sensors.roadTrainerUsesSimulation ? nil : currentRoadTrainerLoad()
@@ -2796,20 +2837,24 @@ struct IndoorWorldView: View {
     }
 
     private func consumeRoadTrainerStartIntent() {
-        guard let trainer = roadTrainerStartIntent else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard fullscreen, running, !demo, scenePhase == .active,
-              trainer == sensors.trainerDeviceID,
-              let deadline = roadTrainerStartDeadline, now <= deadline,
-              roadTrainerSession == nil, sensors.roadTrainerSession == nil else {
-            roadTrainerStartIntent = nil
-            roadTrainerStartDeadline = nil
+        guard roadTrainerStartIntent.isPending else { return }
+        guard roadTrainerSession == nil, sensors.roadTrainerSession == nil else {
+            roadTrainerStartIntent.cancel()
             return
         }
-        guard roadTrainerRideIssue == nil, sensors.roadTrainerAvailabilityIssue == nil else { return }
+        guard roadTrainerStartIntent.consume(selectedTrainer: sensors.trainerDeviceID,
+            rideIsActive: fullscreen && running && !demo && scenePhase == .active,
+            prerequisitesReady: roadTrainerRideIssue == nil && sensors.roadTrainerAvailabilityIssue == nil) != nil else { return }
         // Consumed before requesting control. Reconnects, rejected commands,
         // pauses and later telemetry cannot re-arm this user's start action.
         beginRoadTrainerControl()
+    }
+
+    private func requestRoadTrainerControl() {
+        guard fullscreen, running, !demo, scenePhase == .active,
+              roadTrainerSession == nil, sensors.roadTrainerSession == nil else { return }
+        roadTrainerStartIntent.request(selectedTrainer: sensors.trainerDeviceID)
+        consumeRoadTrainerStartIntent()
     }
 
     private func updateRoadTrainerLoad() {
@@ -2874,8 +2919,7 @@ struct IndoorWorldView: View {
     }
 
     private func endRoadTrainerControl(_ reason: String) {
-        roadTrainerStartIntent = nil
-        roadTrainerStartDeadline = nil
+        roadTrainerStartIntent.cancel()
         roadTrainerLastMotionUptime = nil
         roadTrainerLimitNote = ""
         guard let session = roadTrainerSession else { return }
@@ -2897,7 +2941,7 @@ struct IndoorWorldView: View {
             }
             return "Trainer wird gekoppelt …"
         }
-        if roadTrainerStartIntent != nil { return "D100 wird verbunden · warte auf Daten" }
+        if roadTrainerStartIntent.isPending { return "D100-Kopplung angefordert · warte auf Verbindung/Daten" }
         if sensors.roadTrainerSession != nil { return "Trainerstopp wird bestätigt …" }
         return "Gangvorwahl · Trainer nicht gekoppelt"
     }
@@ -3224,22 +3268,25 @@ struct IndoorWorldView: View {
                 .font(.system(size: 10)).foregroundStyle(.white.opacity(0.8))
                 .frame(width: 156, height: 26).multilineTextAlignment(.center)
                 .lineLimit(2).minimumScaleFactor(0.8)
-            if !demo, sensors.trainerDeviceID != nil {
+            if !demo {
                 Button {
-                    if roadTrainerSession != nil { endRoadTrainerControl("Kopplung am Bildschirm beendet") }
-                    else { beginRoadTrainerControl() }
+                    if roadTrainerSession != nil || roadTrainerStartIntent.isPending {
+                        endRoadTrainerControl("Kopplung am Bildschirm beendet")
+                    } else { requestRoadTrainerControl() }
                 } label: {
-                    Label(roadTrainerSession == nil ? "D100 koppeln" : "Trainer stoppen",
-                          systemImage: roadTrainerSession == nil ? "link" : "stop.fill")
+                    Label(roadTrainerSession != nil ? "Trainer stoppen" :
+                            (roadTrainerStartIntent.isPending ? "Kopplung abbrechen" : "D100 koppeln"),
+                          systemImage: roadTrainerSession != nil || roadTrainerStartIntent.isPending ? "stop.fill" : "link")
                         .font(.caption.bold()).frame(width: 156).frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(roadTrainerSession == nil ? Color.orange : Color.red)
                 .modifier(RideClearGlass(shape: Capsule(), interactive: true))
-                .disabled(roadTrainerSession == nil &&
-                    (roadTrainerRideIssue != nil || sensors.roadTrainerAvailabilityIssue != nil))
+                .disabled(roadTrainerSession == nil && !roadTrainerStartIntent.isPending &&
+                    (!fullscreen || !running || scenePhase != .active || sensors.roadTrainerSession != nil))
                 if roadTrainerSession == nil {
-                    Text(roadTrainerRideIssue ?? sensors.roadTrainerAvailabilityIssue ?? sensors.roadTrainerStatus)
+                    Text(sensors.trainerDeviceID == nil ? "D100 fehlt · im Sensorbereich verbinden" :
+                            (roadTrainerRideIssue ?? sensors.roadTrainerAvailabilityIssue ?? sensors.roadTrainerStatus))
                         .font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
                         .frame(width: 156).multilineTextAlignment(.center).lineLimit(3)
                 }

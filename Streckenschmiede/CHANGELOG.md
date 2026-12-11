@@ -1,5 +1,14 @@
 # BikeXercise – Changelog
 
+## Click nach Wiederverbindung und D100-Start korrigiert
+
+- Bereits verbundene oder von iOS wiederhergestellte Click-Controller durchlaufen die nötige Diensterkennung und Tasteninitialisierung. Die Anzeige „verbunden“ wird weiterhin vom bestätigten Empfang der Tasten unterschieden. Ungültige Pakete beenden gehaltene Eingaben; gültige neue Pakete können die zugehörige Warnung wieder entfernen.
+- Ein FTMS-Trainer mit gemeinsamem Zwift-Dienst wird nicht mehr als Click ausgewertet. Konflikte zwischen gespeicherter und gemeldeter Controllerseite werden sichtbar, ohne andere Fehler zu verdecken oder die Zuordnung ungefragt zu ändern.
+- Ein einzelner eindeutig zugeordneter, steuerbereiter D100 wird auch ohne zuvor gespeicherte Trainerauswahl übernommen. Die tatsächliche Laststeuerung beginnt erst durch die Fahrt-/Kopplungsaktion und bestätigte Trainerantworten.
+- Die erste Kopplungsanfrage wartet auf Trainer und Messdaten, statt nach zehn Sekunden still zu verschwinden. Pause, Trennung, Gerätewechsel, Hintergrund und Abbruch beenden sie weiterhin. Ein verspäteter Auswahl-Callback beendet keine gerade erfolgreich gestartete eigene Session.
+- Demo-Antrieb und Modellkadenz erscheinen nur im Demomodus. Vorhandene Fahrer-/Fahrradprofile werden vor dem Start geladen; fehlende persönliche Werte bleiben ausdrücklich fehlend. Die reale Fahrt und Aufzeichnung verwenden zeitgeprüfte Sensorwerte für Leistung, Kadenz und Puls.
+- Neue Regressionen für wiederhergestellte Click-Verbindungen, ungültige Pakete, eindeutige Trainerauswahl und verspäteten Start. Reale Gerätewirkung muss am iPhone mit Click und D100 bestätigt werden.
+
 ## Puls aus Bluetooth und Apple Health; Blutsauerstoff vom Ring
 
 - Eigene Seite „Puls und Blutsauerstoff“ in Indoor, Messquellen und Fahrer-Einstellungen. Nach ausdrücklicher iOS-Lesefreigabe verfügbare Herzfrequenz- und SpO₂-Messungen aus Apple Health lesen, einschließlich dort tatsächlich vorhandener Ring-/Apple-Watch-Daten. Originalquelle und Messzeit bleiben sichtbar.

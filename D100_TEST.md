@@ -2,9 +2,9 @@
 
 ## Prüfstand
 
-Veröffentlichter Prüfbuild: **440 / 2.50.440**, Code [275b0ab](https://github.com/p1337/BikeXercise/commit/275b0ab3333e27ac6f9a58f7440665d814ca48dd).
+Letzter veröffentlichter Build: **440 / 2.50.440**. Robert hat darauf ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt. Die damalige erfolgreiche Apple-CI und Paketprüfung ist keine bestandene Geräteprüfung.
 
-**Apple-CI, Signatur, Veröffentlichung und öffentlicher Store-/Manifest-/IPA-Abruf sind bestätigt.** Vor dem Lasttest muss der installierte Build 440 auf dem iPhone geprüft sein. Die physische Geräteabnahme bleibt offen. [Build und Prüfergebnisse](https://github.com/p1337/BikeXercise/actions/runs/48770168112) · [Installation](https://p1337.github.io/BikeXercise/)
+Die nachfolgenden Schritte beschreiben den korrigierten Kandidaten mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Neuer Mindestbuild noch ausstehend.** Build 441 scheiterte am isolierten Grafiktest; dessen Importfehler ist ebenfalls im Kandidaten korrigiert. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
 
 ## Sensor montieren
 
@@ -20,11 +20,15 @@ Herstelleranleitung: [Van Rysel 8735155](https://www.decathlon.de/p/trittfrequen
 
 1. D100 einschalten und durch einige ruhige Pedalumdrehungen Messwerte erzeugen. Andere Trainingsapps, die den Trainer steuern, für diesen Test trennen.
 2. Im Indoor-Bereich unter **Fahrradsensoren und Trainer** auf **Sensoren, D100 und Clicks suchen** tippen. D100, Click und den optionalen Kadenzsensor verbinden.
-3. Beim D100 **Als Trainer steuern** wählen. Der Kadenzsensor ist eine Messquelle und wird nicht als Trainer ausgewählt.
+3. Ein einzelner eindeutig zugeordneter, steuerbereiter D100 wird automatisch als Trainer ausgewählt. Bei mehreren Geräten oder einer gespeicherten anderen Präferenz den D100 mit **Als Trainer steuern** auswählen. Der Kadenzsensor bleibt eine Messquelle.
 4. Unter **Messquellen wählen** die Leistung auf den D100 und die Kadenz auf den zusätzlichen Sensor setzen. In den Live-Sensordaten beim Treten plausible Watt und rpm prüfen.
-5. Eine freie Fahrt oder eine bekannte Route wählen. **Demomodus ausschalten.** Mit **Fahrt mit D100 starten** beginnt eine einmalige Kopplung zum ausgewählten Trainer. Falls die ersten Daten erst später als zehn Sekunden eintreffen, den sichtbaren Knopf **D100 koppeln** verwenden.
+5. Eine freie Fahrt oder eine bekannte Route wählen. **Demomodus ausschalten.** Mit **Fahrt mit D100 starten** eine einmalige Kopplung anfordern. Die Anfrage wartet auf die erste Trainerzuordnung und erforderliche Messdaten; der sichtbare Status nennt fehlende Voraussetzungen. Abbruch über **Kopplung abbrechen**. Nach Pause, Trennung, Gerätewechsel oder App-Hintergrund ist eine neue ausdrückliche Kopplung erforderlich.
 
 Ein Bluetooth-Verbindungsstatus allein bestätigt noch keine Steuerung. Erst **Gekoppelt** beziehungsweise **Last bestätigt** zeigt einen vom Trainer erfolgreich bestätigten Befehl. Die tatsächliche mechanische Reaktion wird anschließend durch den folgenden Test geprüft.
+
+## BX-027/T01/T02 – linker Click nach Wiederverbindung
+
+Nach Verbindung den Controllerstatus **Empfängt** und die letzte Taste prüfen. Links Minus und die vier Pfeile einzeln drücken; jede Taste muss am Controller erkannt werden und die zugehörige Bedienung auslösen. Nach App-Neustart und erneuter Verbindung wiederholen. „Verbunden“ allein genügt nicht. Bei einer Seitenwarnung die tatsächliche Links-/Rechtszuordnung vergleichen; keine neue Zuordnung nur aus der Reihenfolge der Geräte ableiten.
 
 ## BX-027/T04 – Gangwahl verändert die reale Last
 
@@ -36,7 +40,7 @@ Auf einem möglichst ebenen Streckenabschnitt mit niedriger Last und gleichmäß
 4. Dasselbe mit den Gangschaltern auf dem Bildschirm prüfen. Eine kurze Tretpause und anschließend Weiterfahren darf im Simulationsmodus keine neue Kopplung erfordern.
 5. **Trainer stoppen** wählen. Danach darf weder ein später Sensorwert noch eine Bluetooth-Wiederverbindung die Laststeuerung selbstständig neu starten. Eine explizite neue Fahrt-/Kopplungsaktion ist erforderlich.
 
-Rückmeldung: **„Build 440, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
+Rückmeldung mit tatsächlich installiertem neuen Build: **„Build …, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
 
 ## Verhalten und Grenzen
 

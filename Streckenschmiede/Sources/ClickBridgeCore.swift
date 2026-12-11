@@ -309,6 +309,27 @@ struct ClickSessionMachine: Sendable {
     private(set) var phase: ClickSessionPhase = .discovered
     private(set) var reason: String?
 
+    /// A restored or retrieved peripheral can already be connected without a
+    /// new didConnect callback. The adapter must first verify that this is its
+    /// current, connected peripheral; this method prepares only GATT discovery.
+    /// Subscription, initialization and the validated RideOn reply are still
+    /// required before buttons can be consumed. Repeated discovery callbacks
+    /// must never rewind a session whose initialization has already advanced.
+    @discardableResult
+    mutating func beginConnectedDiscovery() -> Bool {
+        switch phase {
+        case .discovered, .disconnected, .attention:
+            guard advance(to: .connecting) else { return false }
+            return advance(to: .discovering)
+        case .connecting:
+            return advance(to: .discovering)
+        case .discovering:
+            return true
+        case .subscribing, .initializing, .awaitingInput, .receiving:
+            return false
+        }
+    }
+
     @discardableResult
     mutating func advance(to next: ClickSessionPhase) -> Bool {
         let permitted: Bool
