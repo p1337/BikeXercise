@@ -1,5 +1,18 @@
 import Foundation
 
+// Test-module-only defaults I/O. Production policy/store and assignment removal
+// run unchanged, but never read/write the runner's actual UserDefaults domain.
+final class UserDefaults {
+    static let standard = UserDefaults()
+    private var values: [String: Any] = [:]
+    func set(_ value: Any?, forKey key: String) { values[key] = value }
+    func data(forKey key: String) -> Data? { values[key] as? Data }
+    func string(forKey key: String) -> String? { values[key] as? String }
+    func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
+    func removeObject(forKey key: String) { values.removeValue(forKey: key) }
+    func resetFixture() { values.removeAll() }
+}
+
 // Test-only radio objects. They record I/O; no FTMS command/status decision is
 // implemented here. The script inserts the actual adapter methods below.
 private struct CBUUID: Equatable {
@@ -7,7 +20,7 @@ private struct CBUUID: Equatable {
     init(string: String) { uuidString = string.uppercased() }
 }
 private enum FixtureRadioState { case poweredOn, poweredOff }
-private enum FixturePeripheralState { case connected, disconnected }
+private enum FixturePeripheralState { case connected, connecting, disconnected }
 private enum FixtureWriteType { case withResponse }
 private struct FixtureProperties: OptionSet {
     let rawValue: Int
@@ -52,14 +65,34 @@ private final class CBPeripheral {
 }
 private final class CBCentralManager {
     var state = FixtureRadioState.poweredOn
+    var allowedDisconnectIDs: Set<UUID> = []
+    var cancelledConnections: [UUID] = []
     func cancelPeripheralConnection(_ peripheral: CBPeripheral) {
-        preconditionFailure("Unexpected real-disconnect boundary in FTMS sequence fixture")
+        precondition(allowedDisconnectIDs.contains(peripheral.identifier),
+                     "Unexpected disconnect outside the fixture's selected forgotten device")
+        // Cancellation is asynchronous: record the request without fabricating
+        // a disconnect callback or changing the observed transport state.
+        cancelledConnections.append(peripheral.identifier)
     }
 }
-private struct FixtureRecord {
+private struct FixtureRecord: Equatable {
     var model: String? = "D100"
+    var services = ["FTMS"]
     var isClick = false
     var canControlFTMS = true
+    var clickSide: String?
+    var connectionState = "Verbunden"
+    var heartRateBpm: Int?
+    var cadenceRpm: Double?
+    var powerWatts: Int?
+    var pedalBalancePercent: Double?
+    var speedKmh: Double?
+    var temperatureCelsius: Double?
+    var totalEnergyKcal: Int?
+}
+private final class FixtureInvalidationSubject {
+    var sends = 0
+    func send(_ value: Void) { sends += 1 }
 }
 
 private final class SensorHubFTMSHarness {
@@ -72,6 +105,9 @@ private final class SensorHubFTMSHarness {
     var trainerProtocolDiagnostics: [String] = []
     var trainerProtocolSequence = 0
     var trainerCapabilities = FTMSTargetCapabilities()
+    var trainerName: String?
+    var trainerResistanceRange: FTMSValueRange?
+    var trainerInclinationRange: FTMSValueRange?
     var trainerPowerRange: FTMSValueRange?
     var trainerTargetResistance: Double?
     var trainerTargetPower: Int?
@@ -90,6 +126,11 @@ private final class SensorHubFTMSHarness {
     var peripherals: [UUID: CBPeripheral] = [:]
     var records: [UUID: FixtureRecord] = [:]
     var desiredConnections: Set<UUID> = []
+    var forgetPolicy = SensorForgetPolicy()
+    var pendingForgottenTrainerID: UUID?
+    var rememberedIDs: [UUID] = []
+    var preferredTrainerID: UUID?
+    var sourcePreferences = SensorSourcePreferences()
     var manuallyExcluded: Set<UUID> = []
     var bikeBindings: [UUID: Bool]?
     var ftmsControlPoints: [UUID: CBCharacteristic] = [:]
@@ -114,7 +155,21 @@ private final class SensorHubFTMSHarness {
     var fixtureCadence: Double? = 80
     var fixturePower: Int? = 100
     var clickSessions: [UUID: ClickSessionMachine] = [:]
+    var clickRegistry = ClickControllerRegistry()
+    var clickInputSessions: [UUID: UUID] = [:]
+    var indoorClickInvalidations = FixtureInvalidationSubject()
+    var clickReconnectTasks: [UUID: DispatchWorkItem] = [:]
+    var clickDeadlines: [UUID: DispatchWorkItem] = [:]
+    var nextAutoAttempt: [UUID: Date] = [:]
     var clickWriteCharacteristics: [UUID: CBCharacteristic] = [:]
+    // Presence-only cache input; metric selection/publication is outside this
+    // FTMS test. The actual finish method removes the selected cache entry.
+    var bluetoothHeartRateReadings: [UUID: Bool] = [:]
+    var fixtureClearedLiveIDs: [UUID] = []
+    var fixtureRecalculatedMetrics: [SensorMetricKind] = []
+    var fixtureHeartRateRefreshes = 0
+    var fixtureProfilePublications = 0
+    static let clickRegistryDefaultsKey = "streckenschmiede.click-controller-registry.v1"
     static let clickServices = [CBUUID(string: ClickGATT.service), CBUUID(string: ClickGATT.legacyService)]
 
     // Explicit read-only measurement inputs. The protocol/control decisions
@@ -127,13 +182,17 @@ private final class SensorHubFTMSHarness {
     func failClick(_ id: UUID, _ message: String) {
         preconditionFailure("FTMS test accidentally entered the Click callback path")
     }
-    func isTrainer(_ id: UUID) -> Bool { records[id] != nil }
     func maybeInitializeClick(_ peripheral: CBPeripheral) {
         preconditionFailure("FTMS discovery must not initialize a Click")
     }
     func publishDevices() { } // UI publication is outside the protocol sequence.
+    func persistBikeConfiguration() { fixtureProfilePublications += 1 }
+    func clearLiveValues(from id: UUID) { fixtureClearedLiveIDs.append(id) }
+    func recalculate(_ metric: SensorMetricKind) { fixtureRecalculatedMetrics.append(metric) }
+    func refreshHeartRate() { fixtureHeartRateRefreshes += 1 }
 
     init(simulation: Bool = true) {
+        UserDefaults.standard.resetFixture()
         let id = UUID()
         trainerDeviceID = id
         desiredConnections = [id]
@@ -401,17 +460,259 @@ extension SensorHubFTMSHarness {
         expect(hub.opcodes == [0x00] && !hub.roadTrainerActive,
                "timed-out terminal request cannot send delayed load")
     }
+
+    static func pendingForgetFixture(stage: Int) -> SensorHubFTMSHarness {
+        let hub = SensorHubFTMSHarness()
+        expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: true), "start actual forgetting fixture")
+        if stage >= 1 { hub.acknowledge(.requestControl, indicationFirst: false) }
+        if stage >= 2 { hub.acknowledge(.startOrResume, indicationFirst: true) }
+        if stage >= 3 {
+            hub.acknowledge(.setSimulationGrade(0), indicationFirst: false)
+            // Enter the actual command adapter with a legal nonzero target;
+            // timing/ramp arithmetic is covered by its existing core tests.
+            hub.sendRoadTrainerCommand(.setSimulationGrade(1), phase: .running, gear: 3)
+            expect(hub.trainerPendingCommand == .setSimulationGrade(1), "running SIM target is genuinely in flight")
+        }
+        hub.manager.allowedDisconnectIDs = [hub.trainerDeviceID!]
+        return hub
+    }
+
+    func addUnrelatedPeripheral() -> CBPeripheral {
+        let id = UUID(), peripheral = CBPeripheral(UUID())
+        // The identifier used by every dictionary is the actual fake peripheral's ID.
+        let unrelated = peripheral.identifier
+        peripherals[unrelated] = peripheral
+        records[unrelated] = FixtureRecord(model: "Another trainer", services: ["FTMS"],
+                                            heartRateBpm: 120, cadenceRpm: 80, powerWatts: 150)
+        desiredConnections.insert(unrelated)
+        clickInputSessions[unrelated] = id
+        return peripheral
+    }
+
+    static func forgettingWhileProcedurePending() {
+        for stage in 0..<4 {
+            for indicationFirst in [false, true] {
+                let hub = pendingForgetFixture(stage: stage)
+                let device = hub.device, id = device.identifier, point = hub.controlPoint
+                let other = hub.addUnrelatedPeripheral(), otherRecord = hub.records[other.identifier]
+                let pending = hub.trainerPendingCommand!, token = hub.trainerPendingToken
+                let before = device.writes
+                hub.rememberedIDs = [id, other.identifier]
+                hub.preferredTrainerID = id
+                hub.bikeBindings = [id: true, other.identifier: true]
+                hub.sourcePreferences.setPreferredDeviceID(id, for: .power)
+                hub.sourcePreferences.setPreferredDeviceID(other.identifier, for: .cadence)
+                SensorSourcePreferenceStore.save(hub.sourcePreferences)
+                UserDefaults.standard.set(id.uuidString, forKey: "sensorPreferredTrainerID")
+                let reconnect = DispatchWorkItem {}, deadline = DispatchWorkItem {}
+                hub.clickReconnectTasks[id] = reconnect
+                hub.clickDeadlines[id] = deadline
+                hub.nextAutoAttempt[id] = Date()
+
+                hub.forgetDevice(id)
+                expect(hub.forgetPolicy.isForgotten(id) && SensorForgetStore.load().isForgotten(id),
+                       "actual forget method persists exclusion before awaiting the trainer")
+                expect(hub.pendingForgottenTrainerID == id && hub.trainerDeviceID == id && hub.desiredConnections.contains(id),
+                       "existing selected connection survives only while its ordered Stop is pending")
+                expect(hub.trainerPendingCommand == pending && hub.trainerPendingToken == token && device.writes == before,
+                       "forgetting retains the original procedure and emits no concurrent command")
+                expect(hub.trainerStopGate.state == .waitingForPrevious && hub.workoutTrainerOwnership.terminalRequested,
+                       "forgetting terminates ownership and serializes behind the existing ACK")
+                expect(hub.manager.cancelledConnections.isEmpty && hub.fixtureClearedLiveIDs.isEmpty,
+                       "no disconnect or sensor cleanup before the pending command and Stop ACK")
+                expect(hub.rememberedIDs == [other.identifier] && hub.preferredTrainerID == nil && hub.bikeBindings?[id] == nil,
+                       "actual saved-assignment helper removes only the forgotten binding")
+                expect(hub.sourcePreferences.preferredDeviceID(for: .power) == nil &&
+                       SensorSourcePreferenceStore.load().preferredDeviceID(for: .power) == nil &&
+                       hub.sourcePreferences.preferredDeviceID(for: .cadence) == other.identifier,
+                       "current and legacy preferred sources are cleared without removing another source")
+                expect(UserDefaults.standard.string(forKey: "sensorPreferredTrainerID") == nil,
+                       "legacy preferred trainer cannot resurrect a forgotten selection")
+                expect(reconnect.isCancelled && deadline.isCancelled && hub.nextAutoAttempt[id] == nil,
+                       "queued reconnect and Click deadline are cancelled immediately")
+                hub.sendTrainerCommand(.startOrResume)
+                hub.sendTrainerCommand(.setSimulationGrade(2))
+                expect(device.writes == before, "ordinary commands cannot bypass a forgotten device's terminal drain")
+                hub.acknowledge(pending, indicationFirst: indicationFirst)
+                expect(hub.trainerPendingCommand == .stop && device.writes == before + [Data([0x08, 0x01])],
+                       "the original ACK can dispatch only the priority Stop")
+                expect(hub.manager.cancelledConnections.isEmpty && hub.trainerDeviceID == id,
+                       "dispatching Stop is not a stop confirmation or permission to disconnect")
+                hub.acknowledge(.stop, indicationFirst: !indicationFirst)
+                expect(hub.manager.cancelledConnections == [id] && hub.trainerDeviceID == nil &&
+                       hub.pendingForgottenTrainerID == nil && !hub.desiredConnections.contains(id),
+                       "confirmed Stop finishes forgetting and requests exactly one disconnect")
+                expect(hub.trainerStopGate.state == .confirmed && hub.trainerRecovery.owner == nil &&
+                       hub.workoutTrainerOwnership.session == nil && !hub.trainerIsRunning,
+                       "confirmed Stop releases ownership without manufacturing a recovery fault")
+                expect(hub.records[id]?.connectionState == "Vergessen" && hub.fixtureClearedLiveIDs == [id] &&
+                       !hub.connectionAllowed(id), "finished device loses live data and connection eligibility")
+                expect(hub.forgetPolicy.requiresExplicitTrainerSelection,
+                       "forgetting never authorizes selecting another trainer automatically")
+                expect(hub.peripherals[other.identifier] === other && hub.records[other.identifier] == otherRecord &&
+                       hub.desiredConnections.contains(other.identifier) && other.writes.isEmpty,
+                       "another peripheral, its values and desired connection stay untouched")
+                hub.peripheral(device, didWriteValueFor: point, error: nil)
+                hub.handleTrainerResponse(.init(requestOpcode: pending.opcode, result: .success), deviceID: id)
+                hub.forgetDevice(id)
+                expect(hub.manager.cancelledConnections == [id] && device.writes == before + [Data([0x08, 0x01])],
+                       "late callbacks and repeated forget cannot restart or repeat cleanup")
+            }
+        }
+    }
+
+    static func forgettingFailureKeepsRecovery() {
+        for stage in 0..<4 {
+            for timeoutDuringStop in [false, true] {
+                let hub = pendingForgetFixture(stage: stage)
+                let device = hub.device, id = device.identifier, point = hub.controlPoint
+                let pending = hub.trainerPendingCommand!
+                hub.forgetDevice(id)
+                if timeoutDuringStop { hub.acknowledge(pending, indicationFirst: true) }
+                let before = device.writes
+                hub.trainerCommandTimeout?.perform()
+                expect(hub.trainerStopGate.state == .manualRequired && hub.trainerRecovery.owner == id,
+                       "real timeout while forgetting preserves the original unresolved physical-stop owner")
+                expect(hub.workoutTrainerOwnership.trainer == id && hub.workoutTrainerOwnership.terminalRequested,
+                       "forgetting on timeout does not release unconfirmed ownership")
+                expect(hub.manager.cancelledConnections == [id] && hub.trainerDeviceID == nil &&
+                       hub.pendingForgottenTrainerID == nil && !hub.desiredConnections.contains(id),
+                       "timeout ends app pairing and pending UI while requesting disconnect")
+                expect(hub.forgetPolicy.isForgotten(id) && hub.forgetPolicy.requiresExplicitTrainerSelection &&
+                       !hub.connectionAllowed(id), "timeout cannot reconnect or substitute a trainer")
+                hub.peripheral(device, didWriteValueFor: point, error: nil)
+                hub.handleTrainerResponse(.init(requestOpcode: pending.opcode, result: .success), deviceID: id)
+                hub.handleTrainerStatus(.stopped, deviceID: id)
+                hub.finishForgettingTrainerIfPossible()
+                expect(device.writes == before && hub.manager.cancelledConnections == [id] &&
+                       hub.trainerStopGate.state == .manualRequired && hub.trainerRecovery.owner == id,
+                       "late status/ACK and cleanup cannot turn an uncertain stop into success")
+            }
+            for result in [FTMSControlResult.operationFailed, .controlNotPermitted] {
+                let hub = pendingForgetFixture(stage: stage)
+                let device = hub.device, id = device.identifier, pending = hub.trainerPendingCommand!
+                hub.forgetDevice(id)
+                hub.acknowledge(pending, indicationFirst: false)
+                let before = device.writes
+                hub.acknowledge(.stop, indicationFirst: true, result: result)
+                expect(hub.trainerStopGate.state == .manualRequired && hub.trainerRecovery.owner == id &&
+                       hub.workoutTrainerOwnership.trainer == id, "negative Stop ACK retains unresolved physical-stop ownership")
+                expect(hub.manager.cancelledConnections == [id] && hub.trainerDeviceID == nil &&
+                       hub.pendingForgottenTrainerID == nil && !hub.desiredConnections.contains(id),
+                       "negative Stop ACK still finishes app forgetting without a successful stop claim")
+                expect(device.writes == before && !hub.roadTrainerActive && hub.forgetPolicy.requiresExplicitTrainerSelection,
+                       "rejected Stop cannot dispatch another target or authorize a replacement trainer")
+            }
+        }
+        for result in [FTMSControlResult.operationFailed, .controlNotPermitted] {
+            let hub = pendingForgetFixture(stage: 0)
+            let device = hub.device, id = device.identifier
+            hub.forgetDevice(id)
+            hub.acknowledge(.requestControl, indicationFirst: true, result: result)
+            expect(device.writes == [Data([0x00])] && hub.trainerStopGate.state == .manualRequired &&
+                   hub.trainerRecovery.owner == id, "denied Control cannot send Stop without ownership or claim it succeeded")
+            expect(hub.manager.cancelledConnections == [id] && hub.trainerDeviceID == nil &&
+                   hub.pendingForgottenTrainerID == nil, "Control denial ends app pairing without leaving a pending UI")
+        }
+    }
+
+    static func forgettingWithoutActiveControl() throws {
+        let idle = SensorHubFTMSHarness()
+        let device = idle.device, id = device.identifier, other = idle.addUnrelatedPeripheral()
+        let otherRecord = idle.records[other.identifier]
+        idle.manager.allowedDisconnectIDs = [id]
+        idle.forgetDevice(id)
+        expect(device.writes.isEmpty && idle.manager.cancelledConnections == [id] && idle.trainerDeviceID == nil,
+               "idle trainer with no control or pending command is forgotten without an invented Stop write")
+        expect(idle.trainerStopGate.state == .idle && idle.trainerRecovery.owner == nil &&
+               idle.pendingForgottenTrainerID == nil, "idle forgetting creates no fictitious stop or recovery incident")
+        expect(idle.records[other.identifier] == otherRecord && idle.desiredConnections.contains(other.identifier),
+               "idle forgetting keeps another peripheral's binding and measurements")
+
+        let sensorHub = SensorHubFTMSHarness()
+        let selectedTrainer = sensorHub.trainerDeviceID!
+        let sensor = sensorHub.addUnrelatedPeripheral(), sensorID = sensor.identifier
+        sensorHub.records[sensorID]?.services = ["Click V2"]
+        sensorHub.records[sensorID]?.canControlFTMS = false
+        sensorHub.records[sensorID]?.isClick = true
+        sensorHub.records[sensorID]?.clickSide = ClickControllerSide.left.label
+        try sensorHub.clickRegistry.assign(sensorID, to: .left)
+        try sensorHub.clickRegistry.assign(selectedTrainer, to: .right)
+        UserDefaults.standard.set(try JSONEncoder().encode(sensorHub.clickRegistry), forKey: clickRegistryDefaultsKey)
+        sensorHub.bluetoothHeartRateReadings[sensorID] = true
+        sensorHub.bluetoothHeartRateReadings[selectedTrainer] = true
+        sensorHub.manager.allowedDisconnectIDs = [sensorID]
+        sensorHub.forgetDevice(sensorID)
+        expect(sensorHub.trainerDeviceID == selectedTrainer && sensorHub.manager.cancelledConnections == [sensorID] &&
+               sensorHub.device.writes.isEmpty, "forgetting a normal sensor leaves the selected trainer untouched")
+        expect(sensorHub.clickRegistry.id(for: .left) == nil && sensorHub.clickRegistry.id(for: .right) == selectedTrainer &&
+               sensorHub.records[sensorID]?.clickSide == nil, "actual assignment cleanup removes only the forgotten Click side")
+        let registry = try JSONDecoder().decode(ClickControllerRegistry.self,
+            from: UserDefaults.standard.data(forKey: clickRegistryDefaultsKey)!)
+        expect(registry == sensorHub.clickRegistry, "legacy Click assignment is cleared through the actual persistence helper")
+        expect(sensorHub.bluetoothHeartRateReadings[sensorID] == nil &&
+               sensorHub.bluetoothHeartRateReadings[selectedTrainer] == true &&
+               sensorHub.records[sensorID]?.powerWatts == nil && sensorHub.records[sensorID]?.cadenceRpm == nil,
+               "forgotten sensor values are cleared without clearing another sensor's cache")
+        expect(!sensorHub.forgetPolicy.requiresExplicitTrainerSelection,
+               "forgetting a non-trainer does not invent a trainer-selection incident")
+    }
+
+    static func forgettingOfflineProfileTrainer() {
+        for knownTrainer in [false, true] {
+            let hub = SensorHubFTMSHarness()
+            let active = hub.device, activeID = active.identifier
+            let offlineID = UUID()
+            hub.records[activeID]?.powerWatts = 150
+            hub.records[activeID]?.cadenceRpm = 80
+            let activeRecord = hub.records[activeID]
+            hub.rememberedIDs = [activeID, offlineID]
+            hub.bikeBindings = [activeID: true, offlineID: true]
+            hub.preferredTrainerID = activeID
+            hub.sourcePreferences.setPreferredDeviceID(activeID, for: .power)
+
+            expect(hub.records[offlineID] == nil && hub.peripherals[offlineID] == nil &&
+                   !hub.isTrainer(offlineID), "offline profile binding has no live classification or transport")
+            hub.forgetDevice(offlineID, knownTrainer: knownTrainer)
+            let saved = SensorForgetStore.load()
+            expect(hub.forgetPolicy.isForgotten(offlineID) && saved.isForgotten(offlineID),
+                   "forgetting an offline profile binding persists its exclusion without discovery")
+            expect(hub.forgetPolicy.requiresExplicitTrainerSelection == knownTrainer &&
+                   saved.requiresExplicitTrainerSelection == knownTrainer,
+                   "stored trainer hint blocks automatic replacement even without a live device record")
+            expect(hub.rememberedIDs == [activeID] && hub.bikeBindings?[offlineID] == nil &&
+                   hub.bikeBindings?[activeID] == true && !hub.connectionAllowed(offlineID),
+                   "offline forgotten assignment cannot restore its automatic connection")
+            expect(hub.trainerDeviceID == activeID && hub.preferredTrainerID == activeID &&
+                   hub.peripherals[activeID] === active && hub.records[activeID] == activeRecord &&
+                   hub.desiredConnections == [activeID] &&
+                   hub.sourcePreferences.preferredDeviceID(for: .power) == activeID,
+                   "forgetting another offline binding preserves the currently selected trainer and values")
+            expect(active.writes.isEmpty && hub.manager.cancelledConnections.isEmpty &&
+                   hub.pendingForgottenTrainerID == nil && hub.trainerPendingCommand == nil,
+                   "offline forgetting neither emits a radio command nor disconnects another device")
+            expect(hub.trainerStopGate.state == .idle && hub.trainerRecovery.owner == nil &&
+                   !hub.trainerHasControl && !hub.trainerIsRunning,
+                   "offline forgetting invents neither physical stop confirmation nor a recovery incident")
+        }
+    }
 }
 
 @main
 private enum SensorHubFTMSHarnessMain {
-    static func main() {
+    static func main() throws {
         SensorHubFTMSHarness.normalStartupSequences()
         print("SensorHubFTMSHarness: all 8 normal Start/ACK/write orderings passed")
         SensorHubFTMSHarness.terminalStatusWhilePending()
         SensorHubFTMSHarness.hardFailureAndForeignCallbacks()
         SensorHubFTMSHarness.statusIngressAndDiscovery()
         SensorHubFTMSHarness.failedTerminalControlAndTimeout()
+        let originalAssertions = SensorHubFTMSHarness.assertions
+        SensorHubFTMSHarness.expect(originalAssertions == 516, "all 516 existing adapter assertions are preserved")
+        SensorHubFTMSHarness.forgettingWhileProcedurePending()
+        SensorHubFTMSHarness.forgettingFailureKeepsRecovery()
+        try SensorHubFTMSHarness.forgettingWithoutActiveControl()
+        SensorHubFTMSHarness.forgettingOfflineProfileTrainer()
         print("SensorHubFTMSHarness: \(SensorHubFTMSHarness.assertions) assertions passed against extracted production adapter methods")
     }
 }

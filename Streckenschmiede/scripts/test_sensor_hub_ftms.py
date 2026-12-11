@@ -65,6 +65,11 @@ def main() -> None:
         "private func completeRoadTrainerCommand(", "private func activateRoadTrainerSession(",
         "private func clearRoadTrainerSession(", "func stopWorkoutTrainer(",
         "func emergencyStopTrainer(", "private func applyTrainerStopAction(",
+        "func forgetDevice(", "private func forgetSavedDeviceAssignments(",
+        "private func finishForgettingTrainerIfPossible(", "private func finishForgettingDevice(",
+        "private func clearTrainerSelection(", "private func persistExclusions(",
+        "private func isTrainer(", "private func cancelClickDeadline(",
+        "private func invalidateIndoorClickInputs(",
         "private func sendTrainerCommand(", "private func handleTrainerResponse(",
         "private func handleTrainerStatus(", "private func publishConfirmedTrainerTargets(",
         "private func failTrainerCommand(", "private func clearTrainerProcedure(",
@@ -98,6 +103,7 @@ def main() -> None:
         command = [args.swiftc, *sdk_args, "-swift-version", "5",
                    str(sources / "FTMSControl.swift"), str(sources / "RoadTrainerPowerRamp.swift"),
                    str(sources / "RoadTrainerSimulation.swift"), str(sources / "ClickBridgeCore.swift"),
+                   str(sources / "SensorForgetPolicy.swift"), str(sources / "SensorSourceSelection.swift"),
                    str(fixture), "-o", str(executable)]
         subprocess.run(command, check=True, timeout=120)
         subprocess.run([str(executable)], check=True, timeout=30)

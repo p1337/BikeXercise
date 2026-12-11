@@ -274,19 +274,34 @@ private struct BikeProfileSensorsView: View {
                     if active, let device = sensors.devices.first(where: { $0.id == binding.id }) {
                         deviceRow(device)
                     } else {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(binding.name)
-                                Text(active ? "Wartet auf Verbindung" : binding.services.joined(separator: " · "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(binding.name)
+                                    Text(active ? "Wartet auf Verbindung" : binding.services.joined(separator: " · "))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(role: .destructive) { remove(binding.id) } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(RideHapticPlainButtonStyle())
+                                .accessibilityLabel("\(binding.name) aus diesem Fahrrad entfernen")
                             }
-                            Spacer()
-                            Button(role: .destructive) { remove(binding.id) } label: {
-                                Image(systemName: "trash")
+                            Button(role: .destructive) { forget(binding) } label: {
+                                Label("Gerät vergessen", systemImage: "xmark.circle")
                             }
+                            .disabled(sensors.isDeviceForgotten(binding.id) || sensors.isForgettingDevice(binding.id))
                             .buttonStyle(RideHapticPlainButtonStyle())
-                            .accessibilityLabel("\(binding.name) entfernen")
+                            .accessibilityLabel("\(binding.name) vergessen")
+                            if sensors.isForgettingDevice(binding.id) {
+                                Text("Trainer wird vor dem Vergessen angehalten")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else if sensors.isDeviceForgotten(binding.id) {
+                                Text("Automatisches Verbinden deaktiviert")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -321,7 +336,10 @@ private struct BikeProfileSensorsView: View {
             toggleConnection: { sensors.toggleConnection(device.id) },
             selectTrainer: { sensors.selectTrainer(device.id) },
             assignClick: { sensors.assignClick(device.id, to: $0) },
-            isConnectionRequested: sensors.isConnectionRequested(device.id))
+            forgetDevice: { sensors.forgetDevice(device.id) },
+            isConnectionRequested: sensors.isConnectionRequested(device.id),
+            isForgotten: sensors.isDeviceForgotten(device.id),
+            isForgetting: sensors.isForgettingDevice(device.id))
     }
 
     private func remove(_ id: UUID) {
@@ -330,6 +348,16 @@ private struct BikeProfileSensorsView: View {
         } else if var config = profile?.sensorConfiguration {
             config.remove(id)
             manager.updateSensorConfiguration(for: profileID, configuration: config)
+        }
+    }
+
+    private func forget(_ binding: BikeSensorBinding) {
+        let knownTrainer = binding.services.contains("FTMS") ||
+            profile?.sensorConfiguration?.preferredTrainerID == binding.id
+        sensors.forgetDevice(binding.id, knownTrainer: knownTrainer)
+        if var configuration = profile?.sensorConfiguration {
+            configuration.remove(binding.id)
+            manager.updateSensorConfiguration(for: profileID, configuration: configuration)
         }
     }
 }

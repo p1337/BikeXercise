@@ -1506,7 +1506,10 @@ struct MainView: View {
                         toggleConnection: { sensors.toggleConnection(device.id) },
                         selectTrainer: { sensors.selectTrainer(device.id) },
                         assignClick: { sensors.assignClick(device.id, to: $0) },
-                        isConnectionRequested: sensors.isConnectionRequested(device.id)
+                        forgetDevice: { sensors.forgetDevice(device.id) },
+                        isConnectionRequested: sensors.isConnectionRequested(device.id),
+                        isForgotten: sensors.isDeviceForgotten(device.id),
+                        isForgetting: sensors.isForgettingDevice(device.id)
                     )
                 }
             }
@@ -3687,7 +3690,10 @@ struct SensorDeviceRow: View {
     let toggleConnection: () -> Void
     let selectTrainer: () -> Void
     let assignClick: (ClickControllerSide) -> Void
+    let forgetDevice: () -> Void
     var isConnectionRequested: Bool? = nil
+    var isForgotten = false
+    var isForgetting = false
 
     private var values: String {
         var parts: [String] = []
@@ -3718,6 +3724,7 @@ struct SensorDeviceRow: View {
                 Button((isConnectionRequested ?? device.isConnected) ? "Trennen" : "Verbinden", action: toggleConnection)
                     .buttonStyle(RideGlassButtonStyle())
                     .tint((isConnectionRequested ?? device.isConnected) ? .red : .orange)
+                    .disabled(isForgetting)
             }
             Text(values)
                 .font(.caption.monospacedDigit())
@@ -3734,9 +3741,11 @@ struct SensorDeviceRow: View {
                     Button("Links") { assignClick(.left) }
                         .buttonStyle(RideGlassButtonStyle())
                         .tint(device.clickSide == ClickControllerSide.left.label ? .orange : .gray)
+                        .disabled(isForgotten || isForgetting)
                     Button("Rechts") { assignClick(.right) }
                         .buttonStyle(RideGlassButtonStyle())
                         .tint(device.clickSide == ClickControllerSide.right.label ? .orange : .gray)
+                        .disabled(isForgotten || isForgetting)
                 }
                 if let lastButton = device.clickLastButton {
                     Text("Letzte Eingabe: \(lastButton)")
@@ -3761,7 +3770,20 @@ struct SensorDeviceRow: View {
                 Button(isSelectedTrainer ? "Aktiver Trainer" : "Als Trainer steuern", action: selectTrainer)
                     .buttonStyle(RideGlassButtonStyle())
                     .tint(.orange)
-                    .disabled(isSelectedTrainer)
+                    .disabled(isSelectedTrainer || isForgotten || isForgetting)
+            }
+            Button("Gerät vergessen", role: .destructive, action: forgetDevice)
+                .buttonStyle(RideGlassButtonStyle())
+                .tint(.red)
+                .disabled(isForgotten || isForgetting)
+            if isForgetting {
+                Text("Trainer wird vor dem Vergessen angehalten")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if isForgotten {
+                Text("Automatisches Verbinden deaktiviert")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             HStack {
                 Text(device.connectionState)

@@ -60,6 +60,10 @@ jobs:
       - name: Compile native app sources before regression suite
         run: |
           xcrun --sdk iphoneos swiftc -emit-sil -whole-module-optimization -parse-as-library -swift-version 5 -D HEALTHKIT_ENABLED -module-name BikeXercise -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Streckenschmiede/Sources/*.swift -o /dev/null
+      - name: Test persistent forgotten devices and explicit trainer selection
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/SensorForgetPolicy.swift Streckenschmiede/Tests/SensorForgetPolicySelfTest.swift -o "$RUNNER_TEMP/sensor-forget-tests"
+          "$RUNNER_TEMP/sensor-forget-tests"
       - name: Test Health import cursor and retry policy
         run: |
           xcrun swiftc Streckenschmiede/Sources/HealthImportSyncPolicy.swift Streckenschmiede/Tests/HealthImportSyncPolicySelfTest.swift -o "$RUNNER_TEMP/health-import-policy-tests"

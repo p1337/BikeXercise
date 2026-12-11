@@ -155,6 +155,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var records: [UUID: SensorDeviceSnapshot] = [:]
     private var desiredConnections: Set<UUID> = []
+    private var forgetPolicy = SensorForgetStore.load()
+    // Keep only the existing transport long enough to finish its ordered Stop.
+    // This never permits reconnecting or ordinary commands for a forgotten device.
+    private var pendingForgottenTrainerID: UUID?
     private var activeBikeProfileID: UUID?
     private var bikeBindings: [UUID: BikeSensorBinding]?
     private var appliedBikeConfiguration: BikeSensorConfiguration?
@@ -164,20 +168,31 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     var canSwitchBikeProfile: Bool { !trainerIsRunning && !trainerCommandInFlight && trainerRecovery.owner == nil && workoutTrainerOwnership.session == nil }
 
     func isConnectionRequested(_ id: UUID) -> Bool {
-        desiredConnections.contains(id)
+        desiredConnections.contains(id) && !forgetPolicy.isForgotten(id)
+    }
+
+    func isDeviceForgotten(_ id: UUID) -> Bool {
+        forgetPolicy.isForgotten(id)
+    }
+
+    func isForgettingDevice(_ id: UUID) -> Bool {
+        pendingForgottenTrainerID == id
     }
 
     private func connectionAllowed(_ id: UUID) -> Bool {
-        bikeBindings != nil ? desiredConnections.contains(id) : !manuallyExcluded.contains(id)
+        if forgetPolicy.isForgotten(id) {
+            return pendingForgottenTrainerID == id && peripherals[id]?.state == .connected
+        }
+        return bikeBindings != nil ? desiredConnections.contains(id) : !manuallyExcluded.contains(id)
     }
 
     private func reconnectIDs() -> Set<UUID> {
-        if bikeBindings != nil { return desiredConnections }
-        return Set(rememberedIDs.filter { !manuallyExcluded.contains($0) })
+        if bikeBindings != nil { return forgetPolicy.eligible(desiredConnections) }
+        return forgetPolicy.eligible(Set(rememberedIDs.filter { !manuallyExcluded.contains($0) }))
     }
 
     func currentBikeSensorConfiguration() -> BikeSensorConfiguration {
-        let ids = bikeBindings.map { Set($0.keys) } ?? reconnectIDs().union(desiredConnections)
+        let ids = forgetPolicy.eligible(bikeBindings.map { Set($0.keys) } ?? reconnectIDs().union(desiredConnections))
         let bindings = ids.map { id -> BikeSensorBinding in
             let saved = bikeBindings?[id]
             let record = records[id]
@@ -211,8 +226,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if let profile { useWheelCircumference(meters: profile.wheelCircumferenceMeters) }
         let nextID = profile?.id
         if nextID == nil && activeBikeProfileID == nil { return }
-        let config = (profile?.sensorConfiguration ?? (nextID == nil
+        var config = (profile?.sensorConfiguration ?? (nextID == nil
             ? BikeSensorConfiguration() : currentBikeSensorConfiguration())).normalized()
+        for id in config.deviceIDs where forgetPolicy.isForgotten(id) { config.remove(id) }
         guard nextID != activeBikeProfileID || config != appliedBikeConfiguration else { return }
         guard trainerRecovery.owner == nil, workoutTrainerOwnership.session == nil else { return }
         guard nextID == activeBikeProfileID || canSwitchBikeProfile else { return }
@@ -259,14 +275,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         if let trainer = preferredTrainerID, trainerDeviceID != trainer,
            peripherals[trainer]?.state == .connected, records[trainer]?.canControlFTMS == true {
-            selectTrainer(trainer)
+            selectTrainer(trainer, explicit: false)
         }
         if manager?.state == .poweredOn { maintainKnownConnections() }
         publishDevices()
     }
 
     private func rememberBikeBinding(_ id: UUID) {
-        guard bikeBindings != nil, desiredConnections.contains(id) else { return }
+        guard bikeBindings != nil, desiredConnections.contains(id), !forgetPolicy.isForgotten(id) else { return }
         if bikeBindings?[id] == nil, (bikeBindings?.count ?? 0) >= 64 {
             desiredConnections.remove(id)
             if let peripheral = peripherals[id] { manager.cancelPeripheralConnection(peripheral) }
@@ -382,7 +398,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var manualScanActive = false
     private func attemptKnownConnection(_ peripheral: CBPeripheral) {
         let id = peripheral.identifier
-        guard foregroundActive, desiredConnections.contains(id), connectionAllowed(id),
+        guard foregroundActive, !forgetPolicy.isForgotten(id), desiredConnections.contains(id), connectionAllowed(id),
               manager.state == .poweredOn, peripheral.state == .disconnected,
               clickReconnectTasks[id] == nil,
               Date() >= (nextAutoAttempt[id] ?? .distantPast) else { return }
@@ -398,6 +414,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
     private var rememberedIDs: [UUID] = (UserDefaults.standard.stringArray(forKey: "sensorHistoryIDs") ?? []).compactMap(UUID.init(uuidString:))
     private func remember(_ id: UUID) {
+        guard !forgetPolicy.isForgotten(id) else { return }
         rememberedIDs.removeAll { $0 == id }
         rememberedIDs.insert(id, at: 0)
         UserDefaults.standard.set(rememberedIDs.map(\.uuidString), forKey: "sensorHistoryIDs")
@@ -564,6 +581,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func setPreferredSource(_ deviceID: UUID?, for metric: SensorMetricKind) {
+        if let deviceID, forgetPolicy.isForgotten(deviceID) { return }
         var updated = sourcePreferences
         updated.setPreferredDeviceID(deviceID, for: metric)
         sourcePreferences = updated
@@ -708,6 +726,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         metricReceiveUptimes.removeAll()
         for peripheral in peripherals.values { peripheral.delegate = nil }
         peripherals.removeAll()
+        if let id = pendingForgottenTrainerID {
+            pendingForgottenTrainerID = nil
+            desiredConnections.remove(id)
+        }
         for id in Array(records.keys) {
             records[id]?.connectionState = "Getrennt"
             records[id]?.canControlFTMS = false
@@ -771,9 +793,16 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return
         }
         for peripheral in restored {
+            if forgetPolicy.isForgotten(peripheral.identifier),
+               pendingForgottenTrainerID == peripheral.identifier {
+                // Preserve the exact existing transport until its terminal
+                // procedure completes; restoration cannot replace that channel.
+                continue
+            }
             peripheral.delegate = self
             peripherals[peripheral.identifier] = peripheral
-            guard connectionAllowed(peripheral.identifier) else {
+            guard !forgetPolicy.isForgotten(peripheral.identifier),
+                  connectionAllowed(peripheral.identifier) else {
                 central.cancelPeripheralConnection(peripheral); continue
             }
             desiredConnections.insert(peripheral.identifier)
@@ -812,6 +841,115 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                     : "\(self.devices.count) Geräte gefunden"
             }
         }
+    }
+
+    func forgetDevice(_ id: UUID, knownTrainer: Bool = false) {
+        guard !forgetPolicy.isForgotten(id), pendingForgottenTrainerID != id else { return }
+        let trainer = knownTrainer || isTrainer(id) || records[id]?.canControlFTMS == true ||
+            trainerDeviceID == id || preferredTrainerID == id || trainerRecovery.owner == id
+        let mustStop = trainerDeviceID == id &&
+            (trainerIsRunning || trainerHasControl || trainerCommandInFlight ||
+             workoutTrainerOwnership.trainer == id || trainerRecovery.owner == id)
+        if mustStop, peripherals[id]?.state == .connected {
+            pendingForgottenTrainerID = id
+        }
+        forgetPolicy.forget(id, trainer: trainer)
+        SensorForgetStore.save(forgetPolicy)
+        forgetSavedDeviceAssignments(id)
+        invalidateIndoorClickInputs()
+        clickReconnectTasks.removeValue(forKey: id)?.cancel()
+        cancelClickDeadline(id)
+        nextAutoAttempt.removeValue(forKey: id)
+        if pendingForgottenTrainerID == id {
+            emergencyStopTrainer()
+            finishForgettingTrainerIfPossible()
+            publishDevices()
+            return
+        }
+        // A disconnected trainer's recovery latch is deliberately preserved.
+        // Forgetting is never evidence that its physical stop was confirmed.
+        finishForgettingDevice(id)
+    }
+
+    private func forgetSavedDeviceAssignments(_ id: UUID) {
+        rememberedIDs.removeAll { $0 == id }
+        UserDefaults.standard.set(rememberedIDs.map(\.uuidString), forKey: "sensorHistoryIDs")
+        manuallyExcluded.insert(id)
+        persistExclusions()
+        bikeBindings?.removeValue(forKey: id)
+        var preferences = sourcePreferences
+        var legacyPreferences = SensorSourcePreferenceStore.load()
+        for metric in SensorMetricKind.allCases {
+            if preferences.preferredDeviceID(for: metric) == id {
+                preferences.setPreferredDeviceID(nil, for: metric)
+            }
+            if legacyPreferences.preferredDeviceID(for: metric) == id {
+                legacyPreferences.setPreferredDeviceID(nil, for: metric)
+            }
+        }
+        sourcePreferences = preferences
+        SensorSourcePreferenceStore.save(legacyPreferences)
+        if preferredTrainerID == id { preferredTrainerID = nil }
+        if UserDefaults.standard.string(forKey: "sensorPreferredTrainerID") == id.uuidString {
+            UserDefaults.standard.removeObject(forKey: "sensorPreferredTrainerID")
+        }
+        if let side = clickRegistry.side(for: id) { clickRegistry.remove(side) }
+        if let data = UserDefaults.standard.data(forKey: Self.clickRegistryDefaultsKey),
+           var legacyRegistry = try? JSONDecoder().decode(ClickControllerRegistry.self, from: data),
+           let side = legacyRegistry.side(for: id) {
+            legacyRegistry.remove(side)
+            if let encoded = try? JSONEncoder().encode(legacyRegistry) {
+                UserDefaults.standard.set(encoded, forKey: Self.clickRegistryDefaultsKey)
+            }
+        }
+        records[id]?.clickSide = nil
+        persistBikeConfiguration()
+    }
+
+    private func finishForgettingTrainerIfPossible() {
+        guard let id = pendingForgottenTrainerID else { return }
+        if trainerStopGate.state == .manualRequired {
+            // Remove pairing intent even when the trainer did not acknowledge.
+            // Keep the unresolved physical-stop/recovery owner; no success is invented.
+            trainerRecovery.record(id)
+            finishForgettingDevice(id)
+            return
+        }
+        guard peripherals[id]?.state == .connected else {
+            finishForgettingDevice(id)
+            return
+        }
+        guard !trainerCommandInFlight, !trainerIsRunning,
+              trainerStopGate.state == .confirmed,
+              workoutTrainerOwnership.trainer != id, trainerRecovery.owner != id else { return }
+        finishForgettingDevice(id)
+    }
+
+    private func finishForgettingDevice(_ id: UUID) {
+        if pendingForgottenTrainerID == id { pendingForgottenTrainerID = nil }
+        desiredConnections.remove(id)
+        clickReconnectTasks.removeValue(forKey: id)?.cancel()
+        cancelClickDeadline(id)
+        nextAutoAttempt.removeValue(forKey: id)
+        if trainerDeviceID == id { clearTrainerSelection(deviceID: id) }
+        if let peripheral = peripherals[id], manager?.state == .poweredOn,
+           peripheral.state == .connected || peripheral.state == .connecting {
+            manager.cancelPeripheralConnection(peripheral)
+        }
+        bluetoothHeartRateReadings.removeValue(forKey: id)
+        records[id]?.heartRateBpm = nil
+        records[id]?.cadenceRpm = nil
+        records[id]?.powerWatts = nil
+        records[id]?.pedalBalancePercent = nil
+        records[id]?.speedKmh = nil
+        records[id]?.temperatureCelsius = nil
+        records[id]?.totalEnergyKcal = nil
+        records[id]?.connectionState = "Vergessen"
+        clearLiveValues(from: id)
+        for metric in SensorMetricKind.allCases { recalculate(metric) }
+        refreshHeartRate()
+        publishDevices()
+        status = "Gerät vergessen · automatisches Verbinden deaktiviert"
     }
 
     func removeSensorAssignment(_ id: UUID) {
@@ -853,15 +991,21 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func toggleConnection(_ id: UUID) {
+        guard pendingForgottenTrainerID != id else {
+            status = "Trainer-Stopp noch nicht bestätigt"
+            return
+        }
         let alreadyRequested = desiredConnections.contains(id)
-        if alreadyRequested || (bikeBindings == nil && peripherals[id]?.state == .connected) {
+        if !forgetPolicy.isForgotten(id),
+           alreadyRequested || (bikeBindings == nil && peripherals[id]?.state == .connected) {
             removeSensorAssignment(id)
             return
         }
         guard let peripheral = peripherals[id], manager.state == .poweredOn else { return }
-        if bikeBindings == nil {
-            manuallyExcluded.remove(id); persistExclusions()
-        }
+        forgetPolicy.explicitlyConnect(id)
+        SensorForgetStore.save(forgetPolicy)
+        manuallyExcluded.remove(id)
+        persistExclusions()
         desiredConnections.insert(id)
         records[id]?.connectionState = peripheral.state == .connected ? "Verbunden" : "Verbindet"
         if records[id]?.isClick == true {
@@ -884,6 +1028,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     /// ready assigned trainer even before a preference has ever been saved.
     /// This performs no control request, start, or resistance write.
     private func reconcileTrainerSelection() {
+        guard !forgetPolicy.requiresExplicitTrainerSelection else { return }
         let ready = Set(desiredConnections.filter { readyFTMSControlPoint($0) != nil })
         let knownTrainers = Set(desiredConnections.filter { isTrainer($0) || ftmsControlPoints[$0] != nil })
         let busy = trainerCommandInFlight ||
@@ -891,10 +1036,12 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard let id = TrainerSelectionPolicy.candidate(readyDeviceIDs: ready, knownTrainerIDs: knownTrainers,
             current: trainerDeviceID, preferred: preferredTrainerID,
             recoveryOwner: trainerRecovery.owner, selectionBusy: busy) else { return }
-        selectTrainer(id)
+        selectTrainer(id, explicit: false)
     }
 
-    func selectTrainer(_ id: UUID) {
+    func selectTrainer(_ id: UUID, explicit: Bool = true) {
+        guard !forgetPolicy.isForgotten(id),
+              explicit || !forgetPolicy.requiresExplicitTrainerSelection else { return }
         if let owner = workoutTrainerOwnership.trainer,
            owner != id || trainerDeviceID != nil || trainerRecovery.owner != id {
             trainerControlStatus = "Laufende Trainingssteuerung zuerst sicher beenden"
@@ -913,11 +1060,20 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return
         }
         switch FTMSStatusSafetyPolicy.selection(isCurrent: trainerDeviceID == id, running: trainerIsRunning) {
-        case .unchanged: return
+        case .unchanged:
+            if explicit {
+                _ = forgetPolicy.explicitlySelectTrainer(id)
+                SensorForgetStore.save(forgetPolicy)
+            }
+            return
         case .blocked:
             trainerControlStatus = "Den bisherigen Trainer zuerst mit Not-Stopp anhalten"
             return
         case .select: break
+        }
+        if explicit {
+            guard forgetPolicy.explicitlySelectTrainer(id) else { return }
+            SensorForgetStore.save(forgetPolicy)
         }
         trainerAuthorizationGeneration = UUID()
         trainerCommandTimeout?.cancel()
@@ -1015,6 +1171,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         trainerIsRunning = false
         trainerHasControl = false
         trainerControlStatus = "Manueller Stopp bestätigt – Steuerung erneut anfordern"
+        finishForgettingTrainerIfPossible()
     }
 
     // Explicit recovery does not modify bindings, exclusions or preferences.
@@ -1440,6 +1597,11 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         else if advertisesClick || isClickName(peripheral.name ?? advertisedName) {
             markClick(peripheral.identifier, suggestedSide: identity?.side)
         }
+        if forgetPolicy.isForgotten(peripheral.identifier),
+           pendingForgottenTrainerID == peripheral.identifier {
+            publishDevices()
+            return
+        }
         peripherals[peripheral.identifier] = peripheral
         peripheral.delegate = self
         if reconnectIDs().contains(peripheral.identifier) {
@@ -1452,7 +1614,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard central.state == .poweredOn, peripherals[peripheral.identifier] === peripheral,
               peripheral.state == .connected else { return }
-        if !connectionAllowed(peripheral.identifier) { central.cancelPeripheralConnection(peripheral); return }
+        if forgetPolicy.isForgotten(peripheral.identifier) || !connectionAllowed(peripheral.identifier) {
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
         nextAutoAttempt.removeValue(forKey: peripheral.identifier)
         clickReconnectTasks.removeValue(forKey: peripheral.identifier)?.cancel()
         invalidateRoadFeedbackConnection(peripheral.identifier)
@@ -1536,6 +1701,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             clickSessions[peripheral.identifier] = session
             updateClickSnapshot(peripheral.identifier)
         }
+        if forgetPolicy.isForgotten(id) {
+            finishForgettingDevice(id)
+            return
+        }
         publishDevices()
         if desiredConnections.contains(peripheral.identifier), central.state == .poweredOn {
             if records[peripheral.identifier]?.isClick == true {
@@ -1553,7 +1722,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard isCurrentConnectedPeripheral(peripheral) else { return }
+        guard isCurrentConnectedPeripheral(peripheral),
+              !forgetPolicy.isForgotten(peripheral.identifier) else { return }
         if let error {
             status = "Dienste nicht lesbar: \(error.localizedDescription)"
             return
@@ -1601,7 +1771,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return
         }
         let id = peripheral.identifier
-        guard isCurrentConnectedPeripheral(peripheral),
+        guard isCurrentConnectedPeripheral(peripheral), !forgetPolicy.isForgotten(id),
               peripheral.services?.contains(where: { $0 === service }) == true else { return }
         let isClickService = Self.clickServices.contains(service.uuid)
         if isClickService && isTrainer(id) { return }
@@ -1716,6 +1886,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     ) {
         guard isCurrentConnectedPeripheral(peripheral), error == nil, let data = characteristic.value else { return }
         let id = peripheral.identifier
+        if forgetPolicy.isForgotten(id),
+           characteristic.uuid != CBUUID(string: "2AD9"),
+           characteristic.uuid != CBUUID(string: "2ADA") { return }
         let receivedAt = Date()
         do {
             switch characteristic.uuid.uuidString.uppercased() {
@@ -1873,7 +2046,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         if let assigned = clickRegistry.side(for: id) {
             records[id]?.clickSide = assigned.label
-        } else if let suggestedSide, bikeBindings == nil || desiredConnections.contains(id) {
+        } else if let suggestedSide, !forgetPolicy.isForgotten(id),
+                  bikeBindings == nil || desiredConnections.contains(id) {
             if clickRegistry.id(for: suggestedSide) == nil {
                 try? clickRegistry.assign(id, to: suggestedSide)
                 records[id]?.clickSide = suggestedSide.label
@@ -2223,6 +2397,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func sendTrainerCommand(_ command: FTMSControlCommand, priorityStop: Bool = false, workoutSession: UUID? = nil) {
+        if let id = trainerDeviceID, forgetPolicy.isForgotten(id),
+           !(priorityStop && command == .stop) { return }
         if let owner = workoutTrainerOwnership.session, !priorityStop, workoutSession != owner { return }
         guard (priorityStop && command == .stop && trainerStopGate.state == .waitingForStop) ||
             trainerStopGate.permitsOrdinaryCommands ||
@@ -2325,6 +2501,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             }
             completeRoadTrainerCommand(command, token: completedToken,
                 succeeded: response.result == .success, deviceID: deviceID)
+            finishForgettingTrainerIfPossible()
         }
         guard response.result == .success else {
             if response.result == .controlNotPermitted {
@@ -2457,6 +2634,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         clearTrainerProcedure()
         trainerHasControl = false
         trainerControlStatus = "\(message) – Stopp unbestätigt. Manuell anhalten, Verbindung neu herstellen."
+        finishForgettingTrainerIfPossible()
     }
 
     private func clearTrainerProcedure() {

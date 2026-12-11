@@ -1,5 +1,13 @@
 # BikeXercise – Changelog
 
+## Geräte dauerhaft vergessen und Trainerverbindung bereinigen
+
+- „Gerät vergessen“ ist bei jedem Bluetooth-Gerät und auch bei gespeicherten Sensoren ohne aktuelle Verbindung verfügbar. Die automatische Verbindung bleibt nach neuer Suche, Kartenstart, Fahrradwechsel und App-Neustart deaktiviert. Erst bewusstes „Verbinden“ gibt dieses Gerät wieder frei.
+- Nach dem Vergessen eines Trainers wird kein anderer Trainer automatisch ausgewählt. Ein erneut verbundener Trainer wird ausdrücklich über „Als Trainer steuern“ ausgewählt. Andere Geräte, Fahrten und Messdaten bleiben erhalten.
+- Beim Vergessen eines aktiven Trainers beendet die App zuerst die laufende Befehlsfolge und fordert den Stopp an. Falls dessen Bestätigung ausbleibt, bleibt der Hinweis zum ursprünglichen Trainer erhalten; die automatische Verbindung wird trotzdem entfernt.
+- Normale FTMS-Stop-/Pause-Meldungen verwerfen keine noch ausstehende passende Antwort mehr. Der nachfolgende Stopp wird geordnet gesendet; verspätete Start- oder Lastantworten starten die Fahrt nicht erneut. Die D100-Modellreferenz 355194 wird berücksichtigt.
+- Zwei bekannte Click-V2-Statusmeldungen beenden den Tastenempfang nicht mehr irrtümlich. Die Empfangsdiagnose erhält unbekannte Meldungstypen getrennt von Batteriemeldungen. Die tatsächliche Tastenfunktion und D100-Widerstandsänderung bleiben am Gerät zu prüfen.
+
 ## Click nach Wiederverbindung und D100-Start korrigiert
 
 - Bereits verbundene oder von iOS wiederhergestellte Click-Controller durchlaufen die nötige Diensterkennung und Tasteninitialisierung. Die Anzeige „verbunden“ wird weiterhin vom bestätigten Empfang der Tasten unterschieden. Ungültige Pakete beenden gehaltene Eingaben; gültige neue Pakete können die zugehörige Warnung wieder entfernen.
