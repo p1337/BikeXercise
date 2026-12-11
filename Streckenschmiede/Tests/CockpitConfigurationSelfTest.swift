@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 private func cockpitExpect(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else {
