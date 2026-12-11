@@ -72,6 +72,47 @@ enum FTMSControlSelfTest {
             "simulation payload"
         )
 
+        // A maximum that is not on the advertised increment grid must not
+        // produce an unsupported target at the end of the range.
+        let offGrid = FTMSValueRange(minimum: 52, maximum: 600, increment: 13)
+        let legalMaximum = try offGrid.quantized(600)
+        ftmsExpect(legalMaximum == 598, "off-grid maximum")
+        for value in 52...600 {
+            let q = try offGrid.quantized(Double(value))
+            ftmsExpect(q <= 600 && (q - 52).truncatingRemainder(dividingBy: 13) == 0, "legal target grid")
+        }
+        let confirmedResistance = try FTMSControlCodec.wireCommand(.setResistance(7.5), payload: resistance)
+        let confirmedPower = try FTMSControlCodec.wireCommand(.setPower(253), payload: power)
+        let confirmedIncline = try FTMSControlCodec.wireCommand(.setInclination(7.4), payload: inclination)
+        let confirmedSimulation = try FTMSControlCodec.wireCommand(.setSimulationGrade(6.254), payload: simulation)
+        let negativeIncline = try FTMSControlCodec.wireCommand(.setInclination(-1.3), payload: Data([3, 241, 255]))
+        ftmsExpect(confirmedResistance == .setResistance(7.5), "encoded resistance confirmation")
+        ftmsExpect(confirmedPower == .setPower(255), "encoded power confirmation")
+        ftmsExpect(confirmedIncline == .setInclination(7.5), "encoded incline confirmation")
+        ftmsExpect(confirmedSimulation == .setSimulationGrade(6.25), "encoded simulation confirmation")
+        ftmsExpect(negativeIncline == .setInclination(-1.5), "signed incline confirmation")
+        let confirmedStop = try FTMSControlCodec.wireCommand(.stop, payload: Data([8, 1]))
+        let confirmedPause = try FTMSControlCodec.wireCommand(.pause, payload: Data([8, 2]))
+        ftmsExpect(confirmedStop == .stop && confirmedPause == .pause, "terminal commands unchanged")
+        for invalid in [Double.nan, Double.infinity, -Double.infinity, 601] {
+            do {
+                _ = try offGrid.quantized(invalid)
+                ftmsExpect(false, "invalid target")
+            } catch FTMSControlError.outOfRange {}
+        }
+        for increment in [Double.nan, Double.infinity, -1] {
+            do {
+                _ = try FTMSValueRange(minimum: 0, maximum: 10, increment: increment).quantized(1)
+                ftmsExpect(false, "invalid increment")
+            } catch FTMSControlError.outOfRange {}
+        }
+        for invalid in [Data(), Data([4]), Data([5, 0, 0]), Data([4, 0, 0, 0])] {
+            do {
+                _ = try FTMSControlCodec.wireCommand(.setResistance(1), payload: invalid)
+                ftmsExpect(false, "invalid encoded target")
+            } catch FTMSControlError.invalidPacket {}
+        }
+
         let response = try FTMSControlCodec.response(Data([0x80, 0x05, 0x01]))
         ftmsExpect(response == FTMSControlResponse(requestOpcode: 0x05, result: .success), "response")
         let controlLoss = try FTMSControlCodec.machineStatus(Data([0xFF]))

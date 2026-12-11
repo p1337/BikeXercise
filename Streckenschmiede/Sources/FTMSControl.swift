@@ -21,14 +21,20 @@ struct FTMSValueRange: Equatable {
     let increment: Double
 
     func quantized(_ value: Double) throws -> Double {
-        guard value.isFinite, minimum <= maximum,
+        guard value.isFinite, minimum.isFinite, maximum.isFinite, increment.isFinite,
+              increment >= 0, minimum <= maximum,
               value >= minimum - 0.000_001,
               value <= maximum + 0.000_001 else {
             throw FTMSControlError.outOfRange
         }
         guard increment > 0 else { return min(max(value, minimum), maximum) }
-        let steps = ((value - minimum) / increment).rounded()
-        return min(max(minimum + steps * increment, minimum), maximum)
+        let count = (maximum - minimum) / increment
+        guard count.isFinite else { throw FTMSControlError.outOfRange }
+        let maxStep = floor(count + 1e-9)
+        let steps = min(max(((value - minimum) / increment).rounded(), 0), maxStep)
+        let result = minimum + steps * increment
+        guard result.isFinite, result <= maximum + 1e-9 else { throw FTMSControlError.outOfRange }
+        return result
     }
 }
 
@@ -164,6 +170,26 @@ enum FTMSControlCodec {
             bytes.append(51) // wind resistance coefficient: 0.51 kg/m
         }
         return Data(bytes)
+    }
+
+    /// Record the actual encoded target, not the pre-quantization UI request.
+    static func wireCommand(_ request: FTMSControlCommand, payload: Data) throws -> FTMSControlCommand {
+        let bytes = Array(payload)
+        guard bytes.first == request.opcode else { throw FTMSControlError.invalidPacket }
+        switch request {
+        case .setResistance, .setPower, .setInclination, .setSimulationGrade:
+            let index = request.opcode == 0x11 ? 3 : 1
+            guard bytes.count == (index == 3 ? 7 : 3) else { throw FTMSControlError.invalidPacket }
+            let raw = Int16(bitPattern: UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8))
+            switch request {
+            case .setResistance: return .setResistance(Double(raw) / 10)
+            case .setPower: return .setPower(Int(raw))
+            case .setInclination: return .setInclination(Double(raw) / 10)
+            case .setSimulationGrade: return .setSimulationGrade(Double(raw) / 100)
+            default: throw FTMSControlError.invalidPacket
+            }
+        case .requestControl, .startOrResume, .stop, .pause: return request
+        }
     }
 
     static func response(_ data: Data) throws -> FTMSControlResponse {

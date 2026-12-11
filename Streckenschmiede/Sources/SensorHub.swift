@@ -1603,7 +1603,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 inclinationRange: ftmsInclinationRanges[id],
                 powerRange: ftmsPowerRanges[id]
             )
-            trainerPendingCommand = command
+            // The ACK must confirm the actual quantized wire target.
+            trainerPendingCommand = try FTMSControlCodec.wireCommand(command, payload: payload)
             let token = UUID()
             trainerPendingToken = token
             trainerWriteConfirmed = false
