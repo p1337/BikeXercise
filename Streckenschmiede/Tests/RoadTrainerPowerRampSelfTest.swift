@@ -89,6 +89,31 @@ enum RoadTrainerPowerRampSelfTest {
         expectRoad(!RoadTrainerModelEvidence.permits(model: "VANRYSEL-HT D500", explicitlyConfirmedD100: true), "concrete different model still wins")
         expectRoad(!RoadTrainerModelEvidence.permits(model: "D1000", explicitlyConfirmedD100: true), "explicit action cannot turn another model into D100")
 
+        // A manufacturer descriptor need not equal a retail model name. The
+        // user's D100 choice must work with a suffix or an unknown DIS string,
+        // without turning that string into automatic model evidence.
+        for descriptor: String? in [nil, "", "  ", "VANRYSEL-HT-A1B2", "Van Rysel HT", "HT", "FTMS", "OEM-REV-A", "01234", "Model unavailable"] {
+            expectRoad(!RoadTrainerModelEvidence.isD100(descriptor), "generic descriptor remains unidentified")
+            expectRoad(!RoadTrainerModelEvidence.permits(model: descriptor, explicitlyConfirmedD100: false), "no control merely from generic DIS")
+            expectRoad(RoadTrainerModelEvidence.permits(model: descriptor, explicitlyConfirmedD100: true), "explicit selected D100 accepts unidentified DIS")
+            expectRoad(RoadTrainerModelEvidence.issue(model: descriptor, explicitlyConfirmedD100: true) == nil, "no invented contradiction for unknown DIS")
+        }
+        for conflicting in ["D500", "Van Rysel D900", "D1000", "VANRYSEL-HT D500", "D100 D900", "D-500", "D 900", "8883242 D500", "Wahoo KICKR CORE", "KICKR", "WFBKTR4", "Tacx NEO 2T", "Tacx FLUX S", "Saris H3", "Saris H4", "D100 / KICKR CORE"] {
+            expectRoad(RoadTrainerModelEvidence.hasConflictingModel(conflicting), "concrete model conflict identified")
+            expectRoad(!RoadTrainerModelEvidence.isD100(conflicting), "conflict beats D100 token or product reference")
+            for confirmed in [false, true] {
+                expectRoad(!RoadTrainerModelEvidence.permits(model: conflicting, explicitlyConfirmedD100: confirmed), "model conflict not overridden")
+                expectRoad(RoadTrainerModelEvidence.issue(model: conflicting, explicitlyConfirmedD100: confirmed)?.contains(conflicting) == true, "conflict message identifies actual reported model")
+            }
+        }
+        for named in ["D100", "Van Rysel D-100", "van rysel d 100", "8830223", "\u{0}D100\u{0}"] {
+            expectRoad(RoadTrainerModelEvidence.isD100(named), "normalised documented D100 model")
+            expectRoad(RoadTrainerModelEvidence.permits(model: named, explicitlyConfirmedD100: false), "known model still available")
+        }
+        for unidentified in ["Wahoo", "Saris", "Tacx", "NEON", "FLUXBOARD", "VANRYSEL-HT-A1B2"] {
+            expectRoad(!RoadTrainerModelEvidence.hasConflictingModel(unidentified), "manufacturer/substring is not concrete conflicting model evidence")
+        }
+
         let owner = UUID(), trainer = UUID(), other = UUID()
         var ownership = WorkoutTrainerOwnership()
         expectRoad(ownership.reserve(session: owner, trainer: trainer), "reserve before handshake")

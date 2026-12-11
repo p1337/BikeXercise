@@ -2823,8 +2823,9 @@ struct IndoorWorldView: View {
         let load = sensors.roadTrainerUsesSimulation ? nil : currentRoadTrainerLoad()
         guard simulation != nil || load != nil else { return }
         let session = UUID()
-        // This explicit "D100 koppeln" action selects the D100 model for this
-        // session if DIS has no model string. Conflicting DIS models are refused.
+        // This explicit "D100 koppeln" action identifies an otherwise unknown
+        // DIS model for this selected trainer/session only. Recognised conflicting
+        // models are refused; changing/disconnecting the trainer cancels the intent.
         guard sensors.beginRoadTrainerControl(session: session, confirmedD100: true) else { return }
         roadTrainerSession = session
         if let simulation {

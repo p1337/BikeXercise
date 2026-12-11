@@ -23,6 +23,7 @@ struct SensorDeviceSnapshot: Identifiable, Equatable {
     var clickSide: String?
     var clickPhase: String?
     var clickLastButton: String?
+    var clickDiagnostics: String?
     var clickIssue: String?
     var firmware: String?
     var hardware: String?
@@ -411,6 +412,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         records[id]?.clickIssue = nil
         records[id]?.clickPhase = nil
         records[id]?.clickSide = nil
+        records[id]?.clickDiagnostics = nil
+        clickReceptionDiagnostics.removeValue(forKey: id)
+        clickReconnectInputGates.removeValue(forKey: id)
         let serviceNames = ClickServicePresentationPolicy.names(records[id]?.services ?? [], isTrainer: true)
         records[id]?.services = serviceNames
     }
@@ -473,6 +477,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var clickSessions: [UUID: ClickSessionMachine] = [:]
     private var clickTrackers: [UUID: ClickButtonTracker] = [:]
     private var clickPacketRecovery = ClickPacketRecoveryPolicy()
+    private var clickReceptionDiagnostics: [UUID: ClickReceptionDiagnostics] = [:]
+    private var clickReconnectInputGates: [UUID: ClickReconnectInputGate] = [:]
     private var clickReconnectPolicies: [UUID: ClickReconnectPolicy] = [:]
     private var clickWriteCharacteristics: [UUID: CBCharacteristic] = [:]
     private var clickSubscribedUUIDs: [UUID: Set<String>] = [:]
@@ -1069,9 +1075,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private func roadTrainerIssue(explicitlyConfirmedD100: Bool) -> String? {
         guard foregroundActive else { return "Trainerkopplung nur bei aktiver App" }
         guard let id = trainerDeviceID, trainerTransportReady else { return "Zuerst den D100 verbinden und auswählen" }
-        guard RoadTrainerModelEvidence.permits(model: records[id]?.model,
-            explicitlyConfirmedD100: explicitlyConfirmedD100) else {
-            return "D100-Gerätemodell fehlt oder widerspricht dem gewählten Trainer"
+        if let modelIssue = RoadTrainerModelEvidence.issue(model: records[id]?.model,
+            explicitlyConfirmedD100: explicitlyConfirmedD100) {
+            return modelIssue
         }
         guard trainerRecovery.owner == nil,
               trainerStopGate.state == .idle || trainerStopGate.state == .confirmed else {
@@ -1614,7 +1620,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         let uuid = characteristic.uuid.uuidString.uppercased()
         let id = peripheral.identifier
         if Self.clickNotificationUUIDs.contains(uuid), records[id]?.isClick == true {
+            // Ignore obsolete characteristic objects from an earlier discovery.
+            guard let service = characteristic.service,
+                  Self.clickServices.contains(service.uuid),
+                  peripheral.services?.contains(where: { $0 === service }) == true,
+                  service.characteristics?.contains(where: { $0 === characteristic }) == true else { return }
             if let error {
+                clickSubscribedUUIDs[id]?.remove(uuid)
+                suspendClickButtonsForNotificationLoss(id)
                 failClick(id, "Click-Benachrichtigung fehlt: \(error.localizedDescription)")
                 manager.cancelPeripheralConnection(peripheral)
                 return
@@ -1623,6 +1636,16 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 clickSubscribedUUIDs[id, default: []].insert(uuid)
             } else {
                 clickSubscribedUUIDs[id]?.remove(uuid)
+                let phase = clickSessions[id]?.phase ?? .discovered
+                if ClickSubscriptionPolicy.lostRequiredSubscription(isNotifying: false, phase: phase) {
+                    cancelClickDeadline(id)
+                    suspendClickButtonsForNotificationLoss(id)
+                    failClick(id, "Click-Tastenübertragung unterbrochen – Verbindung wird erneuert")
+                    // The existing disconnect handler resets button trackers and
+                    // reconnects only an explicitly desired controller.
+                    manager.cancelPeripheralConnection(peripheral)
+                    return
+                }
             }
             maybeInitializeClick(peripheral)
             return
@@ -1745,6 +1768,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 let message = "Click-Paket von \(displayName(for: peripheral)) war ungültig"
                 clickPacketRecovery.reject(deviceID: id, message: message)
                 records[id]?.clickIssue = ClickPacketRecoveryPolicy.deviceIssue
+                clickReceptionDiagnostics[id, default: ClickReceptionDiagnostics()].observeMalformed()
+                updateClickSnapshot(id)
                 status = message
                 publishDevices()
             }
@@ -1837,6 +1862,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             clickWriteQueues.removeValue(forKey: id)
             clickTrackers[id]?.reset()
             clickInputSessions.removeValue(forKey: id)
+            clickReceptionDiagnostics[id] = ClickReceptionDiagnostics()
+            records[id]?.clickLastButton = nil
             indoorClickInvalidations.send(())
             scheduleClickDeadline(peripheral, seconds: 20, message: "Click-GATT nicht vollständig gefunden")
         }
@@ -1905,11 +1932,16 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         let id = peripheral.identifier
         guard let packet = try ClickPacketIngress.decode(data,
             isClick: records[id]?.isClick == true, isTrainer: isTrainer(id)) else { return }
+        // Button evidence is recorded only after the handshake gate and side
+        // filter below. Other packets can explain silence but never prove keys.
+        if case .buttons = packet { }
+        else { clickReceptionDiagnostics[id, default: ClickReceptionDiagnostics()].observe(packet) }
         switch packet {
         case .handshake:
             var session = clickSessions[id] ?? ClickSessionMachine()
             if session.phase == .receiving {
                 recoverClickPacketIssue(id, packet: packet)
+                updateClickSnapshot(id)
                 publishDevices()
                 return
             }
@@ -1926,7 +1958,12 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             failClick(id, "Click verlangt eine nicht dokumentierte Verschlüsselung")
             manager.cancelPeripheralConnection(peripheral)
         case let .buttons(pressed, _):
-            guard clickSessions[id]?.phase == .receiving else { return }
+            guard clickSessions[id]?.phase == .receiving else {
+                clickReceptionDiagnostics[id, default: ClickReceptionDiagnostics()].observe(packet)
+                updateClickSnapshot(id)
+                publishDevices()
+                return
+            }
             recoverClickPacketIssue(id, packet: packet)
             let assignedSide = clickRegistry.side(for: id) ?? clickSuggestedSides[id]
             let accepted: Set<ClickButton>
@@ -1935,14 +1972,17 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             } else {
                 accepted = pressed
             }
+            let dispatchable = clickReconnectInputGates[id, default: ClickReconnectInputGate()].accept(accepted)
+            clickReceptionDiagnostics[id, default: ClickReceptionDiagnostics()].observe(packet,
+                acceptedButtons: accepted, suppressedAfterReconnect: dispatchable != accepted)
             var tracker = clickTrackers[id] ?? ClickButtonTracker()
             let uptime = ProcessInfo.processInfo.systemUptime
-            let events = tracker.update(accepted, at: uptime)
+            let events = tracker.update(dispatchable, at: uptime)
             clickTrackers[id] = tracker
             let inputSession = clickInputSessions[id] ?? UUID()
             clickInputSessions[id] = inputSession
             indoorClickInputs.send(IndoorClickInput(controllerID: id, sessionID: inputSession,
-                events: events, pressed: accepted, uptime: uptime))
+                events: events, pressed: dispatchable, uptime: uptime))
             if let event = events.last {
                 records[id]?.clickLastButton = "\(clickButtonName(event.button)) \(clickPhaseName(event.phase))"
                 clickStatus = "Click \(records[id]?.clickSide ?? "ohne Seite"): \(records[id]?.clickLastButton ?? "Eingabe")"
@@ -2034,6 +2074,12 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         // still-held button. Keep its edges until the real release arrives.
     }
 
+    private func suspendClickButtonsForNotificationLoss(_ id: UUID) {
+        let held = clickTrackers[id]?.pressedButtons ?? []
+        clickReconnectInputGates[id, default: ClickReconnectInputGate()].suspend(held)
+        clickWriteQueues.removeValue(forKey: id)
+    }
+
     private func failClick(_ id: UUID, _ message: String) {
         invalidateIndoorClickInputs()
         var session = clickSessions[id] ?? ClickSessionMachine()
@@ -2057,16 +2103,24 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             records[id]?.clickIssue = nil
         }
         if let phase = clickSessions[id]?.phase {
-            records[id]?.clickPhase = clickPhaseName(phase)
+            let label = phase == .receiving
+                ? (clickReceptionDiagnostics[id] ?? ClickReceptionDiagnostics()).readyLabel
+                : clickPhaseName(phase)
+            records[id]?.clickPhase = label
         }
+        let diagnostics = clickReceptionDiagnostics[id]?.summary
+        records[id]?.clickDiagnostics = diagnostics
         if let assigned = clickRegistry.side(for: id) {
             records[id]?.clickSide = assigned.label
         }
-        let receiving = records.values.filter { $0.isClick && $0.clickPhase == "Empfängt" }.count
-        if receiving > 0 {
-            clickStatus = "\(receiving) Click-Controller empfangen Eingaben"
+        let readyIDs = records.values.filter {
+            $0.isClick && $0.isConnected && clickSessions[$0.id]?.phase == .receiving
+        }.map(\.id)
+        let confirmed = readyIDs.filter { clickReceptionDiagnostics[$0]?.hasAcceptedButton == true }.count
+        if !readyIDs.isEmpty {
+            clickStatus = "\(readyIDs.count) Click-Controller bereit · \(confirmed) mit bestätigter Taste"
         } else {
-            clickStatus = "Keine Click-Controller empfangen Eingaben"
+            clickStatus = "Keine Click-Controller bereit"
         }
     }
 
@@ -2117,7 +2171,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         case .subscribing: return "Abonniert Eingaben"
         case .initializing: return "Initialisiert"
         case .awaitingInput: return "Wartet auf Click"
-        case .receiving: return "Empfängt"
+        case .receiving: return "Bereit – noch keine Tasteneingabe"
         case .attention: return "Prüfen"
         case .disconnected: return "Getrennt"
         }
@@ -2429,6 +2483,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 clickSide: nil,
                 clickPhase: nil,
                 clickLastButton: nil,
+                clickDiagnostics: nil,
                 clickIssue: nil,
                 firmware: nil,
                 hardware: nil

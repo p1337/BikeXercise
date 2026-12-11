@@ -247,6 +247,10 @@ struct ClickButtonTracker: Sendable {
     private var lastAccepted: [ClickButton: TimeInterval] = [:]
     private var previous: Set<ClickButton> = []
 
+    /// Actual last observed state, used only to suppress a held key across a
+    /// notification-loss reconnect until that same key is released.
+    var pressedButtons: Set<ClickButton> { previous }
+
     mutating func update(_ pressed: Set<ClickButton>, at now: TimeInterval) -> [ClickButtonEvent] {
         var events: [ClickButtonEvent] = []
         for button in previous.subtracting(pressed).sorted(by: { $0.rawValue < $1.rawValue }) {

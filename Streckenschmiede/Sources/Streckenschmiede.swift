@@ -3713,6 +3713,11 @@ struct SensorDeviceRow: View {
             }
             Text(values)
                 .font(.caption.monospacedDigit())
+            if device.canControlFTMS, let model = device.model, !model.isEmpty {
+                Text("Gemeldetes Gerätemodell: \(model)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if device.isClick {
                 HStack(spacing: 8) {
                     Text("Click \(device.clickSide ?? "ohne Seite") · \(device.clickPhase ?? "Gefunden")")
@@ -3728,6 +3733,15 @@ struct SensorDeviceRow: View {
                 if let lastButton = device.clickLastButton {
                     Text("Letzte Eingabe: \(lastButton)")
                         .font(.caption.monospaced())
+                }
+                if let diagnostics = device.clickDiagnostics {
+                    DisclosureGroup("Empfangsdiagnose") {
+                        Text(diagnostics)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.caption)
                 }
                 if let issue = device.clickIssue {
                     Text(issue)

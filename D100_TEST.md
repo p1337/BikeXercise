@@ -1,5 +1,13 @@
 # D100, Click und Trittfrequenzsensor – Einrichtung und Prüfung
 
+## Folgeprüfung nach der erneuten Reklamation
+
+Nach Bereitstellung von 445 meldet Robert weiter ausgefallene linke Tasten und eine D100-Modellwarnung trotz unverändertem aktivem Trainer. Die Modellprüfung wird korrigiert: Ein unbekannter DIS-Herstellertext ist kein Beweis für einen anderen Trainer; die ausdrückliche D100-Startaktion gilt ausschließlich für den ausgewählten Trainer und die aktuelle Sitzung. Nachweislich andere erkannte Modelle bleiben abgelehnt. Die tatsächliche Modellangabe erscheint in der Gerätekarte. Ein veröffentlichter Mindestbuild für diesen Folgepatch wird erst nach erfolgreicher nativer Prüfung und Paketkontrolle eingetragen.
+
+Die bisherige Click-Anzeige „Empfängt“ war bereits nach der RideOn-Antwort gesetzt und beweist keine Taste. Der Folgepatch trennt Verbindungsbereitschaft und tatsächlich erkannte Taste; unter **Empfangsdiagnose** stehen begrenzte Paketzähler, Tastenbitmap, Seitenfilter und letzter Pakettyp. Verlorene Benachrichtigungen beenden den Empfangszustand und verwenden die bestehende Wiederverbindung. Es werden keine neuen Controllerbefehle gesendet.
+
+Zum linken Click beschreibt das unabhängige Referenzprojekt [TrainerHUD](https://github.com/hugoBourretDesmarais/TrainerHUD/blob/master/README.md#zwift-click-v2) einen zeitabhängigen Ausfall ohne kürzliche Zwift-Nutzung. Dies ist eine mögliche Ursache, keine Diagnose von Roberts Gerät. Nach frischer Verbindung Links/Minus sofort und erneut nach über einer Minute vergleichen. Ein unverändert neutraler oder fehlender Tastenstrom ist nicht durch andere Tastenmasken zu ersetzen. Ohne belegten Gerätetest gilt die linke Funktion weiterhin als offen.
+
 ## Prüfstand
 
 Aktueller veröffentlichter Prüfbuild: **445 / 2.50.445**. [Apple-CI](https://github.com/p1337/BikeXercise/actions/runs/48780954272), signiertes Paket und öffentlicher Store-/Manifest-/IPA-Abruf sind geprüft. Robert hatte auf **Build 440** ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt; diese Reklamation bleibt bis zur erneuten Geräteprüfung offen.
@@ -28,7 +36,7 @@ Ein Bluetooth-Verbindungsstatus allein bestätigt noch keine Steuerung. Erst **G
 
 ## BX-027/T01/T02 – linker Click nach Wiederverbindung
 
-Nach Verbindung den Controllerstatus **Empfängt** und die letzte Taste prüfen. Links Minus und die vier Pfeile einzeln drücken; jede Taste muss am Controller erkannt werden und die zugehörige Bedienung auslösen. Nach App-Neustart und erneuter Verbindung wiederholen. „Verbunden“ allein genügt nicht. Bei einer Seitenwarnung die tatsächliche Links-/Rechtszuordnung vergleichen; keine neue Zuordnung nur aus der Reihenfolge der Geräte ableiten.
+Nach Verbindung die letzte tatsächlich erkannte Taste prüfen. Links Minus und die vier Pfeile einzeln drücken; jede Taste muss am Controller erkannt werden und die zugehörige Bedienung auslösen. Nach App-Neustart und erneuter Verbindung wiederholen. „Verbunden“ und die frühere Anzeige „Empfängt“ allein genügen nicht. Ab veröffentlichtem Folgepatch zeigt **Tasteneingabe bestätigt** eine erkannte Taste innerhalb dieser Verbindung; **Bereit – noch keine Tasteneingabe** zeigt nur den erfolgreichen Handshake. Bei ausbleibender Funktion **Empfangsdiagnose** öffnen und Zähler vor/nach den Tastendrücken vergleichen. Bei einer Seitenwarnung die tatsächliche Links-/Rechtszuordnung vergleichen; keine neue Zuordnung nur aus der Reihenfolge der Geräte ableiten.
 
 ## BX-027/T04 – Gangwahl verändert die reale Last
 

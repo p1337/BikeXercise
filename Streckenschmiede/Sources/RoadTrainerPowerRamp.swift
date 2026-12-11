@@ -71,29 +71,67 @@ struct RoadTrainerPowerRamp {
     }
 }
 
-/// A device name can be changed and is not model evidence. The explicit D100
-/// action may supply the model when DIS is absent or only names the generic
-/// Van Rysel HT family; that family string alone never authorizes control.
+/// DIS is a free-form manufacturer string, not an exhaustive model catalogue.
+/// Unknown text is not proof of a different trainer. The explicit D100 action
+/// supplies that missing identification for the selected connection only;
+/// recognised conflicting trainer models still win over user confirmation.
+/// This policy never acquires FTMS control or changes any load/ACK limits.
 enum RoadTrainerModelEvidence {
+    private static let references: Set<String> = ["8883242", "8830224", "8830223", "8830222", "8735158"]
+
+    private static func tokens(_ model: String?) -> [String] {
+        (model ?? "").uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    private static func dSeriesModels(_ model: String?) -> Set<String> {
+        let parts = tokens(model)
+        var result = Set<String>()
+        for (index, part) in parts.enumerated() {
+            if part == "D", index + 1 < parts.count,
+               !parts[index + 1].isEmpty, parts[index + 1].allSatisfy({ $0.isASCII && $0.isNumber }) {
+                result.insert("D" + parts[index + 1])
+            } else if part.first == "D", part.count > 1,
+                      part.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) {
+                result.insert(part)
+            }
+        }
+        return result
+    }
+
+    static func hasConflictingModel(_ model: String?) -> Bool {
+        if dSeriesModels(model).contains(where: { $0 != "D100" }) { return true }
+        let parts = Set(tokens(model))
+        // Concrete alternative retail models, not just manufacturer names.
+        // https://support.wahoofitness.com/hc/en-us/articles/4407140982674
+        // https://support.garmin.com/en-GB/?faq=OJDGFr90Zi3iO7tjrXJUFA
+        // https://saris.com/pages/manuals
+        let wahooParts: Set<String> = ["WFBKTR122", "WFBKTR120", "WFBKTR118", "WFBKTR117",
+            "WFBKTR116", "WFBKTRNR11", "WFBKTR123", "WFBKTR125", "WFBKTR4", "WFBKTR3", "WFBKTR9B"]
+        if parts.contains("KICKR") || !parts.isDisjoint(with: wahooParts) { return true }
+        let tacxModels: Set<String> = ["NEO", "FLUX", "FLOW", "NERA", "NĒRA"]
+        if parts.contains("TACX"), !parts.isDisjoint(with: tacxModels) { return true }
+        if parts.contains("SARIS"), !parts.isDisjoint(with: Set(["H3", "H4"])) { return true }
+        return false
+    }
+
     static func isD100(_ model: String?) -> Bool {
-        guard let model else { return false }
-        let tokens = model.uppercased().split { !$0.isLetter && !$0.isNumber }
+        guard !hasConflictingModel(model) else { return false }
         // Regional D100 references documented by Decathlon:
         // https://support.decathlon.de/van-rysel-d100-1
-        let references: Set<String> = ["8883242", "8830224", "8830223", "8830222", "8735158"]
-        return tokens.contains("D100") || tokens.contains { references.contains(String($0)) }
+        return dSeriesModels(model).contains("D100") || tokens(model).contains { references.contains($0) }
     }
 
     static func permits(model: String?, explicitlyConfirmedD100: Bool) -> Bool {
-        guard let value = model?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
-            return explicitlyConfirmedD100
+        guard !hasConflictingModel(model) else { return false }
+        return isD100(model) || explicitlyConfirmedD100
+    }
+
+    static func issue(model: String?, explicitlyConfirmedD100: Bool) -> String? {
+        if hasConflictingModel(model) {
+            let reported = (model ?? "").components(separatedBy: .controlCharacters).joined(separator: " ")
+            return "Trainer meldet ein anderes Modell: \(String(reported.prefix(80)))"
         }
-        if isD100(value) { return true }
-        // Some trainer descriptions expose the family rather than the retail
-        // model. Require the explicit D100 action and still reject any concrete
-        // conflicting model, including D500/D900/D1000. This is not a claim
-        // about which DIS value a particular firmware transmits.
-        let family = value.uppercased().filter { $0.isLetter || $0.isNumber }
-        return explicitlyConfirmedD100 && family == "VANRYSELHT"
+        return permits(model: model, explicitlyConfirmedD100: explicitlyConfirmedD100)
+            ? nil : "D100-Modell noch nicht bestätigt – Fahrt mit D100 ausdrücklich starten"
     }
 }

@@ -50,3 +50,99 @@ enum ClickServicePresentationPolicy {
         return result.sorted()
     }
 }
+
+/// A successful RideOn reply establishes protocol readiness, not evidence that
+/// a physical button has arrived. Keep a bounded, connection-local description
+/// of the received packet classes; never retain raw data or device identifiers.
+struct ClickReceptionDiagnostics: Equatable {
+    static let maximumCount = 9_999
+    private(set) var packetCount = 0
+    private(set) var buttonPacketCount = 0
+    private(set) var filteredPacketCount = 0
+    private(set) var unknownPacketCount = 0
+    private(set) var malformedPacketCount = 0
+    private(set) var hasAcceptedButton = false
+    private(set) var lastPacket = "Noch kein Click-Paket"
+
+    private func incremented(_ value: Int) -> Int { min(Self.maximumCount, value + 1) }
+
+    mutating func observe(_ packet: ClickPacket, acceptedButtons: Set<ClickButton>? = nil,
+                          suppressedAfterReconnect: Bool = false) {
+        packetCount = incremented(packetCount)
+        switch packet {
+        case .handshake:
+            lastPacket = "RideOn-Antwort"
+        case let .buttons(pressed, bitmap):
+            buttonPacketCount = incremented(buttonPacketCount)
+            let mask = String(format: "%08X", bitmap)
+            guard let acceptedButtons else {
+                lastPacket = "Tastenpaket 0x\(mask) vor Steuerbereitschaft"
+                return
+            }
+            if !pressed.isEmpty && acceptedButtons.isEmpty {
+                filteredPacketCount = incremented(filteredPacketCount)
+                lastPacket = "Tastenpaket 0x\(mask): durch Seitenzuordnung ausgefiltert"
+            } else if acceptedButtons.isEmpty {
+                lastPacket = "Tastenpaket 0x\(mask): keine Taste gedrückt"
+            } else {
+                hasAcceptedButton = true
+                lastPacket = suppressedAfterReconnect
+                    ? "Taste erkannt – nach Wiederverbindung zuerst loslassen"
+                    : "Tastenpaket 0x\(mask): \(acceptedButtons.count) Taste(n) erkannt"
+            }
+        case .battery: lastPacket = "Batteriemeldung"
+        case .idle: lastPacket = "Bereitschaftsmeldung"
+        case let .unknown(opcode, payload):
+            unknownPacketCount = incremented(unknownPacketCount)
+            lastPacket = String(format: "Unbekannter Pakettyp 0x%02X · %d Byte", opcode, payload.count + 1)
+        case .encryptionRequired: lastPacket = "Verschlüsselungsanforderung"
+        case .stopped: lastPacket = "Übertragung beendet"
+        case .lostControl: lastPacket = "Steuerung übernommen"
+        }
+    }
+
+    mutating func observeMalformed() {
+        packetCount = incremented(packetCount)
+        malformedPacketCount = incremented(malformedPacketCount)
+        lastPacket = "Ungültiges Click-Paket"
+    }
+
+    var readyLabel: String {
+        hasAcceptedButton ? "Tasteneingabe bestätigt" : "Bereit – noch keine Tasteneingabe"
+    }
+
+    var summary: String {
+        "Seit Verbindung: \(packetCount) Pakete · \(buttonPacketCount) Tastenpakete\n"
+            + "Seitenfilter: \(filteredPacketCount) · unbekannt: \(unknownPacketCount) · ungültig: \(malformedPacketCount)\n"
+            + "Zuletzt: \(lastPacket)"
+    }
+}
+
+/// Only keys that were actually held when a required notification was lost
+/// are blocked. A fresh connection's first press is accepted normally. A held
+/// key must appear released in a valid packet before it may act again.
+struct ClickReconnectInputGate {
+    private(set) var waitingForRelease: Set<ClickButton> = []
+
+    mutating func suspend(_ knownPressed: Set<ClickButton>) {
+        waitingForRelease.formUnion(knownPressed)
+    }
+
+    mutating func accept(_ pressed: Set<ClickButton>) -> Set<ClickButton> {
+        waitingForRelease.formIntersection(pressed)
+        return pressed.subtracting(waitingForRelease)
+    }
+}
+
+enum ClickSubscriptionPolicy {
+    /// Once subscribing has started, either required characteristic becoming
+    /// inactive must invalidate readiness, even when CoreBluetooth reports no
+    /// NSError. Attention/disconnected callbacks must not restart that process.
+    static func lostRequiredSubscription(isNotifying: Bool, phase: ClickSessionPhase) -> Bool {
+        guard !isNotifying else { return false }
+        switch phase {
+        case .subscribing, .initializing, .awaitingInput, .receiving: return true
+        case .discovered, .connecting, .discovering, .attention, .disconnected: return false
+        }
+    }
+}
