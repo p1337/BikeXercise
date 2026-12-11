@@ -2,9 +2,9 @@
 
 ## Prüfstand
 
-Letzter von Robert geprüfter Build: **440 / 2.50.440**, mit bestätigtem Ausfall linker Click-Tasten und fehlender D100-Laständerung. [Build 445 / 2.50.445](https://github.com/p1337/BikeXercise/actions/runs/48780954272) hat am 11.12.2026 Apple-CI, Signatur/OTA und Pages erfolgreich abgeschlossen. Unabhängiger öffentlicher Direktabruf aus dem Lauf nicht möglich. Kein bestandener Gerätetest.
+Aktueller veröffentlichter Prüfbuild: **445 / 2.50.445**. [Apple-CI](https://github.com/p1337/BikeXercise/actions/runs/48780954272), signiertes Paket und öffentlicher Store-/Manifest-/IPA-Abruf sind geprüft. Robert hatte auf **Build 440** ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt; diese Reklamation bleibt bis zur erneuten Geräteprüfung offen.
 
-Die nachfolgenden Schritte gelten für die Korrektur mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Mindestbuild 445, sofern tatsächlich installiert.** Builds 441–444 sind fehlgeschlagen und nicht als Update zu prüfen. Bei offenem Stoppstatus keine Last anfordern; sicher manuell anhalten. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
+Die nachfolgenden Schritte beschreiben den korrigierten Prüfbuild mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Mindestbuild 445 / 2.50.445; reale Geräteabnahme weiterhin offen.** Build 441 scheiterte am isolierten Grafiktest; dessen Importfehler und die anschließenden nativen Compilerfehler aus 442–444 sind in 445 behoben. Bei offenem Stoppstatus keine Last anfordern; sicher manuell anhalten. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
 
 ## Sensor montieren
 
@@ -40,7 +40,7 @@ Auf einem möglichst ebenen Streckenabschnitt mit niedriger Last und gleichmäß
 4. Dasselbe mit den Gangschaltern auf dem Bildschirm prüfen. Eine kurze Tretpause und anschließend Weiterfahren darf im Simulationsmodus keine neue Kopplung erfordern.
 5. **Trainer stoppen** wählen. Danach darf weder ein später Sensorwert noch eine Bluetooth-Wiederverbindung die Laststeuerung selbstständig neu starten. Eine explizite neue Fahrt-/Kopplungsaktion ist erforderlich.
 
-Rückmeldung mit tatsächlich installiertem neuen Build: **„Build …, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
+Rückmeldung mit tatsächlich installiertem neuen Build: **„Build 445, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
 
 ## Verhalten und Grenzen
 
