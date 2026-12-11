@@ -369,6 +369,8 @@ Code-Folgekorrektur: native Route auf oberster MapKit-Overlay-Ebene `.aboveLabel
 
 ## P0 · BX-003 – Gemeinsame Fahrtenbibliothek [ ]
 
+**Tagespriorität Robert 11.12.2026:** Heute stündlich ausschließlich BX-003 und BX-007 bearbeiten, beide auf tatsächlich nutzbare Fertigstellung und Abnahme vorbereiten. Vorrang vor bisherigen Entwicklungsprioritäten für diesen Tag; keine anderen neuen Funktionen. Status erst nach belegtem Arbeitsbeginn ändern.
+
 - [ ] "Aufgezeichnete Fahrten" öffnet unmittelbar eine chronologische Liste aller lokalen und freigegebenen Apple-Health-Radfahrten, keine Untermenüs statt Fahrten.
 - [ ] Jede Fahrt mit tatsächlicher Kartenlinie, Datum, Distanz, Zeit und Kennzahlen; bei Video tatsächliches Vorschaubild oberhalb der Karte; mehrere Clips gruppieren. Health-Fahrten ohne GPS klar kennzeichnen.
 - [ ] Direkt GPX oder Real Video nachfahren, ohne erneute Dateiauswahl. Externe Importe nur als Zusatzaktion. Vorhandene lokale Videoverknüpfungen und Zeitanker erhalten, fehlende Dateien nicht vortäuschen.
@@ -614,6 +616,8 @@ Code-Teilstand: distanzbasierte robuste Median-Paarsteigungsregression (60 m, gl
 - [ ] Sichere Beendigung bei Pause/Stop/Ziel/Verbindungsverlust/App-Wechsel, Not-Stopp priorisieren. Tests verrauschte Höhen, +8→-5 %, fehlende Höhen, abgelehnte/verspätete FTMS-Antworten, Pause/Stop; realer Lastwechseltest ohne fühlbare Sprünge.
 
 ## P1 · BX-007 – Indoor-Datenfelder [ ]
+
+**Tagespriorität Robert 11.12.2026:** Heute stündlich ausschließlich BX-003 und BX-007 bearbeiten, beide auf tatsächlich nutzbare Fertigstellung und Abnahme vorbereiten. Vorrang vor bisherigen Entwicklungsprioritäten für diesen Tag; keine anderen neuen Funktionen. Status erst nach belegtem Arbeitsbeginn ändern.
 
 - [ ] Oben Tempo und Watt gemeinsam anzeigen, zusätzlich Steigung in % und Distanz. Demo-Watt kennzeichnen, gemessene Watt separat.
 - [ ] Dauerhaft konfigurierbare Datenfelder Leistung, Steigung, Trainer-Sollsteigung, Puls, Kadenz, Höhenprofil, Distanz, Trainerstatus; fehlende Werte als „–“. Im Trainerbetrieb ein-/ausblendbar, Demo übersichtlich.
