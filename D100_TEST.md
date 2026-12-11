@@ -1,6 +1,16 @@
 # D100, Click und Trittfrequenzsensor – Einrichtung und Prüfung
 
-## Aktuell: BX-031 mit Prüfbuild 451 – kompatible FTMS-Steuerungsmodi
+## Aktuell: Bluetooth-Initialisierung und Click-Wiederverbindung
+
+**Verifizierter Prüfbuild: 452 / 2.50.452.** [Code 997b5a3](https://github.com/p1337/BikeXercise/commit/997b5a35bb37f7640260b1ef1a842ecf6f3a3852), [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48865488561) erfolgreich. Native iPhone-Kompilierung, 1.584 Assertions am tatsächlichen FTMS-Adapter und 54 am tatsächlichen Click-Adapter bestanden; sämtliche im regulären schnellen Release aktivierten Regressionen, signiertes Archiv, IPA-Export und Apple-Signaturprüfung erfolgreich. Die nur bei `full_validation` vorgesehenen Zusatzprüfungen waren planmäßig übersprungen. Plain Installationsseite, Release-Metadaten, Manifest und IPA anschließend unabhängig per HTTP 200 geprüft: Build 452, Version 2.50.452, Bundle-ID `de.p1337.LoRaLab`, ZIP/Info.plist und Installationsziel stimmen. IPA **5.058.064 Bytes**, SHA-256 `80c2ab74805422ff5bed06d5436ec9b22f4c325fa1640d8519078e3e79cc28b7`, identisch mit release.json. Paketzeit **11.12.2026, 21:30:43 MEZ**, Deployment abgeschlossen **21:31:07 MEZ**. Reale D100-Last und linke Click-Tasten bleiben ohne neue Nutzerbestätigung offen.
+
+Bei vorübergehend fehlgeschlagener Bluetooth-Einrichtung wiederholt die App Dienste, Merkmale, FTMS-Fähigkeits-/Bereichslesen und die Control-Point-Anmeldung begrenzt bis zu dreimal. Auch beschädigte Metadaten werden erst nach erfolgreichem Lesen verwendet. Ein alter Versuch darf keine neue Verbindung oder ein vergessenes Gerät beeinflussen. Die bestehenden bestätigten Last-, Stop- und Moduswechselverfahren bleiben bestehen.
+
+Click-Werte und Schreibantworten müssen zum aktuellen Bluetooth-Kanal gehören. Eine beim Verbindungsverlust bekannte gehaltene Taste bleibt nach Wiederverbindung gesperrt, bis ihr Loslassen beobachtet wurde; andere neue Tasten bleiben bedienbar. Diese Korrekturen sind kein Nachweis der Ursache für den gemeldeten linken Controller ohne Tastenpakete. Tatsächliche linke Eingaben und mechanische Trainerlast bleiben durch Robert zu prüfen.
+
+**Mindestbuild für die erneute Prüfung: 452 / 2.50.452.** Erneut prüfen: **BX-031/T01**, **BX-030/T01** und die bestehenden **BX-027/T01/T02/T04**. In der App unter **Über BikeXercise → Version** die tatsächlich installierte Fassung nennen. Keine Nutzerabnahme wird aus Kompilierung, Tests oder Download abgeleitet.
+
+## Historie: BX-031 mit Prüfbuild 451 – kompatible FTMS-Steuerungsmodi
 
 **Verifizierter Prüfbuild: 451 / 2.50.451.** [Code 01d9d6f](https://github.com/p1337/BikeXercise/commit/01d9d6fc96d790a26c30eae075847c9805e35ba6), [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48831308553) erfolgreich: vollständige native Kompilierung, aktivierte Tests, Archiv/Export, Apple-Signatur, OTA-Profil sowie Wi-Fi-/HealthKit-Entitlements geprüft. Nativ 1.513 Adapter-, 1.144 Kompatibilitäts-, 561 PowerRamp-, 573 Trainerintegrations- und 38 Persistenzassertions bestanden. Öffentliche Installation, Manifest 451 und IPA unabhängig geprüft: Version/Build, Bundle-ID `de.p1337.LoRaLab`, Info.plist, ZIP und Installationslink passend. IPA **5.043.180 Bytes**, SHA-256 `76961a6d2b601f93d744160a8c81e66afc2f222fb145079175628d4c94acfe68`, identisch mit der nativen CI; Paketzeit **11.12.2026, 18:22:25 MEZ**. **BX-031 ab 451; BX-030 ab 450 und in 451 enthalten.** Reale Trainerlast und linker Click bleiben unbestätigt.
 
@@ -80,7 +90,7 @@ Herstelleranleitung: [Van Rysel 8735155](https://www.decathlon.de/p/trittfrequen
 2. Im Indoor-Bereich unter **Fahrradsensoren und Trainer** auf **Sensoren, D100 und Clicks suchen** tippen. D100, Click und den optionalen Kadenzsensor verbinden.
 3. Ein einzelner eindeutig zugeordneter, steuerbereiter D100 wird automatisch als Trainer ausgewählt. Bei mehreren Geräten oder einer gespeicherten anderen Präferenz den D100 mit **Als Trainer steuern** auswählen. Der Kadenzsensor bleibt eine Messquelle.
 4. Unter **Messquellen wählen** die Leistung auf den D100 und die Kadenz auf den zusätzlichen Sensor setzen. In den Live-Sensordaten beim Treten plausible Watt und rpm prüfen.
-5. Eine freie Fahrt oder eine bekannte Route wählen. **Demomodus ausschalten.** Mit **Fahrt mit D100 starten** eine einmalige Kopplung anfordern. Die Anfrage wartet auf die erste Trainerzuordnung und erforderliche Messdaten; der sichtbare Status nennt fehlende Voraussetzungen. Abbruch über **Kopplung abbrechen**. Nach Pause, Trennung, Gerätewechsel oder App-Hintergrund ist eine neue ausdrückliche Kopplung erforderlich.
+5. Eine freie Fahrt oder eine bekannte Route wählen. **Demomodus ausschalten.** Mit **Fahrt mit Trainer starten** eine einmalige Kopplung anfordern. Die Anfrage wartet auf die erste Trainerzuordnung und erforderliche Messdaten; der sichtbare Status nennt fehlende Voraussetzungen. Abbruch über **Kopplung abbrechen**. Nach Pause, Trennung, Gerätewechsel oder App-Hintergrund ist eine neue ausdrückliche Kopplung erforderlich.
 
 Ein Bluetooth-Verbindungsstatus allein bestätigt noch keine Steuerung. Erst **Gekoppelt** beziehungsweise **Last bestätigt** zeigt einen vom Trainer erfolgreich bestätigten Befehl. Die tatsächliche mechanische Reaktion wird anschließend durch den folgenden Test geprüft.
 
@@ -98,7 +108,7 @@ Auf einem möglichst ebenen Streckenabschnitt mit niedriger Last und gleichmäß
 4. Dasselbe mit den Gangschaltern auf dem Bildschirm prüfen. Eine kurze Tretpause und anschließend Weiterfahren darf im Simulationsmodus keine neue Kopplung erfordern.
 5. **Trainer stoppen** wählen. Danach darf weder ein später Sensorwert noch eine Bluetooth-Wiederverbindung die Laststeuerung selbstständig neu starten. Eine explizite neue Fahrt-/Kopplungsaktion ist erforderlich.
 
-Rückmeldung mit tatsächlich installiertem neuen Build: **„Build 446, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
+Rückmeldung mit tatsächlich installiertem neuen Build: **„Build [tatsächlich installiert], BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
 
 ## Verhalten und Grenzen
 

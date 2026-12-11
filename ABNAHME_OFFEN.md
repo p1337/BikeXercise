@@ -1,6 +1,14 @@
 # BikeXercise – offene Geräte- und Freigabeabnahmen
 
-## Aktuell: Build 451 – kompatible Trainer-Steuerungsmodi und Geräte-Vergessen
+## Aktuell: Folgekorrektur für Bluetooth-Initialisierung und Click-Wiederverbindung
+
+**Verifizierter Prüfbuild 452 / 2.50.452:** [Code 997b5a3](https://github.com/p1337/BikeXercise/commit/997b5a35bb37f7640260b1ef1a842ecf6f3a3852), [CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48865488561), signierte IPA und tatsächliche Installationsseite sind erfolgreich geprüft. 1.584 FTMS- und 54 Click-Adapterassertions bestanden. Der Live-Download stimmt in Version, Build, Bundle-ID und SHA-256 mit den Release-Metadaten überein. Vollständiger Paketnachweis und aktuelle Schritte: [D100_TEST.md](D100_TEST.md).
+
+Der Folgepatch behandelt vorübergehende Dienst-/Merkmalsfehler, fehlerhafte FTMS-Metadaten und fehlgeschlagene Control-Point-Anmeldungen mit begrenzten Wiederholungen. Veraltete Verbindungs-/GATT-Callbacks bleiben wirkungslos; bekannte gehaltene Click-Tasten müssen nach Verbindungsverlust zuerst losgelassen werden. Bestehende Geräte-Vergessen-, Stop-/Recovery- und Lastgrenzen bleiben erhalten. Reale D100-Last und linke Click-Tasten sind weiterhin nicht bestätigt.
+
+Die erneute Geräteprüfung betrifft die bestehenden BX-031/T01, BX-030/T01 und BX-027/T01/T02/T04; keine neue Prüf-ID und keine geschlossene Nutzerabnahme. Alle 72 bisherigen offenen Prüf-IDs bleiben erhalten.
+
+## Historie: Build 451 – kompatible Trainer-Steuerungsmodi und Geräte-Vergessen
 
 **Verifizierter Prüfbuild: 451 / 2.50.451.** [Code 01d9d6f](https://github.com/p1337/BikeXercise/commit/01d9d6fc96d790a26c30eae075847c9805e35ba6), [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48831308553) erfolgreich: vollständige native Kompilierung, aktivierte Tests, Archiv/Export, Apple-Signatur, OTA-Profil sowie Wi-Fi-/HealthKit-Entitlements geprüft. Nativ 1.513 Adapter-, 1.144 Kompatibilitäts-, 561 PowerRamp-, 573 Trainerintegrations- und 38 Persistenzassertions bestanden. Öffentliche Installation, Manifest 451 und IPA unabhängig geprüft: Version/Build, Bundle-ID `de.p1337.LoRaLab`, Info.plist, ZIP und Installationslink passend. IPA **5.043.180 Bytes**, SHA-256 `76961a6d2b601f93d744160a8c81e66afc2f222fb145079175628d4c94acfe68`, identisch mit der nativen CI; Paketzeit **11.12.2026, 18:22:25 MEZ**. **BX-031 ab 451; BX-030 ab 450 und in 451 enthalten.** Reale Trainerlast und linker Click bleiben unbestätigt.
 
