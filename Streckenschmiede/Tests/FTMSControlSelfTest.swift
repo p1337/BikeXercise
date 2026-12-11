@@ -259,6 +259,20 @@ enum FTMSControlSelfTest {
                 ftmsExpect(FTMSStatusSafetyPolicy.invalidatesPending(pendingCommand, on: status) == expected, "terminal status policy")
             }
         }
+        let targetCommands: [FTMSControlCommand] = [.requestControl, .startOrResume, .stop, .pause,
+            .setResistance(1.5), .setPower(75), .setInclination(-1.5), .setSimulationGrade(2.5)]
+        let expectedTargets: [FTMSConfirmedTargets] = [.init(), .init(), .init(), .init(),
+            .init(resistance: 1.5), .init(power: 75), .init(grade: -1.5), .init(grade: 2.5)]
+        for i in targetCommands.indices {
+            for j in targetCommands.indices {
+                var target = FTMSConfirmedTargets.accepting(targetCommands[i])
+                ftmsExpect(target == expectedTargets[i], "initial acknowledged mode")
+                target = FTMSConfirmedTargets.accepting(targetCommands[j])
+                ftmsExpect(target == expectedTargets[j], "previous target must not survive next accepted mode")
+                ftmsExpect([target.resistance != nil, target.power != nil, target.grade != nil].filter { $0 }.count <= 1,
+                    "no stale cross-mode target")
+            }
+        }
         print("FTMS control self-test passed")
     }
 }

@@ -1669,10 +1669,16 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             }
         }
         guard response.result == .success else {
-            if response.result == .controlNotPermitted { trainerAuthorizationGeneration = UUID(); trainerHasControl = false }
+            if response.result == .controlNotPermitted {
+                loseTrainerControl(response.result.message)
+                return
+            }
             trainerControlStatus = response.result.message
             return
         }
+        // Only a successful, correlated write + indication can establish a target baseline.
+        // Old targets from another mode/session must not be used by a later load planner.
+        publishConfirmedTrainerTargets(.accepting(command))
         switch command {
         case .requestControl:
             trainerHasControl = true
@@ -1690,13 +1696,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerIsRunning = false
             trainerControlStatus = "Trainer pausiert"
         case let .setResistance(value):
-            trainerTargetResistance = value
             trainerControlStatus = String(format: "Widerstand %.1f bestätigt", value)
         case let .setPower(watts):
-            trainerTargetPower = watts
             trainerControlStatus = "ERG \(watts) W bestätigt"
         case let .setInclination(percent), let .setSimulationGrade(percent):
-            trainerTargetGrade = percent
             trainerControlStatus = String(format: "Steigung %.1f %% bestätigt", percent)
         }
     }
@@ -1712,21 +1715,22 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         switch trainerStatus {
         case .reset:
-            trainerAuthorizationGeneration = UUID()
+            // Reset is not proof that the previous control lease or target still exists.
+            loseTrainerControl("Trainer wurde zurückgesetzt – Steuerung erneut anfordern")
             trainerIsRunning = false
-            trainerControlStatus = "Trainer wurde zurückgesetzt"
         case .stopped:
             trainerAuthorizationGeneration = UUID()
+            publishConfirmedTrainerTargets(.init())
             trainerIsRunning = false
             trainerControlStatus = "Trainer wurde am Gerät gestoppt"
         case .paused:
             trainerAuthorizationGeneration = UUID()
+            publishConfirmedTrainerTargets(.init())
             trainerIsRunning = false
             trainerControlStatus = "Trainer wurde am Gerät pausiert"
         case .safetyStop:
-            trainerAuthorizationGeneration = UUID()
+            loseTrainerControl("Sicherheitsstopp am Trainer")
             trainerIsRunning = false
-            trainerControlStatus = "Sicherheitsstopp am Trainer"
         case .started:
             if !trainerIsRunning { trainerAuthorizationGeneration = UUID() }
             trainerIsRunning = true
@@ -1745,7 +1749,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         trainerPowerRange = ftmsPowerRanges[id]
     }
 
+    private func publishConfirmedTrainerTargets(_ targets: FTMSConfirmedTargets) {
+        trainerTargetResistance = targets.resistance
+        trainerTargetPower = targets.power
+        trainerTargetGrade = targets.grade
+    }
+
     private func failTrainerCommand(_ message: String) {
+        publishConfirmedTrainerTargets(.init())
         trainerAuthorizationGeneration = UUID()
         if let id = trainerDeviceID {
             workoutTrainerOwnership.transportLost(trainer: id)
@@ -1769,6 +1780,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func loseTrainerControl(_ message: String) {
+        publishConfirmedTrainerTargets(.init())
         trainerAuthorizationGeneration = UUID()
         if trainerCommandInFlight || trainerIsRunning || workoutTrainerOwnership.session != nil ||
             trainerStopGate.state == .waitingForPrevious || trainerStopGate.state == .waitingForStop ||

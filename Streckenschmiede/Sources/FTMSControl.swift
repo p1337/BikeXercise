@@ -453,3 +453,19 @@ enum FTMSStatusSafetyPolicy {
         }
     }
 }
+
+/// ACK provenance: only the latest accepted target mode is a usable baseline.
+struct FTMSConfirmedTargets: Equatable {
+    var resistance: Double?
+    var power: Int?
+    var grade: Double?
+
+    static func accepting(_ command: FTMSControlCommand) -> Self {
+        switch command {
+        case let .setResistance(value): return Self(resistance: value)
+        case let .setPower(value): return Self(power: value)
+        case let .setInclination(value), let .setSimulationGrade(value): return Self(grade: value)
+        case .requestControl, .startOrResume, .stop, .pause: return Self()
+        }
+    }
+}
