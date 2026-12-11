@@ -386,3 +386,10 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 
 ### Laufabgleich 11.12.2026 11:32 MEZ – BX-027/T04 + BX-006
 - Build 437 CI, Apple-signiertes OTA und Pages erfolgreich; unabhängiger Store-Abruf nicht möglich. T04 sowie BX-006/T01,T02 weiterhin nicht als physische Lastabnahme freigegeben. Neue Regression für kommende native Prüfung: erfolgreiche Resistance→Power→Grade-ACKs dürfen jeweils nur den zuletzt bestätigten Zielmodus erhalten; Start/Stop/Pause/Reset/Controlverlust und ControlNotPermitted lassen keinen alten Zielwert als neue Lastbasis gelten. Bei Reset laufende/unsichere Sitzung über bestehenden manuellen Recovery-Pfad absichern; keine neue Lastfreigabe. 192 isolierte Swift-Zielkernassertions bestanden, native Prüfung ausstehend. Passive D100-Diagnose aus 09:38 bleibt offen. Aktuelle Datei enthält 56 eindeutig nummerierte offene Tests (gleich wie 2cbc1bb und fc9da34), nicht 65; alle vorhandenen Inhalte und IDs unverändert, keine Abnahme.
+
+
+## Neue Puls-/SpO2-Quellen – BX-028 und BX-029 (11.12.2026, noch nicht testbereit)
+
+- [ ] BX-028/T01: Standard-Bluetooth-Puls einschließlich Quellenpräferenz, Ausfall, fehlendem Hautkontakt und 5-s-Frischegrenze in Cockpit, Indoor-/Outdoor-Aufzeichnung prüfen. Mindestbuild erst nach verifiziertem Release eintragen. Erwartet: nur frischer echter Puls; alter/getrennter Sensor bleibt kein Live-Wert. D100-Steuerung unverändert weiter testbar.
+- [ ] BX-028/T02: Apple-Health-Lesezugriff ausdrücklich erteilen, verfügbare Herzfrequenz einer Ring-/Apple-Watch-/anderen Health-Quelle mit Originalmesszeit und Quellenname vergleichen. Alte Werte nur unter letzter Messung, niemals als aktueller Fahrpuls; fehlende oder nicht freigegebene Daten bleiben leer. Direkter Watch-Livestream ist damit nicht zugesagt. Mindestbuild offen.
+- [ ] BX-029/T01: Verfügbare Ring-SpO2-Probe in Health mit BikeXercise vergleichen: identischer Prozentwert, Originalzeit und Datenquelle; 0.98 wird 98 %. Bei fehlendem SpO2-Export der Ring-App eindeutiger fehlender Messwert. Gerätetest erst nach verifiziertem Release; kein direkter proprietärer Ring-Zugriff behauptet.

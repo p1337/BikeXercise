@@ -61,10 +61,12 @@ Stand: 11.12.2026 · Branch `streckenschmiede-ios` · Store: https://p1337.githu
 | BX-025 | Reale Streckenhöhen und dynamische Fahrphysik ohne feste Geschwindigkeiten |
 | BX-026 | Kreisverkehrsausfahrt vor der Einfahrt wählen |
 | BX-027 | Virtuelle Gangschaltung über Click und Kassetten-Joystick |
+| BX-028 | Pulsquellen aus Bluetooth, Smart Ring, Apple Watch und Apple Health |
+| BX-029 | Blutsauerstoff aus Smart Ring über Apple Health mit Messzeit und Herkunft |
 
 **Historische Zuordnung:** „BX-018 Aufzeichnung/T01“ → **BX-018/T01**; „BX-018 Schutz/T01“ → **BX-023/T01**. Neue Kamerameldung unter BX-002 → **BX-024**; neue Kreisverkehrsmeldung unter BX-002 → **BX-026**; neue Kappelberg-/Höhenmeldung unter BX-005/BX-006 → **BX-025**. Die älteren Hauptaufträge BX-002, BX-005 und BX-006 samt ihren bisherigen Tests bleiben bestehen. Die frühere doppelte Fahrerprofil-Überschrift BX-022 wurde bereits zusammengeführt; Fahrerprofil bleibt BX-022. Historische Meldungen mit alter Zuordnung sind Belege, keine gültige neue Nummernvergabe.
 
-**Vergaberegel:** Eine Haupt-ID bezeichnet genau einen Auftrag, bleibt dauerhaft an diesen gebunden und wird niemals wiederverwendet. Vor Vergabe aktuellen Branch, Register, Abnahmeliste, Automationsauftrag und bei Unklarheit Historie abgleichen. Neue Haupt-ID größer als die höchste bereits vergebene ID wählen, auch bei geschlossenen oder archivierten Aufgaben. Aktuell höchste vergebene ID: **BX-027**; nächste neue ID erst nach erneutem Abgleich vergeben. Vorhandene historische HIST/Txx-Prüfpunkte behalten ihre IDs.
+**Vergaberegel:** Eine Haupt-ID bezeichnet genau einen Auftrag, bleibt dauerhaft an diesen gebunden und wird niemals wiederverwendet. Vor Vergabe aktuellen Branch, Register, Abnahmeliste, Automationsauftrag und bei Unklarheit Historie abgleichen. Neue Haupt-ID größer als die höchste bereits vergebene ID wählen, auch bei geschlossenen oder archivierten Aufgaben. Aktuell höchste vergebene ID: **BX-029**; nächste neue ID erst nach erneutem Abgleich vergeben. Vorhandene historische HIST/Txx-Prüfpunkte behalten ihre IDs. BX-028/029 am 11.12.2026 nach Abgleich des Branchs a33fae6, aller bisherigen 27 Register-/Hauptaufträge, 56 offenen Tests und des bestehenden Automationsprompts (höchstens BX-027) neu vergeben; keine alten IDs oder Abnahmen ersetzt.
 
 **Aktuell höchste Umsetzungspriorität, ausschließlich im bestehenden stündlichen Entwicklungslauf:**
 
@@ -1620,3 +1622,30 @@ Stand: 4. November 2026. Dieses Dokument ist die verbindliche Produkt- und Abnah
 - Öffentliche Store-Seite, release.json, eindeutiges manifest-440.plist und vollständige IPA separat abgerufen: Version 2.50.440, Build 440, Bundle de.p1337.LoRaLab. IPA 4908359 Bytes, SHA-256 `86d89f6d2557cdeb2dbca73ea88825a9f69e66ca12e929911d9e1234f872c665` stimmt mit Release überein; eingebettete App-Metadaten, Signaturressourcen, Provisionierungsdatei und ZIP-Integrität geprüft. Kryptografische Apple-Signaturprüfung im erfolgreichen nativen CI-Schritt.
 - [Einrichtung und Test](D100_TEST.md) enthält Montage des optionalen Kadenzsensors, echte Messquellen, Fahrt-/Kopplungsstart und konkrete BX-027/T04-Schritte. Native Simulation setzt keinen externen Kadenzsensor voraus; reale Laständerung und Stop/Disconnect müssen noch von Robert bestätigt werden. Keine Hardwarewirkung als bestanden behauptet.
 - Veröffentlichung erfolgte nach Roberts ausdrücklicher erneuter Chatfreigabe „Ja, jetzt hochladen, bauen und veröffentlichen“. Vorheriger automatischer Upload-Blocker ist damit erledigt. Alle 27 Haupttickets und 56 offenen Tests erhalten; keine neuen Funktionen außerhalb dieser Prio-0-Korrektur aktiviert.
+
+
+## P1 · BX-028 – Pulsquellen aus Bluetooth, Smart Ring, Apple Watch und Apple Health [~]
+
+**Auftrag Robert, 11.12.2026:** Puls darf aus Smart Ring, Apple Watch, Apple Health oder anderen Bluetooth-Pulsmessern stammen. Screenshot bestätigt den Gerätenamen TCM Smart Ring; keine private Gerätekennung oder Gesundheitswerte im Repository speichern. Ausdrücklicher Anschlussauftrag im laufenden Chat, Ausnahme vom übrigen Feature-Stopp; D100-P0 bleibt erhalten.
+
+**Status bei Aufnahme:** Aufgabe aufgenommen, noch keine Implementierung dieses Umfangs. Bestehender Standard-BLE-Herzfrequenzdienst 180D/2A37 ist vorhanden. Profil-Health-Import liest nur Ruhepuls, Workout-Import nur historische Durchschnittswerte. Kein watchOS-Target/Watch-Livestream vorhanden. Tchibo nennt Oplayer Smart Life, deren Hersteller Health-Integration angibt; welche Typen tatsächlich ankommen, ist am Gerät zu prüfen.
+
+**Bereiche/Schritte:** Eigenständiger lesender HealthKit-Adapter für Herzfrequenz und Datenherkunft; ausdrücklicher Berechtigungsknopf, Start/Vordergrund und Observer-Aktualisierung ohne neue Background-Entitlements. Aktuelle Pulsquelle und Alter sichtbar machen; frischen Standard-BLE-Puls bevorzugen, vorhandene Gerätepräferenz erhalten, verfügbare frische Health-Proben als Alternative; explizite Auswahl Bluetooth/Apple Health ermöglichen. Originalmesszeit von Empfangszeit trennen. Bestehende 5-s-Frischegrenze konsistent auf Anzeige und Aufzeichnung anwenden; ungültiger/kein Hautkontakt darf keinen Live-Puls liefern. Keine Ruhepuls-/Workoutmittelwerte als aktuelle Herzfrequenz verwenden. Gemeinsamen Datenpfad in Indoor-/Outdoor-Aufzeichnung prüfen.
+
+**Abhängigkeiten/Risiken:** Vorhandene Basis-HealthKit-Signatur (BX-004), Datenfelder BX-007 und bestehende Sensorquellen. Ring-App muss jeweilige Messwerte nach Apple Health schreiben und Robert den Lesezugriff erteilen. Apple-Watch-Messwerte können über Health verzögert eintreffen; dieser Auftrag behauptet keinen direkten Live-Stream ohne Watch-App. Keine erfundenen proprietären Ring-Befehle, keine Schreibübertragung nach Health, keine Signatur-/Verteilungsänderung. Bei verweigertem/leerem Zugriff Quelle nicht als freigegeben melden.
+
+**Tests/objektive Abnahme:** Foundation-Tests für Herkunft, tatsächliche Messzeit, Werte-/Zeitvalidierung, Frischegrenze, Quellenpräferenz/Fallback, entfallene Quelle, verspätete Rückrufe und deaktivierten Health-Zweig. Bestehende BLE-/Recording-/D100-Tests sowie regulärer signierter iOS-Build. BX-028/T01: frischer BLE-Puls einschließlich Ausfall/Hautkontakt und Quellenname korrekt, keine alten Daten in Anzeige oder Aufzeichnung. BX-028/T02: nach expliziter Health-Lesefreigabe echte verfügbare Ring-/Watch-Probe mit Quelle und Messzeit; bei alten/fehlenden Daten nur letzte Messung/leer, keine behauptete Live-Verbindung. Nutzerabnahme bleibt offen.
+
+## P1 · BX-029 – Blutsauerstoff aus Smart Ring über Apple Health mit Messzeit und Herkunft [~]
+
+**Auftrag Robert, 11.12.2026:** Der Ring liefert auch Blutsauerstoff. Als eigenständige Messgröße aufnehmen, nicht mit Puls verwechseln. Zusätzlicher ausdrücklich beauftragter Anschlussumfang im laufenden Chat.
+
+**Status bei Aufnahme:** Erfasst, noch keine SpO2-Implementierung. Tchibo-Anleitung bestätigt Blutsauerstoffmessung; spezifischer Export dieser Messgröße durch Oplayer nach Health und eine offene BLE-PLX-Schnittstelle sind noch nicht nachgewiesen.
+
+**Bereiche/Schritte:** HealthKit oxygenSaturation nur lesend, Prozentwert korrekt aus 0...1 umrechnen und Werte validieren. Eigene Anzeige als letzte SpO2-Messung mit Originalzeit, Quelle und Alter. Fehlende/abgelehnte Daten eindeutig als nicht verfügbar zeigen. Keine historische Probe im Live-Pulspfad, keine erfundenen Zwischenwerte oder Diagnosen. Gemeinsame Berechtigungs-/Aktualisierungslogik mit BX-028; Ring-Einrichtung in Kurzanleitung beschreiben.
+
+**Abhängigkeiten/Risiken:** Tatsächlicher SpO2-Export der Ring-App nach Health, vorhandene App-Berechtigungen; ohne veröffentlichte Hersteller-Schnittstelle kein direkter proprietärer Bluetooth-Zugriff. Kein neues Watch-Target und keine Hardwarezusage aus dem Bluetooth-Symbol. BX-004 Health-Export bleibt zurückgestellt.
+
+**Tests/objektive Abnahme:** 0.98 Health-Einheiten ergeben 98 Prozent; NaN/Inf/ungültige Werte und unmögliche Messzeiten verwerfen; alte Messung bleibt als alt erkennbar, fehlende Daten kein Nullwert; Quelle und Messdatum bleiben erhalten. BX-029/T01: nach erteilter Lesefreigabe denselben SpO2-Wert und Messzeitpunkt wie in Apple Health anzeigen; wenn Oplayer nichts schreibt, klarer fehlender Messwert. Signierten Build und Veröffentlichung verifizieren; reale Ring-/Health-Abnahme offen lassen.
+
+**Primärquellen zur Aufnahme:** https://www.tchibo.de/service/documents/cc5d2931e0efe8bdf0e9c4f8a6948cd549efc7417c1203508fa1bdd2796c9e3e/Anleitung.pdf und https://apps.apple.com/de/app/oplayer-smart-life/id1533749122 . Allgemeine Health-Unterstützung ist kein Nachweis einzelner übertragener Datentypen.
