@@ -10,6 +10,7 @@ import hashlib
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -84,7 +85,17 @@ def main() -> None:
         fixture = root / "SensorHubFTMSFixture.swift"
         fixture.write_text(combined)
         executable = root / "sensor-hub-ftms-tests"
-        command = [args.swiftc, "-swift-version", "5",
+        # Direct toolchain binaries (xcrun --find swiftc) do not inherit
+        # xcrun's SDK selection. The fixture runs on the macOS host, not iOS.
+        sdk_args = []
+        if sys.platform == "darwin":
+            sdk = subprocess.check_output(
+                ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+                text=True, timeout=30).strip()
+            if not sdk or not Path(sdk).is_dir():
+                raise RuntimeError("macOS SDK is unavailable for the FTMS fixture")
+            sdk_args = ["-sdk", sdk]
+        command = [args.swiftc, *sdk_args, "-swift-version", "5",
                    str(sources / "FTMSControl.swift"), str(sources / "RoadTrainerPowerRamp.swift"),
                    str(sources / "RoadTrainerSimulation.swift"), str(sources / "ClickBridgeCore.swift"),
                    str(fixture), "-o", str(executable)]
