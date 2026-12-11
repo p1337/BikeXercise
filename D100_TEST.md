@@ -1,0 +1,53 @@
+# D100, Click und Trittfrequenzsensor – Einrichtung und Prüfung
+
+## Prüfstand
+
+Veröffentlichter Prüfbuild: **440 / 2.50.440**, Code [275b0ab](https://github.com/p1337/BikeXercise/commit/275b0ab3333e27ac6f9a58f7440665d814ca48dd).
+
+**Apple-CI, Signatur, Veröffentlichung und öffentlicher Store-/Manifest-/IPA-Abruf sind bestätigt.** Vor dem Lasttest muss der installierte Build 440 auf dem iPhone geprüft sein. Die physische Geräteabnahme bleibt offen. [Build und Prüfergebnisse](https://github.com/p1337/BikeXercise/actions/runs/48770168112) · [Installation](https://p1337.github.io/BikeXercise/)
+
+## Sensor montieren
+
+Für Trittfrequenz gehört der Sensor **an den Kurbelarm**, den Hebel zwischen Pedal und Tretlager. Die Innenseite der linken Kurbel ist ein geeigneter Platz, wenn der Sensor beim Drehen genügend Abstand zum Rahmen und zum Schuh hat. Mit der passenden Gummihalterung befestigen. Er gehört nicht auf den Pedalkörper.
+
+Ein zuvor an der Vorderradnabe befestigter Sensor hat dort Radumdrehungen gemessen. Auf dem direkt angetriebenen D100 steht das Vorderrad still. Ein reiner Geschwindigkeitssensor lässt sich nicht durch Umsetzen in einen Kadenzsensor verwandeln; das konkrete Sensormodell muss einen Trittfrequenzmodus unterstützen.
+
+**Nur für den umschaltbaren Van-Rysel-Sensor 8735155:** Batterie herausnehmen und wieder einsetzen wechselt den Modus. Rot bedeutet Trittfrequenz, Grün Geschwindigkeit. Für die Kopplung die Kurbel einige Male drehen. Die beiden Messarten sind mit einem einzelnen Sensor nicht gleichzeitig möglich. Roberts konkretes Modell ist noch nicht anhand eines Fotos oder der Artikelnummer bestätigt.
+
+Herstelleranleitung: [Van Rysel 8735155](https://www.decathlon.de/p/trittfrequenz-geschwindigkeitssensor/338331/c1m8735155).
+
+## In BikeXercise verbinden
+
+1. D100 einschalten und durch einige ruhige Pedalumdrehungen Messwerte erzeugen. Andere Trainingsapps, die den Trainer steuern, für diesen Test trennen.
+2. Im Indoor-Bereich unter **Fahrradsensoren und Trainer** auf **Sensoren, D100 und Clicks suchen** tippen. D100, Click und den optionalen Kadenzsensor verbinden.
+3. Beim D100 **Als Trainer steuern** wählen. Der Kadenzsensor ist eine Messquelle und wird nicht als Trainer ausgewählt.
+4. Unter **Messquellen wählen** die Leistung auf den D100 und die Kadenz auf den zusätzlichen Sensor setzen. In den Live-Sensordaten beim Treten plausible Watt und rpm prüfen.
+5. Eine freie Fahrt oder eine bekannte Route wählen. **Demomodus ausschalten.** Mit **Fahrt mit D100 starten** beginnt eine einmalige Kopplung zum ausgewählten Trainer. Falls die ersten Daten erst später als zehn Sekunden eintreffen, den sichtbaren Knopf **D100 koppeln** verwenden.
+
+Ein Bluetooth-Verbindungsstatus allein bestätigt noch keine Steuerung. Erst **Gekoppelt** beziehungsweise **Last bestätigt** zeigt einen vom Trainer erfolgreich bestätigten Befehl. Die tatsächliche mechanische Reaktion wird anschließend durch den folgenden Test geprüft.
+
+## BX-027/T04 – Gangwahl verändert die reale Last
+
+Auf einem möglichst ebenen Streckenabschnitt mit niedriger Last und gleichmäßigem ruhigem Treten beginnen.
+
+1. Den installierten Build notieren und auf die bestätigte Kopplung warten.
+2. Am Click zwei bis drei Gänge hochschalten. Kurz warten, bis die bestätigte Last nachgeführt ist. Erwartet: das Treten wird spürbar schwerer.
+3. Wieder zwei bis drei Gänge herunterschalten. Erwartet: das Treten wird leichter. Die gemessene Leistung bleibt ein echter Sensorwert; Schalten setzt keine erfundene Wattmessung.
+4. Dasselbe mit den Gangschaltern auf dem Bildschirm prüfen. Eine kurze Tretpause und anschließend Weiterfahren darf im Simulationsmodus keine neue Kopplung erfordern.
+5. **Trainer stoppen** wählen. Danach darf weder ein später Sensorwert noch eine Bluetooth-Wiederverbindung die Laststeuerung selbstständig neu starten. Eine explizite neue Fahrt-/Kopplungsaktion ist erforderlich.
+
+Rückmeldung: **„Build 440, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
+
+## Verhalten und Grenzen
+
+Der bevorzugte Weg verwendet native FTMS-Simulation, sofern der verbundene Trainer sie tatsächlich meldet. Ein separater Kadenzsensor ist dafür optional. Ohne diese Fähigkeit steht der getrennte ERG-Pfad nur mit seinen echten Kadenz-, Profil- und Leistungsbereichsvoraussetzungen bereit.
+
+Die Ganglast ist ein dokumentiertes Simulationsmodell aus den konfigurierten Zahnverhältnissen. Sie ist keine kalibrierte Nachbildung des gesamten mechanischen Antriebs. Bekannte Streckensteigung wird berücksichtigt; fehlende Höhe bleibt sichtbar und blockiert die Ganglast nicht. Die simulierte Lastanforderung bleibt zwischen 0 und 6 Prozent und wird bestätigt nachgeführt. An dieser Begrenzung können weitere Schaltwünsche keine höhere Last erzeugen.
+
+**0 Prozent Simulation bedeutet weiterhin Roll-/Luftwiderstand, nicht 0 Watt.** Kurze Video-/Routenwartezeiten fordern diesen Grundwiderstand an. Nutzerpause, Hintergrund, Kontrollverlust, Verbindungsfehler und Stopp bleiben getrennte terminale Zustände.
+
+## Wenn die Last unverändert bleibt
+
+Den tatsächlich installierten Build, den Kopplungsstatus und die Anzeige beim Schalten nennen. Ein Screenshot des Bereichs **D100 / FTMS-Steuerung** mit sichtbaren Fähigkeiten, Modell und Firmware hilft, den konkreten Gerätepfad zu prüfen. Bei einer offenen Stoppwarnung zuerst am Gerät sicher anhalten und den angezeigten Wiederherstellungsweg verwenden. Keine Abnahme aus einem grünen Build oder einer wechselnden Gangnummer ableiten.
+
+Herstellerangaben zum D100: [D100 mit Cog/Click](https://www.decathlon.de/p/rollentrainer-d100-interaktiv-mit-zwift-cog-und-click/355194/m8883242) · [D100-Support](https://support.decathlon.de/van-rysel-d100-1).
