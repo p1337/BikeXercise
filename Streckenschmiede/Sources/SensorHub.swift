@@ -411,7 +411,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         records[id]?.clickIssue = nil
         records[id]?.clickPhase = nil
         records[id]?.clickSide = nil
-        records[id]?.services = ClickServicePresentationPolicy.names(records[id]?.services ?? [], isTrainer: true)
+        let serviceNames = ClickServicePresentationPolicy.names(records[id]?.services ?? [], isTrainer: true)
+        records[id]?.services = serviceNames
     }
     private func retrySensor(_ peripheral: CBPeripheral) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak peripheral] in
