@@ -57,6 +57,9 @@ jobs:
         run: brew install xcodegen
       - name: Validate Swift syntax
         run: xcrun swiftc -frontend -parse Streckenschmiede/Sources/*.swift
+      - name: Typecheck enabled Health readings against the iPhone SDK
+        run: |
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -D HEALTHKIT_ENABLED -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Streckenschmiede/Sources/VitalReading.swift Streckenschmiede/Sources/HealthVitalsMonitor.swift
       - name: Test Health import cursor and retry policy
         run: |
           xcrun swiftc Streckenschmiede/Sources/HealthImportSyncPolicy.swift Streckenschmiede/Tests/HealthImportSyncPolicySelfTest.swift -o "$RUNNER_TEMP/health-import-policy-tests"

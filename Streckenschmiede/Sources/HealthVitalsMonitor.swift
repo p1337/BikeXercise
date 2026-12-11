@@ -60,8 +60,9 @@ final class HealthVitalsMonitor {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         #if HEALTHKIT_ENABLED
-        isEnabled = defaults.bool(forKey: Self.enabledDefaultsKey)
-        status = isEnabled ? "Apple Health bereit · Messungen werden beim Öffnen gelesen" : "Apple Health nicht aktiviert"
+        let enabled = defaults.bool(forKey: Self.enabledDefaultsKey)
+        isEnabled = enabled
+        status = enabled ? "Apple Health bereit · Messungen werden beim Öffnen gelesen" : "Apple Health nicht aktiviert"
         #else
         isEnabled = false
         status = "Apple Health ist in diesem Build nicht verfügbar"
