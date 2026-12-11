@@ -1,5 +1,11 @@
 # BikeXercise – offene Geräte- und Freigabeabnahmen
 
+## Aktuell: Build 445 – CI und Pages bestätigt, direkter Abruf nicht unabhängig verifiziert
+
+**Build 445 / 2.50.445 – 11.12.2026, 13:40 MEZ:** [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48780954272) für [d720913](https://github.com/p1337/BikeXercise/commit/d7209131b0b66275e2ba29afc9028fad09eb3bf9) erfolgreich: frühe native SIL-Kompilierung, Trainerwahl 35/35, StartIntent 3633/3633, Click-Lifecycle 123/123 und Empfang 37/37, SIM 222/222 und Integration 166/166, VitalReading 83/83, Pulsquellen 24/24, Health-disabled 7/7 sowie Library/HUD 22/22. FTMS-/Lastregressionen, Apple-Archiv, signierter IPA-Export, Signatur/Profil/HealthKit-Entitlements und OTA-Paketprüfung erfolgreich. Pages meldete 13:39:59 MEZ Erfolg; beide Artefakte vorhanden, nicht abgelaufen. CI-IPA-SHA-256 `74806cf6ee750bf50d2dbb2ba9e2bd19ee358f50d02870bfecf063b988afcc3f`. Unabhängiger öffentlicher Store-/Manifest-/IPA-Direktabruf in diesem Lauf wegen fehlender DNS-/HTTP-Erreichbarkeit nicht möglich; die Nutzerprüfung ist deshalb an den tatsächlich installierten Build 445 gebunden. Build 440 bleibt der zuletzt separat direkt abgerufene Stand und ist für die reklamierten Pfade nicht als Fix geeignet. Keine Nutzer-/Hardwareabnahme geschlossen.
+
+Der folgende historische Stand zu 440/441 bleibt erhalten. Für erneute P0-Prüfungen BX-027/T01/T02/T04, BX-006/T02 sowie die implementierten BLE-/Health-Lese-Teilpfade BX-028/T01/T02/T03/T04 und BX-029/T01 gilt der neue Mindestbuild 445, sofern dieser tatsächlich installiert werden konnte. Reale Last nur bei niedriger Belastung und bestätigter Steuerbereitschaft nach D100_TEST.md; manueller Stopp muss möglich sein. TCM-Direktprotokoll und eigener Watch-Livestream bleiben gesperrt/unimplementiert. Keine Änderung der offenen Test-IDs.
+
 ## P0-Korrektur nach Reklamation von Build 440 – neuer Release noch ausstehend
 
 Click-Wiederinitialisierung, FTMS-Trainerauswahl und wartender einmaliger D100-Start sind implementiert und lokal geprüft. Build 441 scheiterte am isolierten Cockpit-Grafikimport; Korrektur aufgenommen. Der neue kombinierte Mindestbuild ist erst nach erfolgreicher Apple-CI und Paketprüfung testbereit. Kein Gerätetest als bestanden markiert; **70 eindeutige offene Prüf-IDs** einschließlich neun HIST-Prüfungen bleiben erhalten.

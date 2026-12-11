@@ -2,7 +2,7 @@
 
 ## Stand
 
-BX-028 ergänzt Pulsquellen aus Bluetooth und Apple Health. BX-029 zeigt die letzte Blutsauerstoffmessung aus Apple Health separat mit Herkunft und ursprünglicher Messzeit. Implementierung und lokale Tests sind erfolgt; der Mindestbuild wird nach verifiziertem Release hier eingetragen. Reale Ring-/Watch-/Bluetooth-Abnahmen bleiben offen.
+BX-028 ergänzt Pulsquellen aus Bluetooth und Apple Health. BX-029 zeigt die letzte Blutsauerstoffmessung aus Apple Health separat mit Herkunft und ursprünglicher Messzeit. Implementierung, lokale Tests und Apple-CI einschließlich Signatur/Pages sind für [Build 445 / 2.50.445](https://github.com/p1337/BikeXercise/actions/runs/48780954272) erfolgreich. Der direkte öffentliche Paketabruf war in diesem Lauf nicht unabhängig möglich; Geräteprüfung erst bei tatsächlich installiertem Build 445. Reale Ring-/Watch-/Bluetooth-Abnahmen bleiben offen.
 
 ## TCM Smart Ring vorbereiten
 
