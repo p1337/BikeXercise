@@ -247,6 +247,18 @@ enum FTMSControlSelfTest {
         ftmsExpect(authorization != WorkoutTrainerAuthorization(trainer: trainerB, generation: oldGeneration), "snapshot differs by trainer")
         ftmsExpect(authorization != WorkoutTrainerAuthorization(trainer: trainerA, generation: newGeneration), "snapshot differs by generation")
         ftmsExpect(authorization == WorkoutTrainerAuthorization(trainer: trainerA, generation: oldGeneration), "same snapshot")
+        ftmsExpect(FTMSStatusSafetyPolicy.selection(isCurrent: true, running: true) == .unchanged, "keep running selection")
+        ftmsExpect(FTMSStatusSafetyPolicy.selection(isCurrent: true, running: false) == .unchanged, "keep idle selection")
+        ftmsExpect(FTMSStatusSafetyPolicy.selection(isCurrent: false, running: true) == .blocked, "block switching running trainer")
+        ftmsExpect(FTMSStatusSafetyPolicy.selection(isCurrent: false, running: false) == .select, "allow stopped selection")
+        let commands: [FTMSControlCommand?] = [nil, .requestControl, .startOrResume, .stop, .pause, .setResistance(1), .setPower(50), .setInclination(1), .setSimulationGrade(1)]
+        let statuses: [FTMSMachineStatus] = [.reset, .safetyStop, .stopped, .paused, .started, .controlPermissionLost, .other(0)]
+        for (i, pendingCommand) in commands.enumerated() {
+            for (j, status) in statuses.enumerated() {
+                let expected = i != 0 && (j < 2 || (j < 4 && i != 3 && i != 4))
+                ftmsExpect(FTMSStatusSafetyPolicy.invalidatesPending(pendingCommand, on: status) == expected, "terminal status policy")
+            }
+        }
         print("FTMS control self-test passed")
     }
 }

@@ -749,9 +749,12 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerControlStatus = "Der laufende Trainerbefehl muss zuerst bestätigt werden"
             return
         }
-        guard !trainerIsRunning || trainerDeviceID == id else {
+        switch FTMSStatusSafetyPolicy.selection(isCurrent: trainerDeviceID == id, running: trainerIsRunning) {
+        case .unchanged: return
+        case .blocked:
             trainerControlStatus = "Den bisherigen Trainer zuerst mit Not-Stopp anhalten"
             return
+        case .select: break
         }
         trainerAuthorizationGeneration = UUID()
         trainerCommandTimeout?.cancel()
@@ -1700,6 +1703,13 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     private func handleTrainerStatus(_ trainerStatus: FTMSMachineStatus, deviceID: UUID) {
         guard trainerDeviceID == deviceID else { return }
+        // A notification must not erase the manual-stop warning or authorize a new session.
+        guard trainerStopGate.state != .manualRequired else { return }
+        if FTMSStatusSafetyPolicy.invalidatesPending(trainerPendingCommand, on: trainerStatus) {
+            failTrainerCommand("Trainer meldet Stopp, Pause oder Reset während eines laufenden Befehls")
+            trainerIsRunning = false
+            return
+        }
         switch trainerStatus {
         case .reset:
             trainerAuthorizationGeneration = UUID()

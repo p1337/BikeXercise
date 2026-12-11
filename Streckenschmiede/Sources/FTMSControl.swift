@@ -431,3 +431,25 @@ struct WorkoutTrainerAuthorization: Equatable {
         ready && self.trainer == trainer && self.generation == generation
     }
 }
+
+/// Do not discard a live selection or let a stale command completion revive a terminal state.
+enum FTMSStatusSafetyPolicy {
+    enum Selection: Equatable { case unchanged, blocked, select }
+
+    static func selection(isCurrent: Bool, running: Bool) -> Selection {
+        if isCurrent { return .unchanged }
+        return running ? .blocked : .select
+    }
+
+    static func invalidatesPending(_ command: FTMSControlCommand?, on status: FTMSMachineStatus) -> Bool {
+        guard let command else { return false }
+        switch status {
+        case .reset, .safetyStop:
+            return true
+        case .stopped, .paused:
+            return command != .stop && command != .pause
+        default:
+            return false
+        }
+    }
+}
