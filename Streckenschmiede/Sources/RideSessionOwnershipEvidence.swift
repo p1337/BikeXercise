@@ -30,6 +30,7 @@ enum RideSessionOwnershipEvidence: Equatable {
             return .verified(Set([inMemoryRideID].compactMap { $0 }))
         }
         guard attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.referenceCount] as? NSNumber)?.uint64Value == 1,
               let persistedID = try? decodeRideID(Data(contentsOf: storeURL)) else { return .unknown }
         // A different durable owner is an inconsistency, not evidence that an
         // unrelated deletion is safe. Neither owner may be silently overwritten.
@@ -55,7 +56,8 @@ enum DurableRideSnapshotVerification {
             let parent = try fileManager.attributesOfItem(atPath: storeURL.deletingLastPathComponent().path)
             let attributes = try fileManager.attributesOfItem(atPath: storeURL.path)
             guard parent[.type] as? FileAttributeType == .typeDirectory,
-                  attributes[.type] as? FileAttributeType == .typeRegular else { return false }
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.referenceCount] as? NSNumber)?.uint64Value == 1 else { return false }
             // Compare with the canonical decoded representation, not an
             // in-memory Date that may differ at sub-millisecond precision.
             let canonical = try decoder.decode(Snapshot.self, from: encoder.encode(expected))

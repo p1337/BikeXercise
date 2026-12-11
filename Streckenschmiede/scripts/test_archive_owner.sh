@@ -53,3 +53,8 @@ xcrun swiftc -swift-version 5 \
     -lsqlite3 -o "$b/owner"
 mkdir "$b/real"; ln -s "$b/real" "$b/alias"
 BX_FIXTURE_ROOT="$b/alias/owner" "$b/owner"
+
+# Actual production ownership policy, isolated temporary session fixture.
+xcrun swiftc -swift-version 5 "$src/RideSessionOwnershipEvidence.swift" \
+    "$c/RideSessionOwnershipHardlinkSelfTest.swift" -o "$b/session-owner"
+"$b/session-owner"
