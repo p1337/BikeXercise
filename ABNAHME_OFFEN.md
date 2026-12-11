@@ -1,5 +1,14 @@
 # BikeXercise – offene Geräte- und Freigabeabnahmen
 
+## Aktueller P0-Patch vom 11.12.2026 – BX-027/T04 und BX-006
+
+Der echte Gear→Last-Adapter ist im Quellcode integriert; native CI/Release werden jetzt geprüft. Die unten historischen Angaben „nicht implementiert“ beziehen sich auf frühere Builds. **Noch keine tatsächliche D100-Abnahme und noch keine Testfreigabe für den neuen Patch vor verifiziertem Release.** Alle bestehenden IDs bleiben offen; keine neue Haupt-ID.
+
+Nach erfolgreichem Release unter BX-027/T04 getrennt prüfen: D100 mit tatsächlicher FTMS-Power-Fähigkeit und legalem 0-W-Ziel, frischen Leistungs-/Kadenzdaten, Fahrer-/Fahrradprofil und bekannter Streckensteigung verbinden; reale Fahrt starten und ausdrücklich „D100 koppeln“. Zunächst niedrige Last, 0-W-Vorbereitung und bestätigte Lastanzeige abwarten. Bei möglichst gleichmäßiger Kadenz Click +/− bzw. Joystick/Halten testen: schwerer/leichter spürbar, ungleiche Zahnverhältnisse wirksam, kein Demo-Wechsel und keine künstliche Änderung gemessener Watt. Nur veröffentlichte Buildnummer nachtragen und tatsächliche Beobachtung bewerten.
+
+BX-006/T01: bekannte Ebene/positive Steigung/Gefälle vergleichen, volle virtuelle Steigung auch oberhalb +6 % erhalten, physische Last begrenzt; passive Abfahrt ohne negative Leistung. Unter BX-006/T02: Pause/Ansicht verlassen/App-Hintergrund mit niedriger Last, Stopbestätigung und ausdrücklich erforderliche neue Kopplung; bei unbestätigtem Stopp manuell anhalten. Unbekannte Höhe oder Video-Pufferung zeigt 0 W angefordert, erst ACK bedeutet bestätigt. Sensorausfall/Timeout zunächst automatisiert prüfen; kein absichtlicher riskanter Hardwaretest.
+
+
 Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächlicher Buildnummer als bestanden markieren. Keine Nutzerabnahmen aus CI oder Download ableiten. Rückmeldung: Test-ID, OK/Fehler, Build, Gerät und Fehlerbeschreibung. Auf sichere Testumgebung achten. Bei Hardwaretests zunächst niedrige Lasten.
 
 

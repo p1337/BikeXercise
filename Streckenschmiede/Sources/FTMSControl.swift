@@ -376,6 +376,24 @@ struct WorkoutTrainerOwnership: Equatable {
     private(set) var confirmed: Target?
     private(set) var terminalRequested = false
 
+    /// Reserve before an explicit road-ride control/start handshake so manual
+    /// and structured-workout commands cannot interleave with its preparation.
+    mutating func reserve(session: UUID, trainer: UUID) -> Bool {
+        guard self.session == nil, !terminalRequested, pending == nil else { return false }
+        self.session = session
+        self.trainer = trainer
+        return true
+    }
+
+    /// Only a rejected control request, before any load/start command was sent,
+    /// can abandon a reservation without claiming a physical stop confirmation.
+    mutating func cancelReservation(session: UUID, trainer: UUID) -> Bool {
+        guard self.session == session, self.trainer == trainer,
+              pending == nil, confirmed == nil, !terminalRequested else { return false }
+        self = Self()
+        return true
+    }
+
     func permitsTarget(session: UUID, trainer: UUID, target: Target) -> Bool {
         guard !terminalRequested, pending == nil else { return false }
         if let owner = self.session {
