@@ -2,17 +2,19 @@
 
 ## Folgeprüfung nach der erneuten Reklamation
 
-Nach Bereitstellung von 445 meldet Robert weiter ausgefallene linke Tasten und eine D100-Modellwarnung trotz unverändertem aktivem Trainer. Die Modellprüfung wird korrigiert: Ein unbekannter DIS-Herstellertext ist kein Beweis für einen anderen Trainer; die ausdrückliche D100-Startaktion gilt ausschließlich für den ausgewählten Trainer und die aktuelle Sitzung. Nachweislich andere erkannte Modelle bleiben abgelehnt. Die tatsächliche Modellangabe erscheint in der Gerätekarte. Ein veröffentlichter Mindestbuild für diesen Folgepatch wird erst nach erfolgreicher nativer Prüfung und Paketkontrolle eingetragen.
+Nach Bereitstellung von 445 meldet Robert weiter ausgefallene linke Tasten und eine D100-Modellwarnung trotz unverändertem aktivem Trainer. Die Modellprüfung ist in Build 446 korrigiert: Ein unbekannter DIS-Herstellertext ist kein Beweis für einen anderen Trainer; die ausdrückliche D100-Startaktion gilt ausschließlich für den ausgewählten Trainer und die aktuelle Sitzung. Nachweislich andere erkannte Modelle bleiben abgelehnt. Die tatsächliche Modellangabe erscheint in der Gerätekarte. Veröffentlichter Mindestbuild für diesen Folgepatch: **446 / 2.50.446**; native Prüfung, Signatur und öffentliche Paketkontrolle sind erfolgreich.
 
-Die bisherige Click-Anzeige „Empfängt“ war bereits nach der RideOn-Antwort gesetzt und beweist keine Taste. Der Folgepatch trennt Verbindungsbereitschaft und tatsächlich erkannte Taste; unter **Empfangsdiagnose** stehen begrenzte Paketzähler, Tastenbitmap, Seitenfilter und letzter Pakettyp. Verlorene Benachrichtigungen beenden den Empfangszustand und verwenden die bestehende Wiederverbindung. Es werden keine neuen Controllerbefehle gesendet.
+Die bisherige Click-Anzeige „Empfängt“ war bereits nach der RideOn-Antwort gesetzt und beweist keine Taste. Build 446 trennt Verbindungsbereitschaft und tatsächlich erkannte Taste; unter **Empfangsdiagnose** stehen begrenzte Paketzähler, Tastenbitmap, Seitenfilter und letzter Pakettyp. Verlorene Benachrichtigungen beenden den Empfangszustand und verwenden die bestehende Wiederverbindung. Es werden keine neuen Controllerbefehle gesendet.
 
 Zum linken Click beschreibt das unabhängige Referenzprojekt [TrainerHUD](https://github.com/hugoBourretDesmarais/TrainerHUD/blob/master/README.md#zwift-click-v2) einen zeitabhängigen Ausfall ohne kürzliche Zwift-Nutzung. Dies ist eine mögliche Ursache, keine Diagnose von Roberts Gerät. Nach frischer Verbindung Links/Minus sofort und erneut nach über einer Minute vergleichen. Ein unverändert neutraler oder fehlender Tastenstrom ist nicht durch andere Tastenmasken zu ersetzen. Ohne belegten Gerätetest gilt die linke Funktion weiterhin als offen.
 
 ## Prüfstand
 
-Aktueller veröffentlichter Prüfbuild: **445 / 2.50.445**. [Apple-CI](https://github.com/p1337/BikeXercise/actions/runs/48780954272), signiertes Paket und öffentlicher Store-/Manifest-/IPA-Abruf sind geprüft. Robert hatte auf **Build 440** ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt; diese Reklamation bleibt bis zur erneuten Geräteprüfung offen.
+Aktueller veröffentlichter Prüfbuild: **446 / 2.50.446**. [Apple-CI](https://github.com/p1337/BikeXercise/actions/runs/48790388497), signiertes Paket und öffentlicher Store-/Manifest-/IPA-Abruf sind geprüft. Robert hatte auf **Build 440** ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt; diese Reklamation bleibt bis zur erneuten Geräteprüfung offen.
 
-Die nachfolgenden Schritte beschreiben den korrigierten Prüfbuild mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Mindestbuild 445 / 2.50.445; reale Geräteabnahme weiterhin offen.** Build 441 scheiterte am isolierten Grafiktest; dessen Importfehler und die anschließenden nativen Compilerfehler aus 442–444 sind in 445 behoben. Bei offenem Stoppstatus keine Last anfordern; sicher manuell anhalten. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
+Die nachfolgenden Schritte beschreiben den korrigierten Prüfbuild mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Mindestbuild 446 / 2.50.446; reale Geräteabnahme weiterhin offen.** Build 441 scheiterte am isolierten Grafiktest; dessen Importfehler und die anschließenden nativen Compilerfehler aus 442–444 sind in 445 behoben. Bei offenem Stoppstatus keine Last anfordern; sicher manuell anhalten. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
+
+**Release-Nachweis 446:** Pages erfolgreich am 11.12.2026 um 14:33:36 MEZ; IPA 5.003.288 Bytes, SHA-256 `e82b16332c292c9e5476244466e980570ca37eacc56fa8481b06ab6855ff4de0` identisch zwischen Apple-CI und unabhängigem öffentlichen Download. Modellkorrektur und Click-Empfangsdiagnose sind enthalten; tatsächliche Widerstandsänderung und linke Tasten bleiben zu bestätigen.
 
 ## Sensor montieren
 
@@ -36,7 +38,7 @@ Ein Bluetooth-Verbindungsstatus allein bestätigt noch keine Steuerung. Erst **G
 
 ## BX-027/T01/T02 – linker Click nach Wiederverbindung
 
-Nach Verbindung die letzte tatsächlich erkannte Taste prüfen. Links Minus und die vier Pfeile einzeln drücken; jede Taste muss am Controller erkannt werden und die zugehörige Bedienung auslösen. Nach App-Neustart und erneuter Verbindung wiederholen. „Verbunden“ und die frühere Anzeige „Empfängt“ allein genügen nicht. Ab veröffentlichtem Folgepatch zeigt **Tasteneingabe bestätigt** eine erkannte Taste innerhalb dieser Verbindung; **Bereit – noch keine Tasteneingabe** zeigt nur den erfolgreichen Handshake. Bei ausbleibender Funktion **Empfangsdiagnose** öffnen und Zähler vor/nach den Tastendrücken vergleichen. Bei einer Seitenwarnung die tatsächliche Links-/Rechtszuordnung vergleichen; keine neue Zuordnung nur aus der Reihenfolge der Geräte ableiten.
+Nach Verbindung die letzte tatsächlich erkannte Taste prüfen. Links Minus und die vier Pfeile einzeln drücken; jede Taste muss am Controller erkannt werden und die zugehörige Bedienung auslösen. Nach App-Neustart und erneuter Verbindung wiederholen. „Verbunden“ und die frühere Anzeige „Empfängt“ allein genügen nicht. Ab Build 446 zeigt **Tasteneingabe bestätigt** eine erkannte Taste innerhalb dieser Verbindung; **Bereit – noch keine Tasteneingabe** zeigt nur den erfolgreichen Handshake. Bei ausbleibender Funktion **Empfangsdiagnose** öffnen und Zähler vor/nach den Tastendrücken vergleichen. Bei einer Seitenwarnung die tatsächliche Links-/Rechtszuordnung vergleichen; keine neue Zuordnung nur aus der Reihenfolge der Geräte ableiten.
 
 ## BX-027/T04 – Gangwahl verändert die reale Last
 
@@ -48,7 +50,7 @@ Auf einem möglichst ebenen Streckenabschnitt mit niedriger Last und gleichmäß
 4. Dasselbe mit den Gangschaltern auf dem Bildschirm prüfen. Eine kurze Tretpause und anschließend Weiterfahren darf im Simulationsmodus keine neue Kopplung erfordern.
 5. **Trainer stoppen** wählen. Danach darf weder ein später Sensorwert noch eine Bluetooth-Wiederverbindung die Laststeuerung selbstständig neu starten. Eine explizite neue Fahrt-/Kopplungsaktion ist erforderlich.
 
-Rückmeldung mit tatsächlich installiertem neuen Build: **„Build 445, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
+Rückmeldung mit tatsächlich installiertem neuen Build: **„Build 446, BX-027/T04: Plus schwerer, Minus leichter, Stopp bestanden“** oder die konkrete Abweichung. Ohne reale Bestätigung bleibt dieser Prüfpunkt offen.
 
 ## Verhalten und Grenzen
 
