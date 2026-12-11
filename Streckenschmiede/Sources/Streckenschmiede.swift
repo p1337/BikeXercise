@@ -891,20 +891,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func currentRideGPXData() throws -> Data {
-        let gpxDocument = GPXDocument(
-            version: "1.1",
-            creator: "BikeXercise",
-            waypoints: [],
-            routes: [],
-            tracks: [GPXTrack(
-                name: "BikeXercise Fahrt",
-                detail: nil,
-                segments: [GPXTrackSegment(points: sessionEngine.samples.map(
-                    RideSampleGPXMapper.point(from:)
-                ))]
-            )]
-        )
-        return try GPXCodec.encode(gpxDocument)
+        try RideSampleGPXMapper.encode(samples: sessionEngine.samples)
     }
 
     private func writeDailyGPX(now: Date) throws -> URL {
@@ -918,7 +905,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         if snapshot.phase == .finished {
             try sessionEngine.requireDurableFinishedSnapshot(now: now)
         }
-        let gpxData = try currentRideGPXData()
+        let gpxData = try RideSampleGPXMapper.encode(samples: snapshot.samples)
         let dateFormatter = DateFormatter()
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         dateFormatter.calendar = .autoupdatingCurrent

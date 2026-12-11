@@ -58,3 +58,14 @@ BX_FIXTURE_ROOT="$b/alias/owner" "$b/owner"
 xcrun swiftc -swift-version 5 "$src/RideSessionOwnershipEvidence.swift" \
     "$c/RideSessionOwnershipHardlinkSelfTest.swift" -o "$b/session-owner"
 "$b/session-owner"
+
+# Actual session + production GPX encoder/decoder; worker candidates remain
+# in the isolated test target. No HealthKit or production storage.
+xcrun swiftc -swift-version 5 \
+    "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
+    "$src/RideSessionOwnershipEvidence.swift" "$src/RideSessionEngine.swift" \
+    "$src/HealthRideOriginalSamplesCore.swift" "$src/RideArchive.swift" \
+    "$src/GPXCodec.swift" "$src/RideSensorRecording.swift" \
+    "$c/ArchiveFinalizedSnapshotInput.swift" "$c/ArchiveFinalizedGPXPlan.swift" \
+    "$c/ArchiveFinalizedNativeSelfTest.swift" -o "$b/finalized-native"
+"$b/finalized-native"

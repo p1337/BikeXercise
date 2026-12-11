@@ -150,3 +150,23 @@ enum RideSampleGPXMapper {
         )
     }
 }
+
+// A single deterministic encoder for live export and frozen archive input.
+extension RideSampleGPXMapper {
+    static func encode(samples: [RideSample]) throws -> Data {
+        let gpxDocument = GPXDocument(
+            version: "1.1",
+            creator: "BikeXercise",
+            waypoints: [],
+            routes: [],
+            tracks: [GPXTrack(
+                name: "BikeXercise Fahrt",
+                detail: nil,
+                segments: [GPXTrackSegment(points: samples.map(
+                    RideSampleGPXMapper.point(from:)
+                ))]
+            )]
+        )
+        return try GPXCodec.encode(gpxDocument)
+    }
+}
