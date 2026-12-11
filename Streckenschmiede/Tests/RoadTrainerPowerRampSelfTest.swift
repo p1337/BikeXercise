@@ -75,10 +75,19 @@ enum RoadTrainerPowerRampSelfTest {
 
         expectRoad(RoadTrainerModelEvidence.isD100("VAN RYSEL D100"), "DIS model")
         expectRoad(RoadTrainerModelEvidence.isD100("8883242"), "DIS model product code")
+        expectRoad(RoadTrainerModelEvidence.isD100("8830223"), "original D100 product code")
+        for reference in ["8830224", "8830222", "8735158"] {
+            expectRoad(RoadTrainerModelEvidence.isD100(reference), "official regional D100 product code")
+        }
         expectRoad(!RoadTrainerModelEvidence.isD100("D1000"), "no substring device match")
         expectRoad(!RoadTrainerModelEvidence.permits(model: nil, explicitlyConfirmedD100: false), "no implicit model from name")
         expectRoad(RoadTrainerModelEvidence.permits(model: nil, explicitlyConfirmedD100: true), "explicit model selection if DIS missing")
         expectRoad(!RoadTrainerModelEvidence.permits(model: "D900", explicitlyConfirmedD100: true), "conflicting DIS cannot be overridden")
+        expectRoad(!RoadTrainerModelEvidence.permits(model: "VANRYSEL-HT", explicitlyConfirmedD100: false), "generic family is no automatic model proof")
+        expectRoad(RoadTrainerModelEvidence.permits(model: "VANRYSEL-HT", explicitlyConfirmedD100: true), "explicit D100 choice permits generic family descriptor")
+        expectRoad(RoadTrainerModelEvidence.permits(model: "Van Rysel HT", explicitlyConfirmedD100: true), "family separators normalized")
+        expectRoad(!RoadTrainerModelEvidence.permits(model: "VANRYSEL-HT D500", explicitlyConfirmedD100: true), "concrete different model still wins")
+        expectRoad(!RoadTrainerModelEvidence.permits(model: "D1000", explicitlyConfirmedD100: true), "explicit action cannot turn another model into D100")
 
         let owner = UUID(), trainer = UUID(), other = UUID()
         var ownership = WorkoutTrainerOwnership()

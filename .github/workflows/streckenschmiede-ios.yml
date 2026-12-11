@@ -358,6 +358,14 @@ jobs:
           "$RUNNER_TEMP/road-trainer-ramp-tests"
           xcrun swiftc Streckenschmiede/Sources/ClickBridgeCore.swift Streckenschmiede/Sources/IndoorGearControl.swift Streckenschmiede/Sources/IndoorTrainerLoadModel.swift Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Sources/RoadTrainerPowerRamp.swift Streckenschmiede/Tests/IndoorTrainerIntegrationSelfTest.swift -o "$RUNNER_TEMP/indoor-trainer-integration-tests"
           "$RUNNER_TEMP/indoor-trainer-integration-tests"
+      - name: Test D100 simulation gears without cadence and sensor coasting
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/RoadTrainerSimulation.swift Streckenschmiede/Tests/RoadTrainerSimulationSelfTest.swift -o "$RUNNER_TEMP/road-trainer-simulation-tests"
+          "$RUNNER_TEMP/road-trainer-simulation-tests"
+          xcrun swiftc Streckenschmiede/Sources/ClickBridgeCore.swift Streckenschmiede/Sources/IndoorGearControl.swift Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Sources/RoadTrainerSimulation.swift Streckenschmiede/Tests/RoadTrainerSimulationIntegrationSelfTest.swift -o "$RUNNER_TEMP/road-trainer-simulation-integration-tests"
+          "$RUNNER_TEMP/road-trainer-simulation-integration-tests"
+          xcrun swiftc Streckenschmiede/Sources/RoadTrainerSensorPolicy.swift Streckenschmiede/Tests/RoadTrainerSensorPolicySelfTest.swift -o "$RUNNER_TEMP/road-trainer-sensor-tests"
+          "$RUNNER_TEMP/road-trainer-sensor-tests"
       - name: Test reused Click V2 protocol and gear-intent core
         run: |
           xcrun swiftc Streckenschmiede/Sources/ClickBridgeCore.swift Streckenschmiede/Tests/ClickBridgeCoreSelfTest.swift -o "$RUNNER_TEMP/clickbridge-core-tests"

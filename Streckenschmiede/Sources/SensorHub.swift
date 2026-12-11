@@ -68,25 +68,30 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var roadTrainerActive = false
     @Published private(set) var roadTrainerStatus = "Trainerlast nicht gekoppelt"
     @Published private(set) var roadTrainerConfirmedPower: Int?
+    @Published private(set) var roadTrainerConfirmedGrade: Double?
     // Virtual model selection associated with a matching load ACK, never a
     // report that the physical trainer has a mechanical or native gear number.
     @Published private(set) var roadTrainerConfirmedGear: Int?
+    private enum RoadTrainerMode: Equatable { case simulation, power }
     private enum RoadTrainerPhase: Equatable { case control, prime, start, running, stopping }
     private struct RoadTrainerSession {
         let session: UUID
         let trainer: UUID
-        let cadenceSource: UUID
-        let powerSource: UUID
+        let mode: RoadTrainerMode
+        let cadenceSource: UUID?
+        let powerSource: UUID?
         let explicitlyConfirmedD100: Bool
-        let powerRange: FTMSValueRange
+        let powerRange: FTMSValueRange?
         var phase: RoadTrainerPhase
         var authorization: WorkoutTrainerAuthorization?
         var pendingToken: UUID?
         var pendingGear: Int?
         var requestedWatts: Double = 0
+        var requestedGrade: Double = 0
         var requestedGear: Int = 1
         var inputAt: TimeInterval
-        var ramp: RoadTrainerPowerRamp
+        var ramp: RoadTrainerPowerRamp?
+        var simulationRamp = RoadTrainerSimulationRamp()
     }
     private var roadTrainer: RoadTrainerSession?
     private var roadTrainerWatchdog: DispatchSourceTimer?
@@ -234,6 +239,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             cancelClickDeadline(id)
             nextAutoAttempt.removeValue(forKey: id)
             revolutionStates.removeValue(forKey: id)
+            roadCrankEvidence.removeValue(forKey: id)
             if let peripheral = peripherals[id], manager?.state == .poweredOn,
                peripheral.state == .connected || peripheral.state == .connecting {
                 manager.cancelPeripheralConnection(peripheral)
@@ -380,6 +386,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
     }
     private var revolutionStates: [UUID: [BikeRevolutionProfile: BikeRevolutionTracker]] = [:]
+    private var roadCrankEvidence: [UUID: [BikeRevolutionProfile: RoadTrainerCrankEvidence]] = [:]
     private var heartRateSource: UUID?
     private var cadenceSource: UUID?
     private var powerSource: UUID?
@@ -522,6 +529,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
               abs(wheelCircumferenceMeters - meters) > 0.000001 else { return }
         wheelCircumferenceMeters = meters
         revolutionStates.removeAll()
+        roadCrankEvidence.removeAll()
         for id in Array(records.keys) where records[id]?.services.contains("Tempo/Kadenz") == true ||
                 records[id]?.services.contains("Leistung") == true {
             records[id]?.speedKmh = nil
@@ -592,6 +600,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         clickSubscribedUUIDs.removeAll()
         clickWriteQueues.removeAll()
         revolutionStates.removeAll()
+        roadCrankEvidence.removeAll()
         metricUpdateTimes.removeAll()
         metricReceiveUptimes.removeAll()
         for peripheral in peripherals.values { peripheral.delegate = nil }
@@ -919,16 +928,52 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
     }
 
+    var roadTrainerUsesSimulation: Bool {
+        if let road = roadTrainer { return road.mode == .simulation }
+        return trainerCapabilities.indoorBikeSimulation
+    }
+
     var roadTrainerCadenceRPM: Double? {
-        guard let id = cadenceSource, freshRoadMetric(.cadence, from: id),
-              let value = cadenceRpm, value.isFinite, (0...255).contains(value) else { return nil }
-        return value
+        // A running ERG session owns its sources. An unrelated sensor becoming
+        // the newest cockpit source must not silently replace its feedback.
+        let id = roadTrainer?.mode == .power ? roadTrainer?.cadenceSource : cadenceSource
+        guard let id else { return nil }
+        return roadCadenceRPM(from: id)
     }
 
     var roadTrainerPowerWatts: Int? {
-        guard let id = powerSource, freshRoadMetric(.power, from: id),
-              let value = powerWatts, (0...5_000).contains(value) else { return nil }
+        let id = roadTrainer?.mode == .power ? roadTrainer?.powerSource : powerSource
+        guard let id else { return nil }
+        return roadPowerWatts(from: id)
+    }
+
+    private func roadCadenceRPM(from id: UUID) -> Double? {
+        guard records[id]?.isConnected == true, connectionAllowed(id),
+              let value = records[id]?.cadenceRpm, value.isFinite, (0...255).contains(value) else { return nil }
+        if freshRoadMetric(.cadence, from: id) { return value }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let measuredAt = metricReceiveUptimes[.cadence]?[id],
+              now >= measuredAt, now - measuredAt >= RoadTrainerCrankEvidence.stationaryInterval,
+              let evidence = roadCrankEvidence[id] else { return nil }
+        // The normal revolution tracker emits zero only after four seconds.
+        // Fresh identical crank packets can safely establish zero earlier for
+        // ERG coasting, without pretending the old positive RPM was refreshed.
+        return evidence.values.contains(where: { $0.stationaryCadence(at: now) == 0 }) ? 0 : nil
+    }
+
+    private func roadPowerWatts(from id: UUID) -> Int? {
+        guard freshRoadMetric(.power, from: id),
+              let value = records[id]?.powerWatts, (0...5_000).contains(value) else { return nil }
         return value
+    }
+
+    private func hasFreshRoadTrainerTelemetry(_ id: UUID) -> Bool {
+        if roadPowerWatts(from: id) != nil { return true }
+        guard freshRoadMetric(.speed, from: id),
+              let value = records[id]?.speedKmh else { return false }
+        // Zero is a valid, freshly received stop/coasting measurement. SIM
+        // does not need a crank sensor or a fabricated nonzero cadence.
+        return value.isFinite && (0...200).contains(value)
     }
 
     var roadTrainerAvailabilityIssue: String? { roadTrainerIssue(explicitlyConfirmedD100: true) }
@@ -947,10 +992,6 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             explicitlyConfirmedD100: explicitlyConfirmedD100) else {
             return "D100-Gerätemodell fehlt oder widerspricht dem gewählten Trainer"
         }
-        guard trainerCapabilities.power else { return "Der Trainer meldet keine FTMS-Leistungssteuerung" }
-        guard let range = trainerPowerRange, RoadTrainerPowerRamp(range: range) != nil else {
-            return "Trainerbereich muss 0 W und Schritte von höchstens 10 W unterstützen"
-        }
         guard trainerRecovery.owner == nil,
               trainerStopGate.state == .idle || trainerStopGate.state == .confirmed else {
             return "Zuerst den offenen Trainerstopp klären"
@@ -959,6 +1000,13 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return "Die laufende Trainersteuerung zuerst beenden"
         }
         guard !trainerIsRunning || trainerHasControl else { return "Laufenden Trainer zuerst manuell anhalten" }
+        if trainerCapabilities.indoorBikeSimulation {
+            return hasFreshRoadTrainerTelemetry(id) ? nil : "Aktuelle Geschwindigkeit oder Leistung vom D100 fehlt"
+        }
+        guard trainerCapabilities.power else { return "Der Trainer meldet weder FTMS-Simulation noch Leistungssteuerung" }
+        guard let range = trainerPowerRange, RoadTrainerPowerRamp(range: range) != nil else {
+            return "ERG-Ersatzmodus braucht 0 W und Schritte von höchstens 10 W"
+        }
         guard roadTrainerCadenceRPM != nil else { return "Aktuelle Kadenz vom Trainer oder Kadenzsensor fehlt" }
         guard roadTrainerPowerWatts != nil else { return "Aktuelle gemessene Leistung fehlt" }
         return nil
@@ -972,38 +1020,67 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             roadTrainerStatus = issue
             return false
         }
-        guard roadTrainer == nil, let id = trainerDeviceID,
-              let cadenceSource, let powerSource, let range = trainerPowerRange,
-              let ramp = RoadTrainerPowerRamp(range: range) else { return false }
+        guard roadTrainer == nil, let id = trainerDeviceID else { return false }
+        let mode: RoadTrainerMode = trainerCapabilities.indoorBikeSimulation ? .simulation : .power
+        let range = mode == .power ? trainerPowerRange : nil
+        let ramp = range.flatMap { RoadTrainerPowerRamp(range: $0) }
+        if mode == .power {
+            guard cadenceSource != nil, powerSource != nil, ramp != nil else { return false }
+        }
         if trainerStopGate.state == .confirmed {
             guard trainerStopGate.beginNewSession(explicit: true, connected: true, noPending: true) else { return false }
         }
         guard workoutTrainerOwnership.reserve(session: session, trainer: id) else { return false }
-        roadTrainer = RoadTrainerSession(session: session, trainer: id,
-            cadenceSource: cadenceSource, powerSource: powerSource,
+        let initialPhase: RoadTrainerPhase = !trainerHasControl ? .control :
+            (mode == .simulation && !trainerIsRunning ? .start : .prime)
+        roadTrainer = RoadTrainerSession(session: session, trainer: id, mode: mode,
+            cadenceSource: mode == .power ? cadenceSource : nil,
+            powerSource: mode == .power ? powerSource : nil,
             explicitlyConfirmedD100: confirmedD100, powerRange: range,
-            phase: trainerHasControl ? .prime : .control,
+            phase: initialPhase,
             inputAt: ProcessInfo.processInfo.systemUptime, ramp: ramp)
         roadTrainerSession = session
         roadTrainerActive = false
         roadTrainerConfirmedPower = nil
+        roadTrainerConfirmedGrade = nil
         roadTrainerConfirmedGear = nil
-        roadTrainerStatus = "D100-Kopplung wird mit 0 W vorbereitet"
+        roadTrainerStatus = mode == .simulation ? "D100-Simulation wird gekoppelt" : "D100-ERG-Kopplung wird mit 0 W vorbereitet"
         startRoadTrainerWatchdog()
-        if trainerHasControl { sendRoadTrainerCommand(.setPower(0), phase: .prime) }
-        else { sendRoadTrainerCommand(.requestControl, phase: .control) }
+        if !trainerHasControl {
+            sendRoadTrainerCommand(.requestControl, phase: .control)
+        } else if mode == .simulation {
+            if trainerIsRunning { sendRoadTrainerCommand(.setSimulationGrade(0), phase: .prime) }
+            else { sendRoadTrainerCommand(.startOrResume, phase: .start) }
+        } else {
+            sendRoadTrainerCommand(.setPower(0), phase: .prime)
+        }
         return roadTrainer != nil
     }
 
     /// Latest input replaces the previous request; held keys never build a BLE
     /// command queue. The model uses actual received cadence, never demo RPM.
     func updateRoadTrainerPower(session: UUID, requestedWatts: Double, gear: Int) {
-        guard var road = roadTrainer, road.session == session, road.phase != .stopping else { return }
+        guard var road = roadTrainer, road.session == session,
+              road.mode == .power, road.phase != .stopping else { return }
         guard requestedWatts.isFinite, requestedWatts >= 0, (1...64).contains(gear) else {
             stopRoadTrainerControl(session: session, reason: "Ungültiges Lastmodell – Kopplung angehalten")
             return
         }
         road.requestedWatts = min(600, requestedWatts)
+        road.requestedGear = gear
+        road.inputAt = ProcessInfo.processInfo.systemUptime
+        roadTrainer = road
+        pollRoadTrainer()
+    }
+
+    func updateRoadTrainerSimulation(session: UUID, requestedGrade: Double, gear: Int) {
+        guard var road = roadTrainer, road.session == session,
+              road.mode == .simulation, road.phase != .stopping else { return }
+        guard requestedGrade.isFinite, (0...6).contains(requestedGrade), (1...64).contains(gear) else {
+            stopRoadTrainerControl(session: session, reason: "Ungültige Simulationslast – Kopplung angehalten")
+            return
+        }
+        road.requestedGrade = requestedGrade
         road.requestedGear = gear
         road.inputAt = ProcessInfo.processInfo.systemUptime
         roadTrainer = road
@@ -1041,23 +1118,52 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
               RoadTrainerModelEvidence.permits(model: records[road.trainer]?.model,
                   explicitlyConfirmedD100: road.explicitlyConfirmedD100),
               now >= road.inputAt, now - road.inputAt <= 1,
-              cadenceSource == road.cadenceSource, powerSource == road.powerSource,
-              let cadence = roadTrainerCadenceRPM, roadTrainerPowerWatts != nil else {
-            stopRoadTrainerControl(session: road.session, reason: "Fahrt-, Kadenz- oder Leistungsdaten fehlen – Kopplung angehalten")
+              roadTrainerInputsReady(road) else {
+            stopRoadTrainerControl(session: road.session, reason: "Aktuelle Fahrt- oder Trainerdaten fehlen – Kopplung angehalten")
             return
         }
         guard road.phase == .running else { return }
-        guard road.authorization == currentWorkoutTrainerAuthorization,
-              trainerCapabilities.power, trainerPowerRange == road.powerRange else {
+        guard road.authorization == currentWorkoutTrainerAuthorization else {
             stopRoadTrainerControl(session: road.session, reason: "Trainerfreigabe geändert – erneut ausdrücklich koppeln")
             return
         }
         guard !trainerCommandInFlight else { return }
-        // Avoid an ERG stall spiral: below 20 actual RPM no positive target.
-        let requested = cadence < 20 ? 0 : road.requestedWatts
-        guard let watts = road.ramp.next(requestedWatts: requested, at: now) else { return }
-        sendRoadTrainerCommand(.setPower(watts), phase: .running,
-            gear: watts == road.ramp.quantizedTarget(requested) ? road.requestedGear : nil)
+        switch road.mode {
+        case .simulation:
+            guard let percent = road.simulationRamp.next(requestedPercent: road.requestedGrade, at: now) else { return }
+            sendRoadTrainerCommand(.setSimulationGrade(percent), phase: .running,
+                gear: percent == road.simulationRamp.quantizedTarget(road.requestedGrade) ? road.requestedGear : nil)
+        case .power:
+            guard let id = road.cadenceSource, let cadence = roadCadenceRPM(from: id), let ramp = road.ramp else { return }
+            // Avoid an ERG stall spiral: below 20 actual RPM no positive target.
+            let requested = cadence < 20 ? 0 : road.requestedWatts
+            guard let watts = ramp.next(requestedWatts: requested, at: now) else { return }
+            sendRoadTrainerCommand(.setPower(watts), phase: .running,
+                gear: watts == ramp.quantizedTarget(requested) ? road.requestedGear : nil)
+        }
+    }
+
+    private func roadTrainerInputsReady(_ road: RoadTrainerSession) -> Bool {
+        switch road.mode {
+        case .simulation:
+            return trainerCapabilities.indoorBikeSimulation &&
+                ftmsCapabilities[road.trainer]?.indoorBikeSimulation == true &&
+                hasFreshRoadTrainerTelemetry(road.trainer)
+        case .power:
+            guard trainerCapabilities.power, ftmsCapabilities[road.trainer]?.power == true,
+                  let range = road.powerRange, trainerPowerRange == range,
+                  ftmsPowerRanges[road.trainer] == range,
+                  let cadenceID = road.cadenceSource, let powerID = road.powerSource else { return false }
+            return roadCadenceRPM(from: cadenceID) != nil && roadPowerWatts(from: powerID) != nil
+        }
+    }
+
+    private func invalidateRoadFeedbackConnection(_ id: UUID) {
+        guard let road = roadTrainer, road.mode == .power,
+              id == road.cadenceSource || id == road.powerSource else { return }
+        // Terminate on the connection event itself. A fast reconnect between
+        // watchdog ticks must not silently reuse the old session authorization.
+        stopRoadTrainerControl(session: road.session, reason: "Gebundener Fahrtsensor getrennt oder neu verbunden")
     }
 
     private func sendRoadTrainerCommand(_ command: FTMSControlCommand,
@@ -1066,14 +1172,19 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
               trainerDeviceID == road.trainer, workoutTrainerOwnership.session == road.session,
               !workoutTrainerOwnership.terminalRequested, !trainerCommandInFlight else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard foregroundActive, trainerTransportReady, trainerCapabilities.power,
-              trainerPowerRange == road.powerRange, ftmsPowerRanges[road.trainer] == road.powerRange,
+        guard foregroundActive, trainerTransportReady, roadTrainerInputsReady(road),
               RoadTrainerModelEvidence.permits(model: records[road.trainer]?.model,
                   explicitlyConfirmedD100: road.explicitlyConfirmedD100),
-              now >= road.inputAt, now - road.inputAt <= 1,
-              cadenceSource == road.cadenceSource, powerSource == road.powerSource,
-              roadTrainerCadenceRPM != nil, roadTrainerPowerWatts != nil else {
+              now >= road.inputAt, now - road.inputAt <= 1 else {
             stopRoadTrainerControl(session: road.session, reason: "Trainerbereich oder aktuelle Fahrtdaten geändert")
+            return
+        }
+        switch command {
+        case .requestControl, .startOrResume: break
+        case .setPower where road.mode == .power: break
+        case .setSimulationGrade where road.mode == .simulation: break
+        default:
+            stopRoadTrainerControl(session: road.session, reason: "Trainerbefehl passt nicht zum gekoppelten Modus")
             return
         }
         sendTrainerCommand(command, workoutSession: road.session)
@@ -1105,13 +1216,21 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         switch command {
         case .requestControl:
-            sendRoadTrainerCommand(.setPower(0), phase: .prime)
+            if road.mode == .simulation {
+                if trainerIsRunning { sendRoadTrainerCommand(.setSimulationGrade(0), phase: .prime) }
+                else { sendRoadTrainerCommand(.startOrResume, phase: .start) }
+            } else {
+                sendRoadTrainerCommand(.setPower(0), phase: .prime)
+            }
         case let .setPower(watts):
-            guard road.ramp.confirm(watts: watts, at: ProcessInfo.processInfo.systemUptime) else {
+            guard road.mode == .power, var ramp = road.ramp,
+                  ramp.confirm(watts: watts, at: ProcessInfo.processInfo.systemUptime) else {
                 stopRoadTrainerControl(session: road.session, reason: "Ungültige bestätigte Trainerlast")
                 return
             }
+            road.ramp = ramp
             roadTrainerConfirmedPower = watts
+            roadTrainerConfirmedGrade = nil
             roadTrainerConfirmedGear = road.pendingGear
             roadTrainer = road
             if road.phase == .prime {
@@ -1120,10 +1239,26 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             } else {
                 roadTrainerStatus = "Gekoppelt · \(watts) W bestätigt"
             }
+        case let .setSimulationGrade(percent):
+            guard road.mode == .simulation,
+                  road.simulationRamp.confirm(percent: percent, at: ProcessInfo.processInfo.systemUptime) else {
+                stopRoadTrainerControl(session: road.session, reason: "Ungültige bestätigte Simulationslast")
+                return
+            }
+            roadTrainerConfirmedGrade = percent
+            roadTrainerConfirmedPower = nil
+            roadTrainerConfirmedGear = road.pendingGear
+            roadTrainer = road
+            if road.phase == .prime {
+                activateRoadTrainerSession()
+            } else {
+                roadTrainerStatus = String(format: "Gekoppelt · Simulationslast %.2f %% bestätigt", percent)
+            }
         case .startOrResume:
             // Start invalidates prior-session target evidence; establish a new
-            // exact zero baseline in the now-running control generation.
-            sendRoadTrainerCommand(.setPower(0), phase: .prime)
+            // exact baseline in the now-running control generation. Zero SIM
+            // grade retains rolling/aero resistance and is never called load-free.
+            sendRoadTrainerCommand(road.mode == .simulation ? .setSimulationGrade(0) : .setPower(0), phase: .prime)
         default: break
         }
     }
@@ -1136,7 +1271,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         road.phase = .running
         roadTrainer = road
         roadTrainerActive = true
-        roadTrainerStatus = "Gekoppelt · Last folgt Gang und Strecke"
+        roadTrainerStatus = road.mode == .simulation ? "Gekoppelt · Simulation folgt der Gangwahl" : "Gekoppelt · Last folgt Gang und Strecke"
         pollRoadTrainer()
     }
 
@@ -1147,6 +1282,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         roadTrainerSession = nil
         roadTrainerActive = false
         roadTrainerConfirmedPower = nil
+        roadTrainerConfirmedGrade = nil
         roadTrainerConfirmedGear = nil
         roadTrainerStatus = status
     }
@@ -1197,8 +1333,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if !connectionAllowed(peripheral.identifier) { central.cancelPeripheralConnection(peripheral); return }
         nextAutoAttempt.removeValue(forKey: peripheral.identifier)
         clickReconnectTasks.removeValue(forKey: peripheral.identifier)?.cancel()
+        invalidateRoadFeedbackConnection(peripheral.identifier)
         updateConnectionState(for: peripheral)
         revolutionStates.removeValue(forKey: peripheral.identifier)
+        roadCrankEvidence.removeValue(forKey: peripheral.identifier)
         if isTrainer(peripheral.identifier) { removeClickClassification(peripheral.identifier) }
         publishDevices()
         status = "\(displayName(for: peripheral)) verbunden"
@@ -1243,10 +1381,12 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard peripherals[peripheral.identifier] === peripheral, peripheral.state != .connected else { return }
         updateConnectionState(for: peripheral)
         let id = peripheral.identifier
+        invalidateRoadFeedbackConnection(id)
         if records[id]?.isClick == true || trainerDeviceID == id {
             invalidateIndoorClickInputs()
         }
         revolutionStates.removeValue(forKey: id)
+        roadCrankEvidence.removeValue(forKey: id)
         records[id]?.heartRateBpm = nil
         records[id]?.cadenceRpm = nil
         records[id]?.powerWatts = nil
@@ -2121,6 +2261,11 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         deviceID: UUID,
         receivedAt: Date
     ) {
+        if let count = measurement.crankRevolutions, let ticks = measurement.crankEventTime {
+            var evidence = roadCrankEvidence[deviceID]?[profile] ?? RoadTrainerCrankEvidence()
+            evidence.receive(count: count, ticks: ticks, at: ProcessInfo.processInfo.systemUptime)
+            roadCrankEvidence[deviceID, default: [:]][profile] = evidence
+        }
         var tracker = revolutionStates[deviceID]?[profile] ?? BikeRevolutionTracker()
         let values = tracker.update(measurement, profile: profile,
                                     circumference: wheelCircumferenceMeters, at: receivedAt)

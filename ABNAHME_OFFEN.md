@@ -1,5 +1,12 @@
 # BikeXercise – offene Geräte- und Freigabeabnahmen
 
+## Aktuell vorbereiteter Prio-0-Folgepatch – D100, Click und optionaler Kadenzsensor
+
+Native Simulation ohne Kadenzpflicht implementiert; 410 neue lokale Swift-Assertions plus bestehende FTMS-/Last-/Parserregressionen bestanden. Noch kein verifiziert veröffentlichtes Folge-Release; Mindestbuild wird nach erfolgreicher Apple-CI/OTA-Prüfung ergänzt. Vorherigen Build 439 nicht mit diesem SIM-Folgepatch verwechseln. Keine Nutzerabnahme geschlossen, weiterhin 56 eindeutige offene Test-IDs.
+
+Prüfumfang der bestehenden BX-027/T04 und BX-006/T01/T02 nach Veröffentlichung: D100 als Trainer, Click als Schaltung, optionaler Decathlon-/Van-Rysel-Sensor als Kadenzquelle. „Fahrt mit D100 starten“ oder „D100 koppeln“; bestätigte Lastanzeige abwarten. Bei gleichmäßigem ruhigem Treten Plus schwerer, Minus leichter; Gangwechsel auch ohne Höhenantwort. Fehlende Kadenz darf native Simulation nicht blockieren. Kurze Tretpause und anschließend Weiterfahren; unbekannte Höhe ausdrücklich angezeigt. Stop/Pause/Verbindungsverlust beendet Steuerung und darf nicht automatisch neu starten. Rückmeldung mit tatsächlicher Buildnummer, Test-ID und gespürter Laständerung. Sensor-Modell vor Montage-/Modusdetails anhand Foto/Artikelnummer prüfen; kein bestimmtes Modell aus Markenvermutung ableiten.
+
+
 ## Aktueller P0-Patch vom 11.12.2026 – BX-027/T04 und BX-006
 
 Der echte Gear→Last-Adapter ist im Quellcode integriert; native CI/Release werden jetzt geprüft. Die unten historischen Angaben „nicht implementiert“ beziehen sich auf frühere Builds. **Noch keine tatsächliche D100-Abnahme und noch keine Testfreigabe für den neuen Patch vor verifiziertem Release.** Alle bestehenden IDs bleiben offen; keine neue Haupt-ID.

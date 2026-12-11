@@ -72,18 +72,28 @@ struct RoadTrainerPowerRamp {
 }
 
 /// A device name can be changed and is not model evidence. The explicit D100
-/// action may supply the model when DIS is absent; contradictory DIS wins.
+/// action may supply the model when DIS is absent or only names the generic
+/// Van Rysel HT family; that family string alone never authorizes control.
 enum RoadTrainerModelEvidence {
     static func isD100(_ model: String?) -> Bool {
         guard let model else { return false }
         let tokens = model.uppercased().split { !$0.isLetter && !$0.isNumber }
-        return tokens.contains("D100") || tokens.contains("8883242")
+        // Regional D100 references documented by Decathlon:
+        // https://support.decathlon.de/van-rysel-d100-1
+        let references: Set<String> = ["8883242", "8830224", "8830223", "8830222", "8735158"]
+        return tokens.contains("D100") || tokens.contains { references.contains(String($0)) }
     }
 
     static func permits(model: String?, explicitlyConfirmedD100: Bool) -> Bool {
         guard let value = model?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
             return explicitlyConfirmedD100
         }
-        return isD100(value)
+        if isD100(value) { return true }
+        // Some trainer descriptions expose the family rather than the retail
+        // model. Require the explicit D100 action and still reject any concrete
+        // conflicting model, including D500/D900/D1000. This is not a claim
+        // about which DIS value a particular firmware transmits.
+        let family = value.uppercased().filter { $0.isLetter || $0.isNumber }
+        return explicitlyConfirmedD100 && family == "VANRYSELHT"
     }
 }
