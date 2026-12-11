@@ -69,3 +69,24 @@ xcrun swiftc -swift-version 5 \
     "$c/ArchiveFinalizedSnapshotInput.swift" "$c/ArchiveFinalizedGPXPlan.swift" \
     "$c/ArchiveFinalizedNativeSelfTest.swift" -o "$b/finalized-native"
 "$b/finalized-native"
+
+# Join the native GPX encoder and the isolated real SQLite worker in one
+# exercise. Still no production storage, device data or HealthKit.
+xcrun swiftc -swift-version 5 -D BX_NATIVE_ARCHIVE_WORKER \
+    "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
+    "$src/RideSessionOwnershipEvidence.swift" "$src/RideSessionEngine.swift" \
+    "$src/HealthRideOriginalSamplesCore.swift" "$src/HealthOriginalSamplesChunkTable.swift" \
+    "$src/UnifiedRideDBStoragePathPolicy.swift" "$src/HealthOriginalRemovalIdentity.swift" \
+    "$src/HealthOriginalGPXFingerprint.swift" "$src/HealthOriginalRemovalRecovery.swift" \
+    "$src/LibraryTrainingHistory.swift" "$src/HealthExportCheckpointTable.swift" \
+    "$src/HealthExportReconciliation.swift" "$src/UnifiedRideDBAccessGate.swift" \
+    "$src/HealthOriginalInventoryDB.swift" "$src/ArchiveRetryStorageFailurePolicy.swift" \
+    "$b/UnifiedRideStore.fixture.swift" "$src/RideArchive.swift" \
+    "$src/HealthOriginalArchiveLifecycle.swift" "$src/HealthOriginalArchiveWriteGate.swift" \
+    "$src/GPXCodec.swift" "$src/RideSensorRecording.swift" \
+    "$c/GPXReadOnlyInventory.swift" "$c/HealthOriginalFinalizationPolicy.swift" \
+    "$c/HealthOriginalArchiveOwnerAdapter.swift" "$c/ArchiveCommitLeaseGate.swift" \
+    "$c/ArchiveFinalizedSnapshotInput.swift" "$c/ArchiveFinalizedGPXPlan.swift" \
+    "$c/ArchiveFinalizedWorkerCommand.swift" "$c/ArchiveFinalizedWorkerCommandSelfTest.swift" \
+    -lsqlite3 -o "$b/worker-command"
+BX_FIXTURE_ROOT="$b/command-store" "$b/worker-command"
