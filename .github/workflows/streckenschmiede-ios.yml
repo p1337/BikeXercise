@@ -60,6 +60,10 @@ jobs:
       - name: Compile native app sources before regression suite
         run: |
           xcrun --sdk iphoneos swiftc -emit-sil -whole-module-optimization -parse-as-library -swift-version 5 -D HEALTHKIT_ENABLED -module-name BikeXercise -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Streckenschmiede/Sources/*.swift -o /dev/null
+      - name: Test actual SensorHub FTMS initialization and command sequences
+        run: python3 Streckenschmiede/scripts/test_sensor_hub_ftms.py . --swiftc "$(xcrun --find swiftc)"
+      - name: Test actual Click callbacks and reconnect input lifecycle
+        run: python3 Streckenschmiede/scripts/test_sensor_hub_click.py . --swiftc "$(xcrun --find swiftc)"
       - name: Test persistent forgotten devices and explicit trainer selection
         run: |
           xcrun swiftc Streckenschmiede/Sources/SensorForgetPolicy.swift Streckenschmiede/Tests/SensorForgetPolicySelfTest.swift -o "$RUNNER_TEMP/sensor-forget-tests"
@@ -371,8 +375,6 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Tests/FTMSControlSelfTest.swift -o "$RUNNER_TEMP/ftms-control-tests"
           "$RUNNER_TEMP/ftms-control-tests"
-      - name: Test actual SensorHub FTMS status and command sequences
-        run: python3 Streckenschmiede/scripts/test_sensor_hub_ftms.py . --swiftc "$(xcrun --find swiftc)"
       - name: Test FTMS compatibility modes and relative resistance limits
         run: |
           xcrun swiftc Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Sources/RoadTrainerPowerRamp.swift Streckenschmiede/Sources/RoadTrainerCompatibility.swift Streckenschmiede/Tests/RoadTrainerCompatibilitySelfTest.swift -o "$RUNNER_TEMP/road-trainer-compatibility-tests"

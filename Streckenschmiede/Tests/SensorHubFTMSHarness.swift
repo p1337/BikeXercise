@@ -34,6 +34,7 @@ private final class CBCharacteristic {
     let uuid: CBUUID
     var properties: FixtureProperties
     var isNotifying = true
+    var value: Data?
     weak var service: CBService?
     init(_ uuid: String, properties: FixtureProperties) {
         self.uuid = CBUUID(string: uuid)
@@ -52,6 +53,12 @@ private final class CBPeripheral {
     var writes: [Data] = []
     var reads: [String] = []
     var notifyRequests: [String] = []
+    var serviceDiscoveries = 0
+    var characteristicDiscoveries: [ObjectIdentifier] = []
+    func discoverServices(_ services: [CBUUID]?) { serviceDiscoveries += 1 }
+    func discoverCharacteristics(_ characteristics: [CBUUID]?, for service: CBService) {
+        characteristicDiscoveries.append(ObjectIdentifier(service))
+    }
     init(_ id: UUID) { identifier = id }
     func writeValue(_ data: Data, for characteristic: CBCharacteristic, type: FixtureWriteType) {
         precondition(characteristic.uuid.uuidString == "2AD9", "fixture only permits FTMS writes")
@@ -162,6 +169,11 @@ private final class SensorHubFTMSHarness {
     var clickReconnectTasks: [UUID: DispatchWorkItem] = [:]
     var clickDeadlines: [UUID: DispatchWorkItem] = [:]
     var nextAutoAttempt: [UUID: Date] = [:]
+    var sensorBootstrapRetryPolicies: [UUID: SensorBootstrapRetryPolicy] = [:]
+    var sensorBootstrapRetryTasks: [UUID: [SensorBootstrapOperation: DispatchWorkItem]] = [:]
+    var sensorBootstrapResumeIDs: Set<UUID> = []
+    var clickSubscribedUUIDs: [UUID: Set<String>] = [:]
+    var clickSuggestedSides: [UUID: ClickControllerSide] = [:]
     var clickWriteCharacteristics: [UUID: CBCharacteristic] = [:]
     // Presence-only cache input; metric selection/publication is outside this
     // FTMS test. The actual finish method removes the selected cache entry.
@@ -172,6 +184,17 @@ private final class SensorHubFTMSHarness {
     var fixtureProfilePublications = 0
     static let clickRegistryDefaultsKey = "streckenschmiede.click-controller-registry.v1"
     static let clickServices = [CBUUID(string: ClickGATT.service), CBUUID(string: ClickGATT.legacyService)]
+    static let clickNotificationUUIDs: Set<String> = [ClickGATT.notify.uppercased(), ClickGATT.indicate.uppercased()]
+    static let supportedServices = [CBUUID(string: "1826"), CBUUID(string: "180A")]
+    func reconcileTrainerSelection() { } // Selection is separately tested; never simulate an FTMS start.
+    func suspendClickButtonsForNotificationLoss(_ id: UUID) { preconditionFailure("Unexpected Click loss") }
+    func displayName(for peripheral: CBPeripheral) -> String { "Fixture trainer" }
+    func addServiceNames(_ services: [CBUUID], to id: UUID) { } // Presentation outside bootstrap retry.
+    func remember(_ id: UUID) { } // Pairing persistence is outside discovery recovery.
+    func rememberBikeBinding(_ id: UUID) { }
+    func removeClickClassification(_ id: UUID) { records[id]?.isClick = false }
+    func markClick(_ id: UUID, suggestedSide: ClickControllerSide?) { preconditionFailure("Unexpected Click discovery") }
+    func prepareConnectedClickDiscovery(_ peripheral: CBPeripheral) { preconditionFailure("Unexpected Click discovery") }
 
     // Explicit read-only measurement inputs. The protocol/control decisions
     // consuming these inputs are copied from production, not implemented here.
@@ -228,6 +251,7 @@ private final class SensorHubFTMSHarness {
     deinit {
         trainerCommandTimeout?.cancel()
         roadTrainerWatchdog?.cancel()
+        for tasks in sensorBootstrapRetryTasks.values { tasks.values.forEach { $0.cancel() } }
     }
 
     // INSERT_VERBATIM_PRODUCTION_MEMBERS
@@ -1026,6 +1050,163 @@ extension SensorHubFTMSHarness {
     }
 }
 
+extension SensorHubFTMSHarness {
+    static func bootstrapRecoveryAndBoundaries() {
+        let failure = NSError(domain: "Fixture.GATT", code: 1)
+        let hub = SensorHubFTMSHarness()
+        let id = hub.trainerDeviceID!
+        hub.beginSensorDiscovery(hub.device)
+        expect(hub.device.serviceDiscoveries == 1, "bootstrap begins with one actual service discovery")
+        for attempt in 1...3 {
+            hub.peripheral(hub.device, didDiscoverServices: failure)
+            let task = hub.sensorBootstrapRetryTasks[id]?[.services]
+            expect(task != nil, "service failure schedules bounded retry \(attempt)")
+            hub.peripheral(hub.device, didDiscoverServices: failure)
+            expect(hub.sensorBootstrapRetryTasks[id]?.count == 1, "duplicate error cannot stack discovery timers")
+            task?.perform()
+            expect(hub.device.serviceDiscoveries == attempt + 1, "retry performs exactly one service read")
+        }
+        hub.peripheral(hub.device, didDiscoverServices: failure)
+        expect(hub.sensorBootstrapRetryTasks[id]?[.services] == nil, "service retry stops after three attempts")
+        expect(hub.status.contains("drei"), "retry exhaustion has a visible diagnosis")
+        expect(hub.manager.cancelledConnections.isEmpty && hub.opcodes.isEmpty,
+               "failed bootstrap does not disconnect or acquire trainer control")
+        hub.peripheral(hub.device, didDiscoverServices: nil)
+        expect(hub.device.characteristicDiscoveries.count == 1, "successful service callback continues real characteristic discovery")
+        let service = hub.device.services!.first!
+        let discovery = SensorBootstrapOperation.characteristics(ObjectIdentifier(service))
+        hub.peripheral(hub.device, didDiscoverCharacteristicsFor: service, error: failure)
+        hub.sensorBootstrapRetryTasks[id]?[discovery]?.perform()
+        expect(hub.device.characteristicDiscoveries.count == 2, "characteristic failure retries only the current service")
+        hub.peripheral(hub.device, didDiscoverCharacteristicsFor: service, error: nil)
+        expect(hub.sensorBootstrapRetryTasks[id]?[discovery] == nil, "valid characteristic discovery clears its pending retry")
+        expect(hub.device.reads.contains("2ACC"), "recovered discovery reaches actual feature read")
+
+        let features = service.characteristics!.first { $0.uuid == CBUUID(string: "2ACC") }!
+        let read = SensorBootstrapOperation.read(ObjectIdentifier(features))
+        let previousCapabilities = hub.trainerCapabilities
+        features.value = Data([0, 0])
+        expect(hub.handleSensorMetadataRead(hub.device, characteristic: features, error: nil), "metadata handler consumes truncated feature packet")
+        expect(hub.trainerCapabilities == previousCapabilities, "truncated metadata cannot replace valid capabilities")
+        let previousReads = hub.device.reads.count
+        hub.sensorBootstrapRetryTasks[id]?[read]?.perform()
+        expect(hub.device.reads.count == previousReads + 1, "truncated metadata triggers one real reread")
+        features.value = Data([0, 0, 0, 0, 4, 0, 0, 0])
+        expect(hub.handleSensorMetadataRead(hub.device, characteristic: features, error: nil), "valid feature read is consumed")
+        expect(hub.trainerCapabilities.resistance && !hub.trainerCapabilities.power,
+               "recovery publishes actual decoded feature bits")
+        expect(hub.sensorBootstrapRetryTasks[id]?[read] == nil, "only decoded metadata clears retry")
+        for uuid in ["2AD5", "2AD6", "2AD8"] {
+            let range = CBCharacteristic(uuid, properties: [.read])
+            range.service = service
+            service.characteristics!.append(range)
+            range.value = nil
+            expect(hub.handleSensorMetadataRead(hub.device, characteristic: range, error: failure), "range transport error consumed")
+            let operation = SensorBootstrapOperation.read(ObjectIdentifier(range))
+            hub.sensorBootstrapRetryTasks[id]?[operation]?.perform()
+            expect(hub.device.reads.last == uuid, "only failed range is reread")
+            range.value = Data([10, 0, 0, 0, 1, 0]) // minimum exceeds maximum
+            expect(hub.handleSensorMetadataRead(hub.device, characteristic: range, error: nil), "invalid range decode consumed")
+            expect(hub.sensorBootstrapRetryTasks[id]?[operation] != nil, "invalid range keeps bounded recovery")
+            range.value = Data([0, 0, 100, 0, 1, 0])
+            expect(hub.handleSensorMetadataRead(hub.device, characteristic: range, error: nil), "valid range decoded")
+            expect(hub.sensorBootstrapRetryTasks[id]?[operation] == nil, "valid range cancels obsolete reread")
+        }
+        expect(hub.trainerPowerRange == FTMSValueRange(minimum: 0, maximum: 100, increment: 1), "recovered power range uses watt resolution")
+        expect(hub.trainerResistanceRange == FTMSValueRange(minimum: 0, maximum: 10, increment: 0.1), "recovered resistance range uses deci-unit resolution")
+        for uuid in ["2ADA", "2AD9", "2A19", "2A24"] {
+            let optional = CBCharacteristic(uuid, properties: [.read])
+            optional.service = service
+            service.characteristics!.append(optional)
+            expect(!hub.handleSensorMetadataRead(hub.device, characteristic: optional, error: failure),
+                   "event channels and optional metadata are outside retry decoding")
+            hub.scheduleSensorBootstrapRetry(hub.device, operation: .read(ObjectIdentifier(optional)), characteristic: optional)
+            let count = hub.device.reads.count
+            hub.sensorBootstrapRetryTasks[id]?[.read(ObjectIdentifier(optional))]?.perform()
+            expect(hub.device.reads.count == count, "retry executor independently refuses event/optional reads")
+        }
+        expect(hub.opcodes.isEmpty && hub.manager.cancelledConnections.isEmpty,
+               "metadata retries never write FTMS control or disconnect functional devices")
+
+        let subscription = SensorHubFTMSHarness()
+        let subscriptionID = subscription.trainerDeviceID!
+        subscription.beginSensorDiscovery(subscription.device)
+        let control = subscription.controlPoint
+        control.isNotifying = false
+        subscription.peripheral(subscription.device, didUpdateNotificationStateFor: control, error: failure)
+        expect(!subscription.trainerTransportReady, "failed indication subscription cannot authorize control")
+        subscription.sensorBootstrapRetryTasks[subscriptionID]?[.subscribe(ObjectIdentifier(control))]?.perform()
+        expect(subscription.device.notifyRequests == ["2AD9"], "failed subscription retries only current control indications")
+        control.isNotifying = true
+        subscription.peripheral(subscription.device, didUpdateNotificationStateFor: control, error: nil)
+        expect(subscription.trainerTransportReady && subscription.opcodes.isEmpty,
+               "recovered indications restore transport without acquiring control")
+
+        let active = SensorHubFTMSHarness()
+        active.beginSensorDiscovery(active.device)
+        expect(active.beginRoadTrainerControl(session: UUID()), "active ownership fixture begins an explicit handshake")
+        let originalWrites = active.opcodes
+        active.controlPoint.isNotifying = false
+        active.peripheral(active.device, didUpdateNotificationStateFor: active.controlPoint, error: failure)
+        let owner = active.trainerRecovery.owner
+        active.sensorBootstrapRetryTasks[active.trainerDeviceID!]?[.subscribe(ObjectIdentifier(active.controlPoint))]?.perform()
+        active.controlPoint.isNotifying = true
+        active.peripheral(active.device, didUpdateNotificationStateFor: active.controlPoint, error: nil)
+        expect(active.trainerStopGate.state == .manualRequired && active.trainerRecovery.owner == owner,
+               "subscription recovery cannot clear an active-session fault")
+        expect(!active.roadTrainerActive && active.opcodes == originalWrites,
+               "subscription recovery cannot restart or continue a faulted trainer")
+
+        for boundary in 0..<6 {
+            let isolated = SensorHubFTMSHarness()
+            let isolatedID = isolated.trainerDeviceID!
+            let originalDevice = isolated.device
+            isolated.beginSensorDiscovery(originalDevice)
+            isolated.peripheral(originalDevice, didDiscoverServices: failure)
+            let oldTask = isolated.sensorBootstrapRetryTasks[isolatedID]?[.services]
+            let originalCount = originalDevice.serviceDiscoveries
+            switch boundary {
+            case 0: isolated.foregroundActive = false
+            case 1: isolated.forgetPolicy.forget(isolatedID, trainer: false)
+            case 2: isolated.desiredConnections.remove(isolatedID); isolated.manuallyExcluded.insert(isolatedID)
+            case 3: originalDevice.state = .disconnected
+            case 4: isolated.peripherals[isolatedID] = CBPeripheral(isolatedID)
+            default: isolated.cancelSensorBootstrap(isolatedID)
+            }
+            oldTask?.perform()
+            expect(originalDevice.serviceDiscoveries == originalCount && originalDevice.writes.isEmpty,
+                   "boundary \(boundary) suppresses obsolete retry I/O")
+        }
+        let suspended = SensorHubFTMSHarness()
+        let suspendedID = suspended.trainerDeviceID!
+        suspended.beginSensorDiscovery(suspended.device)
+        suspended.peripheral(suspended.device, didDiscoverServices: failure)
+        let oldTask = suspended.sensorBootstrapRetryTasks[suspendedID]?[.services]
+        suspended.foregroundActive = false
+        suspended.suspendSensorBootstrapRetries()
+        expect(suspended.sensorBootstrapResumeIDs.contains(suspendedID), "unfinished discovery is remembered for foreground")
+        suspended.foregroundActive = true
+        suspended.resumeSensorBootstrapRetries()
+        let resumedCount = suspended.device.serviceDiscoveries
+        oldTask?.perform()
+        expect(resumedCount == 2 && suspended.device.serviceDiscoveries == resumedCount,
+               "foreground creates fresh discovery generation and rejects old timer")
+        expect(suspended.opcodes.isEmpty, "foreground discovery cannot acquire FTMS control")
+
+        var policy = SensorBootstrapRetryPolicy()
+        let first = policy.retry(.services)!
+        policy.succeeded(.services)
+        let second = policy.retry(.services)!
+        expect(first != second && !policy.claim(first), "old successful-operation ticket cannot claim new retry with same attempt")
+        expect(policy.claim(second) && !policy.claim(second), "current retry ticket is consumed exactly once")
+        let staleMetadata = CBCharacteristic("2ACC", properties: [.read])
+        staleMetadata.service = service
+        staleMetadata.value = Data([0, 0, 0, 0, 0, 0, 0, 0])
+        expect(hub.handleSensorMetadataRead(hub.device, characteristic: staleMetadata, error: nil), "stale metadata object ignored")
+        expect(hub.trainerCapabilities.resistance, "stale metadata cannot replace decoded current capabilities")
+    }
+}
+
 @main
 private enum SensorHubFTMSHarnessMain {
     static func main() throws {
@@ -1051,6 +1232,7 @@ private enum SensorHubFTMSHarnessMain {
         SensorHubFTMSHarness.positiveERGFloorUsesActualAdvertisedBaseline()
         SensorHubFTMSHarness.positiveERGFloorCoastingStopsWithoutInvalidZero()
         SensorHubFTMSHarness.capabilityFallbackHonorsPositiveERGFloor()
+        SensorHubFTMSHarness.bootstrapRecoveryAndBoundaries()
         print("SensorHubFTMSHarness: \(SensorHubFTMSHarness.assertions) assertions passed against extracted production adapter methods")
     }
 }

@@ -261,6 +261,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             clearTrainerSelection(deviceID: trainer)
         }
         for id in config.connectionsToRemove(from: previous) {
+            cancelSensorBootstrap(id)
             clickReconnectTasks.removeValue(forKey: id)?.cancel()
             cancelClickDeadline(id)
             nextAutoAttempt.removeValue(forKey: id)
@@ -321,8 +322,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if !active, let session = roadTrainerSession {
             stopRoadTrainerControl(session: session, reason: "App nicht aktiv – Trainerkopplung angehalten")
         }
-        if active { startAutoReconnect() }
+        if active { startAutoReconnect(); resumeSensorBootstrapRetries() }
         else {
+            suspendSensorBootstrapRetries()
             reconnectTimer?.cancel(); reconnectTimer = nil
             if manager?.isScanning == true { manager.stopScan() }
         }
@@ -377,7 +379,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 if isClickName(p.name), !isTrainer(p.identifier) { markClick(p.identifier, suggestedSide: nil) }
                 if p.state == .connected, connectionAllowed(p.identifier) {
                     prepareConnectedClickDiscovery(p)
-                    p.discoverServices(Self.supportedServices + Self.clickServices)
+                    beginSensorDiscovery(p)
                 }
             }
         }
@@ -449,6 +451,152 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             self.manager.connect(peripheral)
         }
     }
+
+    private var sensorBootstrapRetryPolicies: [UUID: SensorBootstrapRetryPolicy] = [:]
+    private var sensorBootstrapRetryTasks: [UUID: [SensorBootstrapOperation: DispatchWorkItem]] = [:]
+    private var sensorBootstrapResumeIDs: Set<UUID> = []
+
+    private func sensorBootstrapEligible(_ peripheral: CBPeripheral) -> Bool {
+        let id = peripheral.identifier
+        return isCurrentConnectedPeripheral(peripheral) && !forgetPolicy.isForgotten(id) &&
+            (desiredConnections.contains(id) || reconnectIDs().contains(id))
+    }
+
+    private func sensorBootstrapObjectIsCurrent(_ peripheral: CBPeripheral,
+                                                service: CBService?, characteristic: CBCharacteristic?) -> Bool {
+        guard sensorBootstrapEligible(peripheral) else { return false }
+        if let service, peripheral.services?.contains(where: { $0 === service }) != true { return false }
+        if let characteristic {
+            guard let owner = characteristic.service,
+                  peripheral.services?.contains(where: { $0 === owner }) == true,
+                  owner.characteristics?.contains(where: { $0 === characteristic }) == true else { return false }
+            if let service, owner !== service { return false }
+        }
+        return true
+    }
+
+    private func cancelSensorBootstrap(_ id: UUID) {
+        sensorBootstrapRetryTasks.removeValue(forKey: id)?.values.forEach { $0.cancel() }
+        sensorBootstrapRetryPolicies.removeValue(forKey: id)
+        sensorBootstrapResumeIDs.remove(id)
+    }
+
+    private func suspendSensorBootstrapRetries() {
+        for id in Array(sensorBootstrapRetryTasks.keys) {
+            guard sensorBootstrapRetryTasks[id]?.isEmpty == false else { continue }
+            cancelSensorBootstrap(id)
+            sensorBootstrapResumeIDs.insert(id)
+        }
+    }
+
+    private func resumeSensorBootstrapRetries() {
+        let ids = sensorBootstrapResumeIDs
+        sensorBootstrapResumeIDs.removeAll()
+        for id in ids {
+            guard let peripheral = peripherals[id], sensorBootstrapEligible(peripheral) else { continue }
+            beginSensorDiscovery(peripheral)
+        }
+    }
+
+    private func beginSensorDiscovery(_ peripheral: CBPeripheral) {
+        guard sensorBootstrapEligible(peripheral) else { return }
+        let id = peripheral.identifier
+        cancelSensorBootstrap(id)
+        sensorBootstrapRetryPolicies[id] = SensorBootstrapRetryPolicy()
+        peripheral.discoverServices(Self.supportedServices + Self.clickServices)
+    }
+
+    private func sensorBootstrapSucceeded(_ operation: SensorBootstrapOperation, deviceID: UUID) {
+        sensorBootstrapRetryTasks[deviceID]?.removeValue(forKey: operation)?.cancel()
+        sensorBootstrapRetryPolicies[deviceID]?.succeeded(operation)
+    }
+
+    private func scheduleSensorBootstrapRetry(_ peripheral: CBPeripheral, operation: SensorBootstrapOperation,
+                                               service: CBService? = nil, characteristic: CBCharacteristic? = nil) {
+        guard sensorBootstrapObjectIsCurrent(peripheral, service: service, characteristic: characteristic) else { return }
+        let id = peripheral.identifier
+        guard foregroundActive else { sensorBootstrapResumeIDs.insert(id); return }
+        guard var policy = sensorBootstrapRetryPolicies[id] else { return }
+        guard let ticket = policy.retry(operation) else {
+            if policy.exhausted(operation) {
+                status = "Sensor-Einrichtung nach drei Wiederholungen nicht vollständig – erneut verbinden"
+            }
+            return
+        }
+        sensorBootstrapRetryPolicies[id] = policy
+        let task = DispatchWorkItem { [weak self, weak peripheral, weak service, weak characteristic] in
+            guard let self, let peripheral else { return }
+            self.performSensorBootstrapRetry(ticket, peripheral: peripheral,
+                                              service: service, characteristic: characteristic)
+        }
+        sensorBootstrapRetryTasks[id, default: [:]][operation] = task
+        status = "Sensor-Einrichtung wird erneut versucht (\(ticket.attempt)/3)"
+        DispatchQueue.main.asyncAfter(deadline: .now() + ticket.delay, execute: task)
+    }
+
+    private func performSensorBootstrapRetry(_ ticket: SensorBootstrapRetryPolicy.Ticket,
+                                              peripheral: CBPeripheral, service: CBService?,
+                                              characteristic: CBCharacteristic?) {
+        let id = peripheral.identifier
+        guard foregroundActive,
+              sensorBootstrapObjectIsCurrent(peripheral, service: service, characteristic: characteristic),
+              var policy = sensorBootstrapRetryPolicies[id], policy.claim(ticket) else { return }
+        sensorBootstrapRetryPolicies[id] = policy
+        sensorBootstrapRetryTasks[id]?.removeValue(forKey: ticket.operation)?.cancel()
+        switch ticket.operation {
+        case .services:
+            peripheral.discoverServices(Self.supportedServices + Self.clickServices)
+        case let .characteristics(identity):
+            guard let service, ObjectIdentifier(service) == identity else { return }
+            peripheral.discoverCharacteristics(nil, for: service)
+        case let .read(identity):
+            guard let characteristic, ObjectIdentifier(characteristic) == identity,
+                  characteristic.properties.contains(.read),
+                  ["2ACC", "2AD5", "2AD6", "2AD8"].contains(characteristic.uuid.uuidString.uppercased()),
+                  characteristic.service?.uuid == CBUUID(string: "1826") else { return }
+            peripheral.readValue(for: characteristic)
+        case let .subscribe(identity):
+            guard let characteristic, ObjectIdentifier(characteristic) == identity,
+                  characteristic.uuid == CBUUID(string: "2AD9"),
+                  ftmsControlPoints[id] === characteristic,
+                  characteristic.properties.contains(.write), characteristic.properties.contains(.indicate) else { return }
+            peripheral.setNotifyValue(true, for: characteristic)
+        }
+    }
+
+    /// Only FTMS metadata is retryable. Event channels and optional DIS/battery
+    /// reads must never trigger cached ACK reads, reconnects or control writes.
+    private func handleSensorMetadataRead(_ peripheral: CBPeripheral,
+                                          characteristic: CBCharacteristic, error: Error?) -> Bool {
+        guard ["2ACC", "2AD5", "2AD6", "2AD8"].contains(characteristic.uuid.uuidString.uppercased()) else { return false }
+        guard sensorBootstrapObjectIsCurrent(peripheral, service: nil, characteristic: characteristic),
+              characteristic.service?.uuid == CBUUID(string: "1826") else { return true }
+        let operation = SensorBootstrapOperation.read(ObjectIdentifier(characteristic))
+        if error == nil, let data = characteristic.value {
+            do {
+                let id = peripheral.identifier
+                switch characteristic.uuid.uuidString.uppercased() {
+                case "2ACC": ftmsCapabilities[id] = try FTMSControlCodec.targetCapabilities(data)
+                case "2AD5": ftmsInclinationRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 0.1)
+                case "2AD6": ftmsResistanceRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 0.1)
+                case "2AD8": ftmsPowerRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 1)
+                default: return true
+                }
+                sensorBootstrapSucceeded(operation, deviceID: id)
+                if trainerDeviceID == id { publishTrainerMetadata(for: id) }
+                publishDevices()
+                return true
+            } catch {
+                // A truncated/invalid metadata value is not a successful read.
+                // Keep the same bounded budget until a valid value is decoded.
+            }
+        }
+        if characteristic.properties.contains(.read) {
+            scheduleSensorBootstrapRetry(peripheral, operation: operation, characteristic: characteristic)
+        }
+        return true
+    }
+
     private var revolutionStates: [UUID: [BikeRevolutionProfile: BikeRevolutionTracker]] = [:]
     private var roadCrankEvidence: [UUID: [BikeRevolutionProfile: RoadTrainerCrankEvidence]] = [:]
     private var heartRateSource: UUID?
@@ -699,6 +847,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     // CoreBluetooth may invalidate peripherals without a usable disconnect callback.
     // Preserve the physical-stop incident and pairing preferences, never the old control channel.
     private func invalidateBluetoothTransport() {
+        for id in Array(sensorBootstrapRetryPolicies.keys) { cancelSensorBootstrap(id) }
+        sensorBootstrapResumeIDs.removeAll()
         invalidateIndoorClickInputs()
         trainerAuthorizationGeneration = UUID()
         if let id = trainerDeviceID { clearTrainerSelection(deviceID: id) }
@@ -744,6 +894,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             records[id]?.temperatureCelsius = nil
             records[id]?.batteryPercent = nil
             records[id]?.totalEnergyKcal = nil
+            suspendClickButtonsForNotificationLoss(id)
             clickTrackers[id]?.reset()
             if records[id]?.isClick == true {
                 var session = clickSessions[id] ?? ClickSessionMachine()
@@ -762,6 +913,16 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             peripheral.state == .connected && connectionAllowed(peripheral.identifier)
     }
 
+    private func isCurrentClickCallback(_ peripheral: CBPeripheral,
+                                        _ characteristic: CBCharacteristic) -> Bool {
+        guard isCurrentConnectedPeripheral(peripheral),
+              records[peripheral.identifier]?.isClick == true, !isTrainer(peripheral.identifier),
+              let service = characteristic.service, Self.clickServices.contains(service.uuid),
+              peripheral.services?.contains(where: { $0 === service }) == true,
+              service.characteristics?.contains(where: { $0 === characteristic }) == true else { return false }
+        return true
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state != .poweredOn { invalidateBluetoothTransport() }
         switch central.state {
@@ -777,7 +938,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 updateConnectionState(for: peripheral)
                 if peripheral.state == .connected, connectionAllowed(peripheral.identifier) {
                     prepareConnectedClickDiscovery(peripheral)
-                    peripheral.discoverServices(Self.supportedServices + Self.clickServices)
+                    beginSensorDiscovery(peripheral)
                 }
             }
             startAutoReconnect()
@@ -814,7 +975,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             updateConnectionState(for: peripheral)
             if peripheral.state == .connected {
                 prepareConnectedClickDiscovery(peripheral)
-                peripheral.discoverServices(Self.supportedServices + Self.clickServices)
+                beginSensorDiscovery(peripheral)
             }
         }
         status = "Sensorverbindungen wiederhergestellt"
@@ -848,6 +1009,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     func forgetDevice(_ id: UUID, knownTrainer: Bool = false) {
         guard !forgetPolicy.isForgotten(id), pendingForgottenTrainerID != id else { return }
+        cancelSensorBootstrap(id)
         let trainer = knownTrainer || isTrainer(id) || records[id]?.canControlFTMS == true ||
             trainerDeviceID == id || preferredTrainerID == id || trainerRecovery.owner == id
         let mustStop = trainerDeviceID == id &&
@@ -929,6 +1091,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func finishForgettingDevice(_ id: UUID) {
+        cancelSensorBootstrap(id)
         if pendingForgottenTrainerID == id { pendingForgottenTrainerID = nil }
         desiredConnections.remove(id)
         clickReconnectTasks.removeValue(forKey: id)?.cancel()
@@ -967,6 +1130,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if records[id]?.isClick == true || trainerDeviceID == id {
             invalidateIndoorClickInputs()
         }
+        cancelSensorBootstrap(id)
         desiredConnections.remove(id)
         if bikeBindings != nil {
             bikeBindings?.removeValue(forKey: id)
@@ -1021,7 +1185,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         publishDevices()
         if peripheral.state == .connected {
             prepareConnectedClickDiscovery(peripheral, newConnection: true)
-            peripheral.discoverServices(Self.supportedServices + Self.clickServices)
+            beginSensorDiscovery(peripheral)
         } else if peripheral.state == .disconnected {
             manager.connect(peripheral)
         }
@@ -1790,7 +1954,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         status = "\(displayName(for: peripheral)) verbunden"
         prepareConnectedClickDiscovery(peripheral, newConnection: true)
         ftmsStatusCharacteristics.removeValue(forKey: peripheral.identifier)
-        peripheral.discoverServices(Self.supportedServices + Self.clickServices)
+        beginSensorDiscovery(peripheral)
     }
 
     func centralManager(
@@ -1821,6 +1985,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard peripherals[peripheral.identifier] === peripheral, peripheral.state != .connected else { return }
         updateConnectionState(for: peripheral)
         let id = peripheral.identifier
+        cancelSensorBootstrap(id)
         invalidateRoadFeedbackConnection(id)
         if records[id]?.isClick == true || trainerDeviceID == id {
             invalidateIndoorClickInputs()
@@ -1855,6 +2020,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         clickWriteCharacteristics.removeValue(forKey: peripheral.identifier)
         clickSubscribedUUIDs.removeValue(forKey: peripheral.identifier)
         clickWriteQueues.removeValue(forKey: peripheral.identifier)
+        suspendClickButtonsForNotificationLoss(id)
         clickTrackers[peripheral.identifier]?.reset()
         if records[peripheral.identifier]?.isClick == true {
             var session = clickSessions[peripheral.identifier] ?? ClickSessionMachine()
@@ -1887,8 +2053,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
               !forgetPolicy.isForgotten(peripheral.identifier) else { return }
         if let error {
             status = "Dienste nicht lesbar: \(error.localizedDescription)"
+            scheduleSensorBootstrapRetry(peripheral, operation: .services)
             return
         }
+        sensorBootstrapSucceeded(.services, deviceID: peripheral.identifier)
         let services = peripheral.services ?? []
         addServiceNames(services.map(\.uuid), to: peripheral.identifier)
         let discoveredClickService = services.contains { Self.clickServices.contains($0.uuid) }
@@ -1927,13 +2095,16 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didDiscoverCharacteristicsFor service: CBService,
         error: Error?
     ) {
-        if let error {
-            status = "Sensordaten nicht lesbar: \(error.localizedDescription)"
-            return
-        }
         let id = peripheral.identifier
         guard isCurrentConnectedPeripheral(peripheral), !forgetPolicy.isForgotten(id),
               peripheral.services?.contains(where: { $0 === service }) == true else { return }
+        let discoveryOperation = SensorBootstrapOperation.characteristics(ObjectIdentifier(service))
+        if let error {
+            status = "Sensordaten nicht lesbar: \(error.localizedDescription)"
+            scheduleSensorBootstrapRetry(peripheral, operation: discoveryOperation, service: service)
+            return
+        }
+        sensorBootstrapSucceeded(discoveryOperation, deviceID: id)
         let isClickService = Self.clickServices.contains(service.uuid)
         if isClickService && isTrainer(id) { return }
         if isClickService {
@@ -2032,6 +2203,11 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard gate.receive(ObjectIdentifier(characteristic), subscribed: subscribed) else { return }
         ftmsIndicationGates[id] = gate
         records[id]?.canControlFTMS = subscribed
+        let operation = SensorBootstrapOperation.subscribe(ObjectIdentifier(characteristic))
+        if subscribed { sensorBootstrapSucceeded(operation, deviceID: id) }
+        else if characteristic.properties.contains(.write), characteristic.properties.contains(.indicate) {
+            scheduleSensorBootstrapRetry(peripheral, operation: operation, characteristic: characteristic)
+        }
         if !subscribed, trainerDeviceID == id {
             loseTrainerControl(error.map { "FTMS-Bestätigungen nicht verfügbar: \($0.localizedDescription)" }
                 ?? "FTMS-Bestätigungen wurden deaktiviert")
@@ -2045,7 +2221,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         didUpdateValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
-        guard isCurrentConnectedPeripheral(peripheral), error == nil, let data = characteristic.value else { return }
+        guard isCurrentConnectedPeripheral(peripheral) else { return }
+        let callbackUUID = characteristic.uuid.uuidString.uppercased()
+        if Self.clickNotificationUUIDs.contains(callbackUUID) {
+            guard isCurrentClickCallback(peripheral, characteristic), characteristic.isNotifying,
+                  clickSubscribedUUIDs[peripheral.identifier]?.contains(callbackUUID) == true else { return }
+        }
+        if handleSensorMetadataRead(peripheral, characteristic: characteristic, error: error) { return }
+        guard error == nil, let data = characteristic.value else { return }
         let id = peripheral.identifier
         if forgetPolicy.isForgotten(id),
            characteristic.uuid != CBUUID(string: "2AD9"),
@@ -2114,18 +2297,6 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             case "2A24": records[id]?.model = decodedString(data)
             case "2A26": records[id]?.firmware = decodedString(data)
             case "2A27": records[id]?.hardware = decodedString(data)
-            case "2ACC":
-                ftmsCapabilities[id] = try FTMSControlCodec.targetCapabilities(data)
-                if trainerDeviceID == id { publishTrainerMetadata(for: id) }
-            case "2AD5":
-                ftmsInclinationRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 0.1)
-                if trainerDeviceID == id { publishTrainerMetadata(for: id) }
-            case "2AD6":
-                ftmsResistanceRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 0.1)
-                if trainerDeviceID == id { publishTrainerMetadata(for: id) }
-            case "2AD8":
-                ftmsPowerRanges[id] = try FTMSControlCodec.valueRange(data, resolution: 1)
-                if trainerDeviceID == id { publishTrainerMetadata(for: id) }
             case "2AD9":
                 guard isCurrentFTMSCallback(peripheral, characteristic),
                       readyFTMSControlPoint(id) === characteristic else { return }
@@ -2166,6 +2337,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard isCurrentConnectedPeripheral(peripheral) else { return }
         let uuid = characteristic.uuid.uuidString.uppercased()
         if uuid == ClickGATT.write.uppercased(), records[peripheral.identifier]?.isClick == true {
+            guard isCurrentClickCallback(peripheral, characteristic),
+                  clickWriteCharacteristics[peripheral.identifier] === characteristic else { return }
             if let error {
                 failClick(peripheral.identifier, "Click-Schreibfehler: \(error.localizedDescription)")
                 manager.cancelPeripheralConnection(peripheral)
@@ -2240,6 +2413,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             clickWriteCharacteristics.removeValue(forKey: id)
             clickSubscribedUUIDs.removeValue(forKey: id)
             clickWriteQueues.removeValue(forKey: id)
+            suspendClickButtonsForNotificationLoss(id)
             clickTrackers[id]?.reset()
             clickInputSessions.removeValue(forKey: id)
             clickReceptionDiagnostics[id] = ClickReceptionDiagnostics()
