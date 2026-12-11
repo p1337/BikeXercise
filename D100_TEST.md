@@ -1,8 +1,10 @@
 # D100, Click und Trittfrequenzsensor – Einrichtung und Prüfung
 
-## BX-031: kompatible FTMS-Steuerungsmodi – neuer Prüfbuild noch offen
+## Aktuell: BX-031 mit Prüfbuild 451 – kompatible FTMS-Steuerungsmodi
 
-Die neue Fahrtsteuerung richtet sich nach den gemeldeten FTMS-Fähigkeiten und Bereichen des ausgewählten Trainers. Ein anderer Modellname allein verhindert die Steuerung nicht. **Noch kein veröffentlichter Mindestbuild für diesen Umfang; Build 450 enthält zunächst nur den davor abgeschlossenen Vergessen-Patch.**
+**Verifizierter Prüfbuild: 451 / 2.50.451.** [Code 01d9d6f](https://github.com/p1337/BikeXercise/commit/01d9d6fc96d790a26c30eae075847c9805e35ba6), [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48831308553) erfolgreich: vollständige native Kompilierung, aktivierte Tests, Archiv/Export, Apple-Signatur, OTA-Profil sowie Wi-Fi-/HealthKit-Entitlements geprüft. Nativ 1.513 Adapter-, 1.144 Kompatibilitäts-, 561 PowerRamp-, 573 Trainerintegrations- und 38 Persistenzassertions bestanden. Öffentliche Installation, Manifest 451 und IPA unabhängig geprüft: Version/Build, Bundle-ID `de.p1337.LoRaLab`, Info.plist, ZIP und Installationslink passend. IPA **5.043.180 Bytes**, SHA-256 `76961a6d2b601f93d744160a8c81e66afc2f222fb145079175628d4c94acfe68`, identisch mit der nativen CI; Paketzeit **11.12.2026, 18:22:25 MEZ**. **BX-031 ab 451; BX-030 ab 450 und in 451 enthalten.** Reale Trainerlast und linker Click bleiben unbestätigt.
+
+Die Fahrtsteuerung richtet sich nach den gemeldeten FTMS-Fähigkeiten und Bereichen des ausgewählten Trainers. Ein anderer Modellname allein verhindert die Steuerung nicht. **Mindestbuild für BX-031/T01: 451 / 2.50.451; für BX-030/T01: 450, ebenfalls in 451 enthalten.**
 
 | Modus in der Fahrt | Bedeutung der bestätigten Anzeige |
 | --- | --- |
@@ -12,15 +14,15 @@ Die neue Fahrtsteuerung richtet sich nach den gemeldeten FTMS-Fähigkeiten und B
 
 Die Reihenfolge lautet SIM, Widerstand, Leistung. Meldet der Trainer zu einem passenden Zielbefehl ausdrücklich „nicht unterstützt“ oder „ungültiger Parameter“, kann die App geordnet einen geeigneten anderen Modus **desselben Geräts** versuchen. Der neue Modus wird erst nach echter Bestätigung als aktiv gezeigt. Timeout, Kontrollverlust, Stop und Vergessen lösen keinen solchen Wechsel aus.
 
-Nach verifiziertem Release **Fahrt mit Trainer starten**, bestätigten Modus abwarten und zunächst über die Bildschirmgänge eine höhere und niedrigere Last vergleichen; anschließend die Click-Tasten prüfen. Tatsächlich installierten Build, angezeigten Modus und fühlbare Änderung getrennt zurückmelden. Keine absichtlichen Protokollfehler am Gerät erzeugen. Lokale Prüfung: 1.513 Adapter-, 1.144 Kompatibilitäts-, 561 PowerRamp- und 573 Trainerintegrationsassertions bestanden. Hat der Leistungsmodus ein positives Startminimum, sind mindestens 20 echte rpm erforderlich; bei Tretpause wird die Last über den bestehenden Stop-Ablauf beendet. Eine positive Geräteuntergrenze wird nicht als null Watt ausgegeben. Die reale D100-/Click-Abnahme bleibt offen.
+Auf tatsächlich installiertem **451 / 2.50.451** **Fahrt mit Trainer starten**, bestätigten Modus abwarten und zunächst über die Bildschirmgänge eine höhere und niedrigere Last vergleichen; anschließend die Click-Tasten prüfen. Tatsächlich installierten Build, angezeigten Modus und fühlbare Änderung getrennt zurückmelden. Keine absichtlichen Protokollfehler am Gerät erzeugen. Lokale Prüfung: 1.513 Adapter-, 1.144 Kompatibilitäts-, 561 PowerRamp- und 573 Trainerintegrationsassertions bestanden. Hat der Leistungsmodus ein positives Startminimum, sind mindestens 20 echte rpm erforderlich; bei Tretpause wird die Last über den bestehenden Stop-Ablauf beendet. Eine positive Geräteuntergrenze wird nicht als null Watt ausgegeben. Die reale D100-/Click-Abnahme bleibt offen.
 
-## Verifizierter Zwischenrelease 450 – BX-030 zur Geräteprüfung bereit
+## Historie: verifizierter Zwischenrelease 450 – BX-030 zur Geräteprüfung bereit
 
 **450 / 2.50.450** enthält Geräte-Vergessen, noch nicht die zusätzlichen BX-031-Steuerungsmodi. [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48826637308) erfolgreich: 965 Adapter- und 38 Persistenzassertions, Signatur, Profil sowie HealthKit-/Wi-Fi-Entitlements bestätigt. Öffentlicher Manifest-/IPA-Download und statischer Installationslink separat geprüft; Bundle-ID, Info.plist und ZIP stimmen. IPA 5.032.199 Bytes, SHA-256 `8f2165688d0c693f45b7d44f367831176db983d29634c19e4c29a54bcd193429`, identisch mit der nativen CI; Paketzeit **11.12.2026, 17:56:05 MEZ**. BX-030/T01 ist auf tatsächlich installiertem 450 prüfbar; keine Nutzerabnahme geschlossen. Die folgenden älteren BX-030-/449-Abschnitte bleiben historische Zwischenstände.
 
-## BX-030: Geräte dauerhaft vergessen – implementiert, Prüfbuild noch offen
+## Historie: BX-030-Implementierung vor Prüfbuild 450
 
-**Letzter separat verifizierter Download: 449 / 2.50.449.** [Native CI, Signatur und Pages](https://github.com/p1337/BikeXercise/actions/runs/48815320365) sowie öffentlicher Store-/Manifest-/IPA-Abruf bestätigt; Paketzeit 11.12.2026, 17:00:03 MEZ. IPA 5.012.333 Bytes, SHA-256 `4b802b1f03f171903ea2305aab649e8a9879aa0f8f69836fae119aa9a3748e0f`, identisch mit der nativen CI. **449 enthält den bisherigen Click-/FTMS-Folgepatch, noch kein „Gerät vergessen“.** Physische Click-/Trainerfunktion bleibt offen.
+**Historischer separat verifizierter Download: 449 / 2.50.449.** [Native CI, Signatur und Pages](https://github.com/p1337/BikeXercise/actions/runs/48815320365) sowie öffentlicher Store-/Manifest-/IPA-Abruf bestätigt; Paketzeit 11.12.2026, 17:00:03 MEZ. IPA 5.012.333 Bytes, SHA-256 `4b802b1f03f171903ea2305aab649e8a9879aa0f8f69836fae119aa9a3748e0f`, identisch mit der nativen CI. **449 enthält den bisherigen Click-/FTMS-Folgepatch, noch kein „Gerät vergessen“.** Physische Click-/Trainerfunktion bleibt offen.
 
 Der neue Bedienumfang ist lokal implementiert und geprüft, aber noch nicht als signierter und öffentlich verifizierter Mindestbuild für **BX-030/T01** verfügbar. Die nachfolgenden Meldungen zu 446–448 beschreiben frühere Prüfstände; sie bestätigen keine Veröffentlichung dieses zusätzlichen Vergessen-Umfangs.
 
@@ -30,7 +32,7 @@ Beim aktiven D100 wartet der vorhandene FTMS-Ablauf auf die passende Antwort des
 
 **Lokale Nachweise:** 38/38 Persistenz-/Auswahlassertions, 965/965 Assertions gegen 45 echte SensorHub-Produktionsmethoden sowie 168/168 SIM-Integrationsassertions bestanden. Geprüft sind normale und verspätete Antworten, Vergessen während laufender Steuerung, ausbleibende oder negative Stopbestätigung und ein nur im Offline-Profil bekannter Trainer. Der Test ersetzt Bluetooth und UI-/Profil-I/O; er ist keine physische Widerstands- oder iPhone-Neustartprüfung. Linke Click-Tasten, tatsächliche D100-Last und BX-030/T01 bleiben offen; keine erneute Zwift-Gegenprobe erforderlich.
 
-## Neue Feldmeldung nach Bereitstellung von 446
+## Historie: Feldmeldung nach Bereitstellung von 446
 
 Der Trainer wird als aktiver D100 mit Modell **355194** erkannt und liefert Messwerte; die neue Reklamation betrifft „Stopp, Pause oder Reset während eines laufenden Befehls“ und danach gesperrte Steuerung. Links kam kurz eine Reaktion, nach Kartenstart wieder keine; die Diagnose zeigt eingehende Pakete, aber keine dekodierten Tastenpakete. Der nächste Folgepatch ist lokal geprüft, aber noch nicht als neuer Mindestbuild veröffentlicht. Build 446 ist für diese erneute Reklamation nicht erfolgreich abgenommen.
 
@@ -46,7 +48,7 @@ Der begrenzte Vergleich der heutigen App-Änderungen bis 446 erklärt die neuest
 
 **Build 448 wurde ebenfalls nicht veröffentlicht:** [Die SDK-Korrektur](https://github.com/p1337/BikeXercise/commit/7a154fed863dfb05a15c3db4591721c7dfb55593) behebt den Compilerblocker ausschließlich im Python-Runner. [CI 448](https://github.com/p1337/BikeXercise/actions/runs/48805236075) besteht jetzt die native App-SIL-Kompilierung und **516 Assertions am tatsächlichen SensorHub-Adapter**, einschließlich aller acht normalen Start-/Write-/Antwortreihenfolgen, sowie die nachfolgenden Prüfungen bis zum SIM-Kern. Der anschließende SIM-Integrationstest scheiterte an einer veralteten Erwartung: Stop beendet die laufende Prozedur jetzt nach deren passendem ACK, statt den Pending-Zustand sofort zu verwerfen. Ausschließlich diese Testerwartung wurde angepasst, **168/168 lokale SIM-Integrationsassertions bestanden**; App-Code und die Prüfungen für Reset, Safety Stop und Stop-Gate bleiben erhalten. **446 bleibt der letzte verifizierte Download; der nächste Prüfbuild für diesen Folgepatch steht noch nicht fest.**
 
-## Folgeprüfung nach der erneuten Reklamation
+## Historie: Folgeprüfung nach der erneuten Reklamation
 
 Nach Bereitstellung von 445 meldet Robert weiter ausgefallene linke Tasten und eine D100-Modellwarnung trotz unverändertem aktivem Trainer. Die Modellprüfung ist in Build 446 korrigiert: Ein unbekannter DIS-Herstellertext ist kein Beweis für einen anderen Trainer; die ausdrückliche D100-Startaktion gilt ausschließlich für den ausgewählten Trainer und die aktuelle Sitzung. Nachweislich andere erkannte Modelle bleiben abgelehnt. Die tatsächliche Modellangabe erscheint in der Gerätekarte. Veröffentlichter Mindestbuild für diesen Folgepatch: **446 / 2.50.446**; native Prüfung, Signatur und öffentliche Paketkontrolle sind erfolgreich.
 
@@ -54,7 +56,7 @@ Die bisherige Click-Anzeige „Empfängt“ war bereits nach der RideOn-Antwort 
 
 Zum linken Click beschreibt das unabhängige Referenzprojekt [TrainerHUD](https://github.com/hugoBourretDesmarais/TrainerHUD/blob/master/README.md#zwift-click-v2) einen zeitabhängigen Ausfall ohne kürzliche Zwift-Nutzung. Dies ist eine mögliche Ursache, keine Diagnose von Roberts Gerät. Nach frischer Verbindung Links/Minus sofort und erneut nach über einer Minute vergleichen. Ein unverändert neutraler oder fehlender Tastenstrom ist nicht durch andere Tastenmasken zu ersetzen. Ohne belegten Gerätetest gilt die linke Funktion weiterhin als offen.
 
-## Prüfstand
+## Historischer Prüfstand 446
 
 Aktueller veröffentlichter Prüfbuild: **446 / 2.50.446**. [Apple-CI](https://github.com/p1337/BikeXercise/actions/runs/48790388497), signiertes Paket und öffentlicher Store-/Manifest-/IPA-Abruf sind geprüft. Robert hatte auf **Build 440** ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt; diese Reklamation bleibt bis zur erneuten Geräteprüfung offen.
 
