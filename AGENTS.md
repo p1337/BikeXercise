@@ -2,6 +2,10 @@
 
 Gilt repositoryweit. [TODO.md](TODO.md) ist die gemeinsame Aufgaben- und Abnahmeliste.
 
+## Aktuell: Feature-Stopp (11.12.2026)
+
+Bis zur ausdrücklichen Aufhebung keine neuen Funktionen entwickeln, integrieren oder aktivieren. Vorbereitete Funktionen wie Live-Ghosts, Hintergrundarchivierung und bidirektionaler Health-Sync bleiben mit Entwürfen und Abnahmen im Backlog erhalten. Dieser Stopp hat Vorrang vor früheren Feature-Prioritäten. Fehlerkorrekturen, Stabilisierung und Regressionstests am veröffentlichten Funktionsumfang sowie deren reguläre Builds und Geräteabnahmen laufen weiter. Kein Build ohne eine sinnvolle Korrektur oder Prüfung.
+
 Der [verbindliche Arbeits- und Abnahmeablauf](ARBEITS_UND_ABNAHMEABLAUF.md) ist vor jedem Auftrag und jedem stündlichen Lauf zu lesen. Die [offene Prüfliste](ABNAHME_OFFEN.md) bleibt vollständig. Veröffentlichung bedeutet nur „zur Prüfung bereit“; ein Ticket wird erst nach Roberts ausdrücklicher Abnahme geschlossen. Vor jeder Zusammenfassung offene Aufgaben abgleichen. Implementierung erfolgt im bestehenden stündlichen Entwicklungslauf; neue Meldungen im Gespräch lösen ausschließlich Erfassung und Rückmeldung aus, sofern Robert nicht ausdrücklich zusätzliche Umsetzung beauftragt.
 
 1. Vor jedem Programmierauftrag den aktiven Branch und TODO.md lesen. Jeden neuen Wunsch zuerst mit ID, Priorität, genauer Anforderung, betroffenen Bereichen, technischen Teilaufgaben, Risiken, Abhängigkeiten, Tests und objektiven Abnahmekriterien in TODO.md speichern. Nebenwünsche nicht vergessen.
