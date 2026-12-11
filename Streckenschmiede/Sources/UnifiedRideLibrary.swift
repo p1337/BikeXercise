@@ -64,7 +64,7 @@ struct UnifiedRideLibrary: View {
         }
     }
 
-    var body: some View {
+    private var libraryList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 #if HEALTHKIT_ENABLED
@@ -115,6 +115,10 @@ struct UnifiedRideLibrary: View {
                 }
             }.padding(12)
         }
+    }
+
+    private var libraryNavigation: some View {
+        libraryList
         .background(Color.black)
         .navigationTitle("Aufgezeichnete Fahrten")
         .navigationBarTitleDisplayMode(.inline)
@@ -137,6 +141,10 @@ struct UnifiedRideLibrary: View {
                 .accessibilityLabel("Strecke hinzufügen")
             }
         }
+    }
+
+    private var libraryImports: some View {
+        libraryNavigation
         .fileImporter(isPresented: $importing, allowedContentTypes: [.xml, .data]) { result in
             do {
                 let url = try result.get()
@@ -148,6 +156,14 @@ struct UnifiedRideLibrary: View {
                 reloadStored()
             } catch { message = error.localizedDescription }
         }
+    }
+
+    private var routeItemIDs: [String] {
+        allItems.filter { $0.record.hasRoute }.map(\.id)
+    }
+
+    private var libraryUpdates: some View {
+        libraryImports
         .task {
             reloadStored()
             if let activeRoute { savePlan(activeRoute) }
@@ -158,7 +174,7 @@ struct UnifiedRideLibrary: View {
             #endif
         }
         .onAppear { reloadStored() }
-        .onChange(of: allItems.filter { $0.record.hasRoute }.map(\.id)) { _, _ in
+        .onChange(of: routeItemIDs) { _, _ in
             Task { await indexRoutes() }
         }
         .refreshable {
@@ -175,6 +191,10 @@ struct UnifiedRideLibrary: View {
         .onReceive(NotificationCenter.default.publisher(for: .bikeXerciseVideoSaved)) { _ in
             Task { await reloadVideos() }
         }
+    }
+
+    var body: some View {
+        libraryUpdates
         .confirmationDialog("Fahrt lokal löschen?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             presenting: pendingDelete) { item in
