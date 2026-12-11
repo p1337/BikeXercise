@@ -239,10 +239,40 @@ enum RoadTrainerSimulationIntegrationSelfTest {
         expect(ramp.next(requestedPercent: 6, at: 13) == before,
                "stale acknowledgement allows refresh but no upward load jump")
         expect(ramp.next(requestedPercent: 0, at: 13) == 0, "stale baseline still permits reducing load")
-        expect(FTMSStatusSafetyPolicy.invalidatesPending(.setSimulationGrade(2), on: .stopped),
-               "machine stop invalidates in-flight simulation completion")
-        expect(FTMSStatusSafetyPolicy.invalidatesPending(.setSimulationGrade(2), on: .safetyStop),
-               "machine safety stop invalidates in-flight simulation completion")
+        // Ordinary machine Stop/Pause is terminal for the ride, but not a
+        // transport failure: retain the matching procedure until its response.
+        // SensorHubFTMSHarness independently exercises the actual adapter.
+        for status in [FTMSMachineStatus.stopped, .paused] {
+            expect(!FTMSStatusSafetyPolicy.invalidatesPending(.setSimulationGrade(2), on: status),
+                   "ordinary terminal status must preserve the matching in-flight token")
+            var terminalGate = TrainerStopGate()
+            expect(terminalGate.requestStop(connected: true, hasControl: true,
+                                            pending: true, pendingIsStop: false) == .none,
+                   "terminal status cannot issue concurrent Stop")
+            expect(terminalGate.state == .waitingForPrevious && !terminalGate.permitsOrdinaryCommands,
+                   "terminal status forbids further ordinary commands")
+            expect(terminalGate.procedureCompleted(wasStop: false, succeeded: true,
+                                                   connected: true, hasControl: true) == .sendStop,
+                   "matching target response dispatches only terminal Stop")
+            expect(terminalGate.state == .waitingForStop && !terminalGate.permitsOrdinaryCommands,
+                   "late target response cannot resume the ride")
+            expect(terminalGate.procedureCompleted(wasStop: true, succeeded: true,
+                                                   connected: true, hasControl: true) == .none,
+                   "matching Stop response finishes serialized drain")
+            expect(terminalGate.state == .confirmed &&
+                   !terminalGate.beginNewSession(explicit: false, connected: true, noPending: true),
+                   "confirmed Stop cannot restart without explicit user action")
+            var lost = TrainerStopGate()
+            _ = lost.requestStop(connected: true, hasControl: true,
+                                 pending: true, pendingIsStop: false)
+            expect(lost.transportUncertain() == .adviseManualStop && lost.state == .manualRequired &&
+                   !lost.permitsOrdinaryCommands,
+                   "missing target response requires manual stop, not new load")
+        }
+        for status in [FTMSMachineStatus.reset, .safetyStop] {
+            expect(FTMSStatusSafetyPolicy.invalidatesPending(.setSimulationGrade(2), on: status),
+                   "reset or safety stop invalidates in-flight simulation completion")
+        }
         let accepted = FTMSConfirmedTargets.accepting(.setSimulationGrade(1.15))
         expect(accepted.grade == 1.15 && accepted.power == nil, "simulation ACK is not mislabeled as watts")
         let cleared = FTMSConfirmedTargets.accepting(.stop)
