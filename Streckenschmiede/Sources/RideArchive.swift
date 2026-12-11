@@ -251,7 +251,8 @@ enum RideArchiveStore {
             if e.domain == NSCocoaErrorDomain && (e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError) { return false }
             throw error
         }
-        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.referenceCount] as? NSNumber)?.uint64Value == 1 else {
             throw archiveError("Unerwarteter GPX-Dateityp; Löschung abgebrochen")
         }
         return true
@@ -400,7 +401,8 @@ enum RideArchiveGPXIdentity {
                   e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError else { throw error }
             return .init(fileName: name, url: url, needsWrite: true)
         }
-        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.referenceCount] as? NSNumber)?.uint64Value == 1 else {
             throw error("GPX-Dateistatus nicht sicher prüfbar")
         }
         if let size = attributes[.size] as? NSNumber, size.uint64Value == UInt64(gpxData.count),
