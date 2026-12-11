@@ -347,3 +347,12 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 ### Prüfrotation 11.12.2026 – bestätigter Release 428
 - Build 428: [CI/Apple-Signatur/Pages](https://github.com/p1337/BikeXercise/actions/runs/48684583579) erfolgreich; öffentlicher Direktabruf weiterhin nicht nachgewiesen. Nur bei tatsächlich installiertem 428: BX-004/T07 normaler Einzelfahrtabschluss/Neustart/weitere Fahrt (keine absichtliche Dateimanipulation), BX-002/T03 Straßenpositionierung aus freier Demo, BX-003/T01 Teilprüfung gemischte lokale/Health-Fahrtauswahl und BX-005/T02 Demo-Ausrollen. Keine vollständige Abnahme aus diesen Teilprüfungen ableiten.
 - Build 429: isolierter nativer Worker-Test pending; keine neue Geräteabnahme aus dem Worker-Selftest. Frozen-Snapshot-/GPX-Plan-Kandidaten lokal 30/30 + 20/20, noch nicht im App-Target. T07 bleibt vollständig offen; 65 eindeutige offene Test-IDs, keine neue Nutzerabnahme.
+
+
+### Prüfrotation 11.12.2026 – bestätigter Release 432
+- [Build 432](https://github.com/p1337/BikeXercise/actions/runs/48714553585) CI/Apple-Signatur/OTA und Pages bestätigt, tatsächlich installierter Build erforderlich. [433](https://github.com/p1337/BikeXercise/actions/runs/48721812079) beim Abgleich in_progress, isolierte Worker-Prüfung nicht als produktive Gerätefunktion bewerten. Konfliktkandidat nur lokal. 
+- BX-001/T01 ab 407: im Stand Indoor-Demo hoch/quer; vier Richtungspfeile einzeln, enger und größer, keine versehentliche Nachbaraktion, Zoom/Watt/Kassette unverändert. Nur Layout-Teilprüfung, keine Route/FTMS.
+- BX-002/T01 ab 409: freie Demo an beanstandeter Gabel ohne Eingabe und mit Geradeaus; durchgehende befahrbare Straße halten, bei unklarer Fortsetzung warten; kein spontanes Abbiegen oder Rücklauf. Rückmeldung mit konkretem Build und Gabel/Verhalten.
+- BX-004/T02 ab 343: Health-Radfahrten mit/ohne GPS nach einmaliger Lese-Freigabe importieren, mehrfach öffnen und App neu starten; keine Duplikate, fehlende Route kenntlich, verweigerte Freigabe ohne Datenlöschung. Nur Import, kein automatischer Export.
+- BX-009/T01 ab 343: bestehendes entbehrliches Fahrradprofil, Foto hinzufügen/ersetzen/entfernen, Name/Typ/Radumfang ändern, abbrechen und neu starten; Profil-ID/Sensorzuordnung bleiben, bereits bestätigte Fotoanzeige nicht erneut als offene Teilprüfung werten.
+- 65 offene eindeutige Test-IDs, bisherige zwei positive Teilrückmeldungen erhalten. Keine neue Nutzerabnahme. Keine reale Trainerlast oder absichtliche Gefährdung alter Fahrdaten.
