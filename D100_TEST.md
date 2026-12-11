@@ -2,9 +2,9 @@
 
 ## Prüfstand
 
-Letzter veröffentlichter Build: **440 / 2.50.440**. Robert hat darauf ausgefallene linke Click-Tasten und fehlende D100-Laständerung bestätigt. Die damalige erfolgreiche Apple-CI und Paketprüfung ist keine bestandene Geräteprüfung.
+Letzter von Robert geprüfter Build: **440 / 2.50.440**, mit bestätigtem Ausfall linker Click-Tasten und fehlender D100-Laständerung. [Build 445 / 2.50.445](https://github.com/p1337/BikeXercise/actions/runs/48780954272) hat am 11.12.2026 Apple-CI, Signatur/OTA und Pages erfolgreich abgeschlossen. Unabhängiger öffentlicher Direktabruf aus dem Lauf nicht möglich. Kein bestandener Gerätetest.
 
-Die nachfolgenden Schritte beschreiben den korrigierten Kandidaten mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Neuer Mindestbuild noch ausstehend.** Build 441 scheiterte am isolierten Grafiktest; dessen Importfehler ist ebenfalls im Kandidaten korrigiert. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
+Die nachfolgenden Schritte gelten für die Korrektur mit Click-Wiederinitialisierung, eindeutiger FTMS-Trainerauswahl und wartendem Start. **Mindestbuild 445, sofern tatsächlich installiert.** Builds 441–444 sind fehlgeschlagen und nicht als Update zu prüfen. Bei offenem Stoppstatus keine Last anfordern; sicher manuell anhalten. [Installation](https://p1337.github.io/BikeXercise/) · [Offene Abnahmen](ABNAHME_OFFEN.md)
 
 ## Sensor montieren
 
