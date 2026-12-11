@@ -28,6 +28,22 @@ struct HealthOriginalArchiveOwnerAdapter {
             UnifiedRideStore.healthOriginalSamples(rideID: rideID), finalizedOriginal: finalizedOriginal)
     }
 
+    /// Execute on a serialized archive worker using an immutable snapshot.
+    /// No session clear, no UI callbacks, and no HealthKit writes.
+    func commit(lease: ArchiveCommitLeaseGate.Lease, original: HealthRideOriginalSamples, expectedGPX: Data,
+                verifyDurableSession: () throws -> Void,
+                archive: () throws -> URL) throws -> ArchiveCommitLeaseGate.Receipt {
+        guard lease.owner == original.rideID else { throw Failure.unverifiedOwner }
+        let committed = try HealthOriginalFinalizationPolicy.commit(
+            original: original, documents: documents, expectedGPX: expectedGPX,
+            verifyDurableSession: verifyDurableSession, archive: archive,
+            readArchive: { try RideArchiveStore.loadVerifiedForInventory(storeURL: archiveURL) },
+            saveOriginal: UnifiedRideStore.saveHealthOriginalSamples,
+            readOriginal: UnifiedRideStore.healthOriginalSamples)
+        guard let receipt = ArchiveCommitLeaseGate.Receipt(lease: lease, commit: committed) else { throw Failure.unverifiedOwner }
+        return receipt
+    }
+
     func complete(original: HealthRideOriginalSamples, expectedGPX: Data,
                   persistSession: () throws -> Void, archive: () throws -> URL,
                   clearSession: () throws -> Bool) throws -> URL {

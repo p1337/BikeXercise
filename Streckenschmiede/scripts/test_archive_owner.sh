@@ -49,7 +49,7 @@ xcrun swiftc -swift-version 5 \
     "$b/UnifiedRideStore.fixture.swift" "$src/RideArchive.swift" \
     "$src/HealthOriginalArchiveLifecycle.swift" "$src/HealthOriginalArchiveWriteGate.swift" \
     "$c/GPXReadOnlyInventory.swift" "$c/HealthOriginalFinalizationPolicy.swift" \
-    "$c/HealthOriginalArchiveOwnerAdapter.swift" "$c/HealthOriginalArchiveOwnerAdapterSelfTest.swift" \
+    "$c/HealthOriginalArchiveOwnerAdapter.swift" "$c/ArchiveCommitLeaseGate.swift" "$c/HealthOriginalArchiveOwnerAdapterSelfTest.swift" \
     -lsqlite3 -o "$b/owner"
 mkdir "$b/real"; ln -s "$b/real" "$b/alias"
 BX_FIXTURE_ROOT="$b/alias/owner" "$b/owner"

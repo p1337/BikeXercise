@@ -142,6 +142,50 @@ import Foundation
         check(try Data(contentsOf: path(linked)) == bytes && Data(contentsOf: alias) == bytes, "both link names preserved")
         try fm.removeItem(at: alias)
         check(try finalize(linked) == path(linked), "retry after link conflict resolved")
+        // An off-main commit must never clear the live session. A matching
+        // lease and a fresh owner/snapshot proof are required afterwards.
+        let workerRide = row(UUID()), wrong = UUID()
+        var gate = ArchiveCommitLeaseGate()
+        check(gate.begin(owner: workerRide.rideID, ownership: .unknown, durableSnapshotVerified: true) == nil, "unknown owner rejects lease")
+        check(gate.begin(owner: workerRide.rideID, ownership: .verified([wrong]), durableSnapshotVerified: true) == nil, "other owner rejects lease")
+        check(gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: false) == nil, "unverified snapshot rejects lease")
+        let workerLease = gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true)!
+        check(!gate.permitsOtherArchiveMutation, "in-flight lease excludes mutations")
+        check(gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true) == nil, "duplicate worker rejected")
+        rejected("worker lease belongs to another ride") {
+            _ = try adapter.commit(lease: workerLease, original: original(wrong), expectedGPX: bytes,
+                verifyDurableSession: {}, archive: { fatalError("wrong lease reached archive") })
+        }
+        var archiveCalled = false
+        rejected("worker snapshot verification failed") {
+            _ = try adapter.commit(lease: workerLease, original: original(workerRide.rideID), expectedGPX: bytes,
+                verifyDurableSession: { throw underlying }, archive: { archiveCalled = true; return try archive(workerRide) })
+        }
+        let stateAfterFailedProof = try UnifiedRideStore.healthOriginalSamples(rideID: workerRide.rideID)
+        check(!archiveCalled && stateAfterFailedProof == .missing, "no archive write after failed proof")
+        check(gate.finish(workerLease, receipt: nil, currentOwner: workerRide.rideID, ownership: .verified([workerRide.rideID]), sameDurableSnapshot: true) == .preserveSession, "failure preserves session")
+        let retry = gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true)!
+        check(gate.finish(workerLease, receipt: nil, currentOwner: workerRide.rideID, ownership: .verified([workerRide.rideID]), sameDurableSnapshot: true) == .stale, "old completion cannot release new lease")
+        check(!gate.permitsOtherArchiveMutation, "new lease still held")
+        let receipt = try adapter.commit(lease: retry, original: original(workerRide.rideID), expectedGPX: bytes,
+            verifyDurableSession: {}, archive: { try archive(workerRide) })
+        check(receipt.commit.rideID == workerRide.rideID && receipt.commit.gpxURL == path(workerRide), "matching committed receipt")
+        check(try UnifiedRideStore.healthOriginalSamples(rideID: workerRide.rideID) == .available(original(workerRide.rideID)), "original persisted before clear")
+        check(gate.finish(retry, receipt: receipt, currentOwner: wrong, ownership: .verified([wrong]), sameDurableSnapshot: true) == .preserveSession, "late result cannot clear another ride")
+        let staleSameOwner = gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true)!
+        check(gate.finish(staleSameOwner, receipt: receipt, currentOwner: workerRide.rideID, ownership: .verified([workerRide.rideID]), sameDurableSnapshot: true) == .preserveSession, "receipt from prior generation cannot authorize clear")
+        let sameID = gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true)!
+        let sameReceipt = try adapter.commit(lease: sameID, original: original(workerRide.rideID), expectedGPX: bytes, verifyDurableSession: {}, archive: { try archive(workerRide) })
+        check(gate.finish(sameID, receipt: sameReceipt, currentOwner: workerRide.rideID, ownership: .verified([workerRide.rideID]), sameDurableSnapshot: false) == .preserveSession, "same UUID not sufficient after snapshot mutation")
+        let unknown = gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true)!
+        let unknownReceipt = try adapter.commit(lease: unknown, original: original(workerRide.rideID), expectedGPX: bytes, verifyDurableSession: {}, archive: { try archive(workerRide) })
+        check(gate.finish(unknown, receipt: unknownReceipt, currentOwner: workerRide.rideID, ownership: .unknown, sameDurableSnapshot: true) == .preserveSession, "unknown ownership preserves session")
+        let fresh = gate.begin(owner: workerRide.rideID, ownership: .verified([workerRide.rideID]), durableSnapshotVerified: true)!
+        let replayed = try adapter.commit(lease: fresh, original: original(workerRide.rideID), expectedGPX: bytes,
+            verifyDurableSession: {}, archive: { try archive(workerRide) })
+        check(gate.finish(fresh, receipt: replayed, currentOwner: workerRide.rideID, ownership: .verified([workerRide.rideID]), sameDurableSnapshot: true) == .clearAuthorized, "only verified current receipt permits clear")
+        let workerRows = try RideArchiveStore.load(storeURL: index).filter { $0.rideID == workerRide.rideID }
+        check(gate.permitsOtherArchiveMutation && workerRows.count == 1, "idempotent commit and lease released")
         print("\(count)/\(count) archive owner adapter assertions passed (actual archive and SQLite, isolated fixture; iOS data protection not tested)")
     }
 }

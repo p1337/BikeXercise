@@ -9,22 +9,32 @@ enum HealthOriginalFinalizationPolicy {
         case originalReadbackUnverified, sessionClearFailed
     }
 
+    /// Receipt is issued only after archive/GPX and private SQLite readback.
+    /// It does not authorize session deletion by itself; the caller must keep
+    /// an exclusive archive lease and re-verify the same durable snapshot.
+    struct CommitReceipt {
+        let rideID: UUID
+        let gpxURL: URL
+        fileprivate init(rideID: UUID, gpxURL: URL) {
+            self.rideID = rideID; self.gpxURL = gpxURL
+        }
+    }
+
     /// Run only for a finalized, nonempty snapshot. Retain the authoritative
     /// session on *every* failure. A private sidecar is never created before the
     /// finalized archive row and GPX are verifiably present. A retry may see an
     /// already committed sidecar; immutable sample comparison makes it idempotent.
-    static func complete(
+    static func commit(
         original: HealthRideOriginalSamples,
         documents: URL,
         expectedGPX: Data,
-        persistSession: () throws -> Void,
+        verifyDurableSession: () throws -> Void,
         archive: () throws -> URL,
         readArchive: () throws -> [RideArchiveEntry],
         saveOriginal: (HealthRideOriginalSamples) throws -> Void,
         readOriginal: (UUID) throws -> HealthOriginalSamplesState,
-        clearSession: () throws -> Bool,
         fileManager: FileManager = .default
-    ) throws -> URL {
+    ) throws -> CommitReceipt {
         guard original.isPreservable else { throw Failure.invalidOriginal }
         // The expected bytes come from the same authoritative finalized snapshot
         // and production GPX codec, never from the file being verified.
@@ -43,8 +53,9 @@ enum HealthOriginalFinalizationPolicy {
         case .removalPending, .removed:
             throw Failure.removalPreventsFinalization
         }
-        // Retry the real durable snapshot write before touching the archive.
-        try persistSession()
+        // The worker verifies the already persisted immutable snapshot; it
+        // does not mutate or clear the live session.
+        try verifyDurableSession()
         let writtenURL = try archive()
         let rows = try readArchive()
         guard rows.allSatisfy(\.isValid),
@@ -78,7 +89,26 @@ enum HealthOriginalFinalizationPolicy {
         guard GPXReadOnlyInventory.matchesRegularFile(writtenURL, expected: expectedGPX) else {
             throw Failure.gpxIdentityUnverified
         }
+        return CommitReceipt(rideID: original.rideID, gpxURL: writtenURL)
+    }
+
+    /// Compatibility path for the existing serialized synchronous harness.
+    static func complete(
+        original: HealthRideOriginalSamples,
+        documents: URL,
+        expectedGPX: Data,
+        persistSession: () throws -> Void,
+        archive: () throws -> URL,
+        readArchive: () throws -> [RideArchiveEntry],
+        saveOriginal: (HealthRideOriginalSamples) throws -> Void,
+        readOriginal: (UUID) throws -> HealthOriginalSamplesState,
+        clearSession: () throws -> Bool,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let receipt = try commit(original: original, documents: documents, expectedGPX: expectedGPX,
+            verifyDurableSession: persistSession, archive: archive, readArchive: readArchive,
+            saveOriginal: saveOriginal, readOriginal: readOriginal, fileManager: fileManager)
         guard try clearSession() else { throw Failure.sessionClearFailed }
-        return writtenURL
+        return receipt.gpxURL
     }
 }
