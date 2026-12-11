@@ -342,3 +342,8 @@ Stand 08.12.2026. Nur ausdrücklich vom Tester bestätigte IDs mit tatsächliche
 - BX-027/T02 (Prüfbuild 426, nur UI-Folgeprüfung): Kassettenkapsel mit < und >, keine separaten Touch-Gangbuttons, in passiver Demo kurz ziehen und loslassen, keine Nachlaufaktion. Bereits bestätigte Joystick-Funktion aus 398 nicht erneut als offene Teilprüfung werten, nur Layout-/Regression nach Änderung.
 - BX-027/T01 (Prüfbuild 426, noch offene Click-Teilprüfung): passiver Indoor-Demo-Modus ohne aktive FTMS-Steuerung, Click +/- und Trennen/Wiederverbinden, Wattziel und Modus unverändert, Hase/Schildkröte bleiben separat; keine erneute Abfrage der bereits bestätigten Demo-Touch-Funktion.
 - Alle 65 eindeutigen offenen IDs und früheren Teilrückmeldungen unverändert, keine neue Nutzerabnahme. Tatsächlich installierten Build und Umfang angeben. Keine reale Trainerlast oder absichtliche Gefährdung alter Fahrdaten.
+
+
+### Prüfrotation 11.12.2026 – bestätigter Release 428
+- Build 428: [CI/Apple-Signatur/Pages](https://github.com/p1337/BikeXercise/actions/runs/48684583579) erfolgreich; öffentlicher Direktabruf weiterhin nicht nachgewiesen. Nur bei tatsächlich installiertem 428: BX-004/T07 normaler Einzelfahrtabschluss/Neustart/weitere Fahrt (keine absichtliche Dateimanipulation), BX-002/T03 Straßenpositionierung aus freier Demo, BX-003/T01 Teilprüfung gemischte lokale/Health-Fahrtauswahl und BX-005/T02 Demo-Ausrollen. Keine vollständige Abnahme aus diesen Teilprüfungen ableiten.
+- Build 429: isolierter nativer Worker-Test pending; keine neue Geräteabnahme aus dem Worker-Selftest. Frozen-Snapshot-/GPX-Plan-Kandidaten lokal 30/30 + 20/20, noch nicht im App-Target. T07 bleibt vollständig offen; 65 eindeutige offene Test-IDs, keine neue Nutzerabnahme.
