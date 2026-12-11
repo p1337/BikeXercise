@@ -300,6 +300,10 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/MapCameraPolicy.swift Streckenschmiede/Tests/MapCameraPolicySelfTest.swift -o "$RUNNER_TEMP/map-camera-tests"
           "$RUNNER_TEMP/map-camera-tests"
+      - name: Test stable library display and indoor metric provenance
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/LibraryRouteDisplayPolicy.swift Streckenschmiede/Sources/IndoorHUDPolicy.swift Streckenschmiede/Tests/LibraryAndIndoorHUDPolicySelfTest.swift -o "$RUNNER_TEMP/library-indoor-hud-tests"
+          "$RUNNER_TEMP/library-indoor-hud-tests"
       - name: Test configurable cockpit layouts
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
         run: |

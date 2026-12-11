@@ -18,6 +18,7 @@ struct UnifiedRideLibrary: View {
     @State private var memberships: [String: String] = [:]
     @State private var trainings: [LibraryTrainingSession] = []
     @State private var indexing = false
+    @State private var reindexRequested = false
     @State private var videos: [RealVideoRideGroup] = []
     @State private var message = ""
     @State private var importing = false
@@ -44,15 +45,9 @@ struct UnifiedRideLibrary: View {
 
     private func groupID(_ id: String) -> String { memberships[id] ?? id }
 
-    private var items: [UnifiedRideItem] {
-        Dictionary(grouping: allItems, by: { groupID($0.id) }).values.compactMap { group in
-            group.first(where: { $0.id == groupID($0.id) && $0.record.hasRoute })
-                ?? group.first(where: { $0.record.hasRoute }) ?? group.first
-        }.sorted { $0.record.date > $1.record.date }
-    }
-
-    private func related(_ item: UnifiedRideItem) -> [UnifiedRideItem] {
-        allItems.filter { groupID($0.id) == groupID(item.id) }
+    private var groups: [LibraryRouteDisplayGroup<UnifiedRideItem>] {
+        LibraryRouteDisplayPolicy.groups(allItems, memberships: memberships,
+            id: { $0.id }, date: { $0.record.date }, hasRoute: { $0.record.hasRoute })
     }
 
     private func history(_ item: UnifiedRideItem) -> [LibraryTrainingSession] {
@@ -98,15 +93,16 @@ struct UnifiedRideLibrary: View {
                 HStack {
                     Text("Radfahrten").font(.headline)
                     Spacer()
-                    Text("\(items.count) Strecken · \(trainings.count) Trainings").font(.caption).foregroundStyle(.secondary)
+                    Text("\(groups.count) Strecken · \(trainings.count) Trainings").font(.caption).foregroundStyle(.secondary)
                 }
-                if loaded && items.isEmpty {
+                if loaded && groups.isEmpty {
                     ContentUnavailableView("Noch keine Fahrten", systemImage: "map",
                         description: Text("Fahrten aufzeichnen, Apple Health einmal verbinden oder eine GPX-Datei importieren."))
                 }
-                ForEach(items) { item in
+                ForEach(groups) { group in
+                    let item = group.representative
                     UnifiedRideCard(ride: ride, sensors: sensors, item: item,
-                        related: related(item), trainings: history(item),
+                        related: group.members, trainings: history(item),
                         onDelete: { pendingDelete = item })
                 }
                 if !standaloneTraining.isEmpty {
@@ -162,6 +158,9 @@ struct UnifiedRideLibrary: View {
             #endif
         }
         .onAppear { reloadStored() }
+        .onChange(of: allItems.filter { $0.record.hasRoute }.map(\.id)) { _, _ in
+            Task { await indexRoutes() }
+        }
         .refreshable {
             reloadStored()
             await reloadVideos()
@@ -215,11 +214,21 @@ struct UnifiedRideLibrary: View {
     }
 
     private func indexRoutes() async {
-        guard !indexing else { return }
+        if indexing {
+            reindexRequested = true
+            return
+        }
         indexing = true
         defer { indexing = false }
+        repeat {
+            reindexRequested = false
+            await indexRoutePass()
+        } while reindexRequested && !Task.isCancelled
+    }
+
+    private func indexRoutePass() async {
         let candidates = allItems.filter { $0.record.hasRoute }
-            .sorted { $0.record.date < $1.record.date }
+            .sorted { $0.record.date == $1.record.date ? $0.id < $1.id : $0.record.date < $1.record.date }
             .map { item in
                 (id: item.id, url: item.entry.flatMap { ride.historyGPXURL(for: $0) })
             }
@@ -227,6 +236,7 @@ struct UnifiedRideLibrary: View {
             let result = try await Task.detached(priority: .utility) {
                 var links = try UnifiedRideStore.routeMemberships()
                 var representatives: [String: LibraryRouteMatcher.Shape] = [:]
+                var shapes: [(id: String, shape: LibraryRouteMatcher.Shape)] = []
                 for candidate in candidates {
                     if Task.isCancelled { break }
                     let data: Data?
@@ -236,21 +246,29 @@ struct UnifiedRideLibrary: View {
                         let shape = LibraryRouteMatcher.shape(doc.primaryRoutePoints.map {
                             CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
                         }) else { continue }
-                    if let existing = links[candidate.id] {
-                        if representatives[existing] == nil { representatives[existing] = shape }
-                        continue
+                    shapes.append((candidate.id, shape))
+                }
+                // Seed all durable groups first: an imported older ride must
+                // also be able to match a group created by a newer ride.
+                for candidate in shapes {
+                    guard let group = links[candidate.id] else { continue }
+                    if representatives[group] == nil || candidate.id == group {
+                        representatives[group] = candidate.shape
                     }
-                    let matches = representatives.filter { LibraryRouteMatcher.matches($0.value, shape) }.map(\.key)
+                }
+                for candidate in shapes where links[candidate.id] == nil {
+                    if Task.isCancelled { break }
+                    let matches = representatives.filter { LibraryRouteMatcher.matches($0.value, candidate.shape) }.map(\.key)
                     // Ambiguous matches are left separate, never merged blindly.
                     let group = matches.count == 1 ? matches[0] : candidate.id
                     try UnifiedRideStore.assignRoute(rideID: candidate.id, routeID: group)
                     links[candidate.id] = group
-                    if representatives[group] == nil { representatives[group] = shape }
+                    if representatives[group] == nil { representatives[group] = candidate.shape }
                 }
                 return links
             }.value
-            memberships = result
-        } catch { message = "Streckenzuordnung: " + error.localizedDescription }
+            if !Task.isCancelled { memberships = result }
+        } catch { if !Task.isCancelled { message = "Streckenzuordnung: " + error.localizedDescription } }
     }
 
     private func savePlan(_ plan: RideRoutePlan) {
@@ -440,11 +458,19 @@ private struct UnifiedRideCard: View {
     }
 
     @MainActor private func loadRoute() async {
-        defer { routeLoaded = true }
+        guard !Task.isCancelled else { return }
+        coordinates = []
+        fileURL = nil
+        routeMessage = nil
+        routeLoaded = false
+        defer { if !Task.isCancelled { routeLoaded = true } }
         do {
             let url: URL
             if let entry = item.entry {
-                guard let local = ride.historyGPXURL(for: entry) else { return }
+                guard let local = ride.historyGPXURL(for: entry) else {
+                    if r.hasRoute { routeMessage = "Karte nicht verfügbar" }
+                    return
+                }
                 url = local
             } else {
                 guard r.hasRoute else { return }
@@ -459,7 +485,7 @@ private struct UnifiedRideCard: View {
             if stride > 1, let last = points.last { reduced.append(last) }
             coordinates = reduced
             fileURL = url
-        } catch { routeMessage = "Karte nicht verfügbar" }
+        } catch { if !Task.isCancelled { routeMessage = "Karte nicht verfügbar" } }
     }
 }
 

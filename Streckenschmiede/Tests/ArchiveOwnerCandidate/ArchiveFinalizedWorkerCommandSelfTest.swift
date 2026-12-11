@@ -15,7 +15,10 @@ import Foundation
         #else
         let data = Data("synthetic-GPX-no-personal-data".utf8)
         #endif
+        // The assertion compares byte sequences of separately encoded identical
+        // synthetic snapshots. Canonical key ordering keeps that comparison deterministic.
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
+        encoder.outputFormatting = [.sortedKeys]
         var count=0
         func check(_ actual: @autoclosure () throws -> Bool,_ why:String) rethrows {
             guard try actual() else { fatalError(why) }; count += 1

@@ -157,6 +157,13 @@ struct IndoorWorldView: View {
     @State private var running = false
     @State private var demo = false
     @AppStorage("indoorDemoWatts") private var demoWatts = 150.0
+    @AppStorage("indoorHUDDistance") private var showHUDDistance = true
+    @AppStorage("indoorHUDPower") private var showHUDPower = true
+    @AppStorage("indoorHUDGrade") private var showHUDGrade = true
+    @AppStorage("indoorHUDPulse") private var showHUDPulse = false
+    @AppStorage("indoorHUDCadence") private var showHUDCadence = false
+    @AppStorage("indoorHUDTrainerGrade") private var showHUDTrainerGrade = false
+    @AppStorage("indoorHUDTrainerStatus") private var showHUDTrainerStatus = false
     @AppStorage("indoorDemoMaximumModelCadenceRPM") private var demoMaximumModelCadenceRPM = 160.0
     @AppStorage("indoorDemoStallTorqueNm") private var demoStallTorqueNm = 100.0
     @AppStorage("indoorPhysicsMassKg") private var physicsMassKg = 90.0
@@ -1156,6 +1163,50 @@ struct IndoorWorldView: View {
             }.font(.subheadline)
         }
     }
+    @ViewBuilder private func indoorMetricPanel(at date: Date) -> some View {
+        let sample = sensors.recordingSnapshot(at: date)
+        VStack(alignment: .leading, spacing: 3) {
+            if showHUDPower {
+                if demo {
+                    Text("VORGABE · \(IndoorHUDPolicy.demoPower(demoWatts))")
+                        .font(.headline.monospacedDigit()).foregroundStyle(.orange)
+                    Text("Gemessen · \(IndoorHUDPolicy.measuredPower(sample.powerWatts))")
+                        .font(.caption.monospacedDigit())
+                } else {
+                    Text("Gemessen · \(IndoorHUDPolicy.measuredPower(sample.powerWatts))")
+                        .font(.headline.monospacedDigit()).foregroundStyle(.orange)
+                }
+            }
+            if demo && sample.powerWatts != nil {
+                Button("Sensordaten verwenden") {
+                    demo = false
+                    lastPowerSample = .distantPast
+                    // A mixed simulated session is not recorded as genuine training.
+                }.font(.caption2).buttonStyle(.plain)
+            }
+            if showHUDGrade {
+                Text("Steigung · \(IndoorHUDPolicy.grade(routeGrade))" +
+                     (routeGrade == nil ? " · Höhe fehlt" : (mode == .free ? " · DEM" : "")))
+                    .font(.caption.monospacedDigit())
+                if routeGrade == nil { Text("0 % nur Rechenannahme").font(.caption2) }
+            }
+            if showHUDPulse {
+                Text("Puls · \(IndoorHUDPolicy.pulse(sample.heartRateBpm))").font(.caption.monospacedDigit())
+            }
+            if showHUDCadence {
+                Text("Kadenz · \(IndoorHUDPolicy.cadence(sample.cadenceRpm))").font(.caption.monospacedDigit())
+            }
+            if showHUDTrainerGrade {
+                let active = !demo && sensors.trainerTransportReady && sensors.trainerHasControl && sensors.trainerIsRunning
+                Text("Best. Sollsteigung · \(IndoorHUDPolicy.confirmedTrainerGrade(sensors.trainerTargetGrade, activeControl: active))")
+                    .font(.caption.monospacedDigit())
+            }
+            if showHUDTrainerStatus {
+                Text(sensors.trainerControlStatus).font(.caption2)
+            }
+        }
+    }
+
     private var fullscreenRide: some View {
             GeometryReader { geo in
                 let minimapWidth = CGFloat(LandscapeAnchor.compactMinimapWidth(
@@ -1177,7 +1228,9 @@ struct IndoorWorldView: View {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 3) {
                                 speedPauseControl
-                                Text(String(format: "%.2f km", accumulated / 1000))
+                                if showHUDDistance {
+                                    Text(String(format: "%.2f km", accumulated / 1000))
+                                }
                                 if mode == .video && videoSeekInFlight {
                                     Label("Video synchronisiert …", systemImage: "arrow.triangle.2.circlepath")
                                         .font(.caption2)
@@ -1193,27 +1246,24 @@ struct IndoorWorldView: View {
                                    let total = routeDistances.last, flightRouteAlong >= total - 1 {
                                     Text(message).font(.caption2.bold()).foregroundStyle(.orange)
                                 }
-                                if demo {
-                                    Text("VORGABE · \(Int(demoWatts.rounded())) W")
-                                        .font(.headline.monospacedDigit()).foregroundStyle(.orange)
-                                    if sensors.recordingSnapshot(at: Date()).powerWatts != nil {
-                                        Button("Sensordaten verwenden") {
-                                            demo = false
-                                            lastPowerSample = .distantPast
-                                            // A mixed simulated session is not recorded as genuine training.
-                                        }.font(.caption2).buttonStyle(.plain)
-                                    }
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    indoorMetricPanel(at: context.date)
                                 }
-                                else if let watts = currentPowerWatts { Text("\(Int(watts.rounded())) W").font(.headline.monospacedDigit()).foregroundStyle(.orange) }
-                                else { Text("Watt – · Sensor fehlt").font(.caption.bold()).foregroundStyle(.orange) }
                                 if !rideProfileMassNote.isEmpty {
                                     Text(rideProfileMassNote).font(.caption2)
                                 }
-                                if let grade = routeGrade {
-                                    Text(String(format: "%+.1f %%", grade * 100) + (mode == .free ? " · DEM" : "")).font(.caption.monospacedDigit())
-                                } else {
-                                    Text("Höhe fehlt · 0 % angenommen").font(.caption2)
-                                }
+                                Menu {
+                                    Toggle("Distanz", isOn: $showHUDDistance)
+                                    Toggle("Leistung", isOn: $showHUDPower)
+                                    Toggle("Steigung", isOn: $showHUDGrade)
+                                    Toggle("Puls", isOn: $showHUDPulse)
+                                    Toggle("Kadenz", isOn: $showHUDCadence)
+                                    Toggle("Bestätigte Trainer-Sollsteigung", isOn: $showHUDTrainerGrade)
+                                    Toggle("Trainerstatus", isOn: $showHUDTrainerStatus)
+                                } label: {
+                                    Label("Datenfelder", systemImage: "slider.horizontal.3")
+                                        .font(.caption2).foregroundStyle(.white)
+                                }.accessibilityLabel("Indoor-Datenfelder konfigurieren")
                                 if mode != .video && (visualMode == .automatic || visualMode == .panorama) {
                                     Text("Puffer: \(panoramaCache.keys.filter { $0 > currentSlot }.count)/10").font(.caption2)
                                 }
