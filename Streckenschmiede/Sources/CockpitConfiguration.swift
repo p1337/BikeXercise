@@ -72,6 +72,7 @@ enum RideMetricSourceKind: String, Equatable {
     case ftms
     case wifi
     case appleWatch
+    case appleHealth
     case estimate
     case unavailable
 
@@ -83,6 +84,7 @@ enum RideMetricSourceKind: String, Equatable {
         case .ftms: "FTMS"
         case .wifi: "WLAN"
         case .appleWatch: "WATCH"
+        case .appleHealth: "HEALTH"
         case .estimate: "SCHÄTZUNG"
         case .unavailable: "–"
         }
@@ -96,6 +98,7 @@ enum RideMetricSourceKind: String, Equatable {
         case .ftms: "FTMS-Trainer"
         case .wifi: "Kamera-Livestream"
         case .appleWatch: "Apple Watch"
+        case .appleHealth: "Apple Health"
         case .estimate: "Schätzung"
         case .unavailable: "Keine Quelle"
         }

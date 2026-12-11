@@ -346,6 +346,20 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/SensorParsing.swift Streckenschmiede/Tests/SensorParsingSelfTest.swift -o "$RUNNER_TEMP/sensor-parser-tests"
           "$RUNNER_TEMP/sensor-parser-tests"
+      - name: Test pulse source freshness and Health oxygen readings
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/VitalReading.swift Streckenschmiede/Tests/VitalReadingSelfTest.swift -o "$RUNNER_TEMP/vital-reading-tests"
+          "$RUNNER_TEMP/vital-reading-tests"
+          xcrun swiftc Streckenschmiede/Sources/VitalReading.swift Streckenschmiede/Sources/HeartRateSourceSelectionPolicy.swift Streckenschmiede/Tests/HeartRateSourceSelectionPolicySelfTest.swift -o "$RUNNER_TEMP/heart-rate-source-tests"
+          "$RUNNER_TEMP/heart-rate-source-tests"
+          xcrun swiftc Streckenschmiede/Sources/VitalReading.swift Streckenschmiede/Sources/HealthVitalsMonitor.swift Streckenschmiede/Tests/HealthVitalsDisabledSelfTest.swift -o "$RUNNER_TEMP/health-vitals-disabled-tests"
+          "$RUNNER_TEMP/health-vitals-disabled-tests"
+          xcrun swiftc Streckenschmiede/Sources/SensorSourceSelection.swift Streckenschmiede/Tests/SensorSourceSelectionSelfTest.swift -o "$RUNNER_TEMP/vitals-sensor-source-tests"
+          "$RUNNER_TEMP/vitals-sensor-source-tests"
+          xcrun swiftc Streckenschmiede/Sources/CockpitConfiguration.swift Streckenschmiede/Tests/CockpitConfigurationSelfTest.swift -o "$RUNNER_TEMP/vitals-cockpit-tests"
+          "$RUNNER_TEMP/vitals-cockpit-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/vitals-recording-tests"
+          "$RUNNER_TEMP/vitals-recording-tests"
       - name: Test FTMS trainer control codec and safety limits
         run: |
           xcrun swiftc Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Tests/FTMSControlSelfTest.swift -o "$RUNNER_TEMP/ftms-control-tests"

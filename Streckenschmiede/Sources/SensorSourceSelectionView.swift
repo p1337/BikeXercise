@@ -11,6 +11,16 @@ struct SensorSourceSelectionView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Ring, Apple Watch und Health") {
+                NavigationLink {
+                    VitalSignsView(sensors: sensors)
+                } label: {
+                    Label("Puls und Blutsauerstoff", systemImage: "heart.text.square")
+                }
+                Text("Puls verwendet nur frische Messungen. Apple Health kann Werte von Ring oder Watch verzögert bereitstellen; letzte Messungen bleiben mit Zeit und Quelle sichtbar.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             ForEach(SensorMetricKind.allCases) { metric in
                 Section(metric.title) {
                     Picker("Quelle", selection: binding(for: metric)) {

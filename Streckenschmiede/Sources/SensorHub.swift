@@ -41,7 +41,11 @@ struct IndoorClickInput {
 final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     @Published private(set) var status = "Bluetooth wird gestartet"
     @Published private(set) var devices: [SensorDeviceSnapshot] = []
-    @Published private(set) var heartRateBpm: Int?
+    let healthVitals: HealthVitalsMonitor
+    @Published private(set) var heartRateSourceMode: HeartRateSourceMode
+    @Published private var heartRateSelection: VitalReading?
+    var currentHeartRateReading: VitalReading? { resolvedHeartRate(at: Date()) }
+    var heartRateBpm: Int? { currentHeartRateReading.map { Int($0.value.rounded()) } }
     @Published private(set) var cadenceRpm: Double?
     @Published private(set) var powerWatts: Int?
     @Published private(set) var speedKmh: Double?
@@ -278,6 +282,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var manuallyExcluded = Set((UserDefaults.standard.stringArray(forKey: "sensorAutoConnectExcluded") ?? []).compactMap(UUID.init(uuidString:)))
     private var preferredTrainerID = UserDefaults.standard.string(forKey: "sensorPreferredTrainerID").flatMap(UUID.init(uuidString:))
     private var reconnectTimer: DispatchSourceTimer?
+    private var heartRateExpiryTimer: DispatchSourceTimer?
+    private var healthVitalsSubscription: AnyCancellable?
     private var foregroundActive = true
     private var nextAutoAttempt: [UUID: Date] = [:]
     private var publishPending = false
@@ -298,6 +304,30 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             reconnectTimer?.cancel(); reconnectTimer = nil
             if manager?.isScanning == true { manager.stopScan() }
         }
+    }
+
+    /// Actual app visibility is independent of BLE's background-recording
+    /// lifetime. Health is queried only under the monitor's explicit opt-in.
+    func setHealthForegroundActive(_ active: Bool) {
+        healthVitals.setForegroundActive(active)
+        heartRateExpiryTimer?.cancel()
+        heartRateExpiryTimer = nil
+        if active {
+            healthVitals.start()
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now(), repeating: 1, leeway: .milliseconds(100))
+            timer.setEventHandler { [weak self] in self?.refreshHeartRate() }
+            heartRateExpiryTimer = timer
+            timer.resume()
+        }
+        refreshHeartRate()
+    }
+
+    func setHeartRateSourceMode(_ mode: HeartRateSourceMode) {
+        guard mode != heartRateSourceMode else { return }
+        heartRateSourceMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.heartRateSourceModeKey)
+        refreshHeartRate()
     }
 
     private func startAutoReconnect() {
@@ -388,6 +418,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var revolutionStates: [UUID: [BikeRevolutionProfile: BikeRevolutionTracker]] = [:]
     private var roadCrankEvidence: [UUID: [BikeRevolutionProfile: RoadTrainerCrankEvidence]] = [:]
     private var heartRateSource: UUID?
+    private var bluetoothHeartRateReadings: [UUID: VitalReading] = [:]
     private var cadenceSource: UUID?
     private var powerSource: UUID?
     private var speedSource: UUID?
@@ -400,7 +431,6 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     // Control freshness follows actual BLE receipt on a monotonic clock.
     // Reading the UI or polling the model never refreshes this timestamp.
     private var metricReceiveUptimes: [SensorMetricKind: [UUID: TimeInterval]] = [:]
-    private var heartRateUpdatedAt: Date?
     private var cadenceUpdatedAt: Date?
     private var powerUpdatedAt: Date?
     private var temperatureUpdatedAt: Date?
@@ -448,6 +478,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         ClickGATT.notify.uppercased(), ClickGATT.indicate.uppercased()
     ])
     private static let clickRegistryDefaultsKey = "streckenschmiede.click-controller-registry.v1"
+    private static let heartRateSourceModeKey = "bikexercise.heart-rate-source-mode.v1"
 
     private static let supportedServices: [CBUUID] = [
         CBUUID(string: "180D"), CBUUID(string: "1816"), CBUUID(string: "1818"),
@@ -457,7 +488,18 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     override init() {
         sourcePreferences = SensorSourcePreferenceStore.load()
+        healthVitals = HealthVitalsMonitor()
+        heartRateSourceMode = UserDefaults.standard.string(forKey: Self.heartRateSourceModeKey)
+            .flatMap(HeartRateSourceMode.init(rawValue:)) ?? .automatic
         super.init()
+        // objectWillChange fires before the monitor stores its new value.
+        // Read it on the next main turn and forward non-pulse changes as well.
+        healthVitalsSubscription = healthVitals.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshHeartRate()
+                self?.objectWillChange.send()
+            }
+        }
         restoreClickRegistry()
         if let library = try? BikeProfileStore.load(), let profile = library.activeProfile {
             applyBikeProfile(profile)
@@ -483,7 +525,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func sourceName(for metric: SensorMetricKind) -> String? {
-        sourceID(for: metric).flatMap { records[$0]?.name }
+        if metric == .heartRate { return currentHeartRateReading?.sourceName }
+        return sourceID(for: metric).flatMap { records[$0]?.name }
     }
 
     func devicesSupporting(_ metric: SensorMetricKind) -> [SensorDeviceSnapshot] {
@@ -502,6 +545,15 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func source(for field: RideDataField) -> RideMetricSource {
+        if field == .heartRate {
+            guard let reading = currentHeartRateReading else { return .unavailable }
+            if reading.transport == .health {
+                return RideMetricSource(kind: .appleHealth, deviceName: reading.sourceName)
+            }
+            let deviceID = UUID(uuidString: reading.sourceID)
+            return .connectedSensor(name: reading.sourceName,
+                isFTMS: deviceID.flatMap { records[$0] }?.services.contains("FTMS") == true)
+        }
         let sourceID: UUID?
         switch field {
         case .heartRate: sourceID = heartRateSource
@@ -540,10 +592,11 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func recordingSnapshot(at timestamp: Date) -> RideSensorSnapshot {
-        RideSensorSnapshotPolicy.snapshot(
+        let heartRate = resolvedHeartRate(at: timestamp)
+        return RideSensorSnapshotPolicy.snapshot(
             at: timestamp,
-            heartRateBpm: heartRateBpm,
-            heartRateUpdatedAt: heartRateUpdatedAt,
+            heartRateBpm: heartRate.map { Int($0.value.rounded()) },
+            heartRateUpdatedAt: heartRate?.endDate,
             cadenceRpm: cadenceRpm,
             cadenceUpdatedAt: cadenceUpdatedAt,
             powerWatts: powerWatts,
@@ -601,6 +654,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         clickWriteQueues.removeAll()
         revolutionStates.removeAll()
         roadCrankEvidence.removeAll()
+        bluetoothHeartRateReadings.removeAll()
         metricUpdateTimes.removeAll()
         metricReceiveUptimes.removeAll()
         for peripheral in peripherals.values { peripheral.delegate = nil }
@@ -625,6 +679,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             }
         }
         for id in Array(records.keys) { clearLiveValues(from: id) }
+        refreshHeartRate()
         publishDevices()
     }
 
@@ -1387,6 +1442,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         revolutionStates.removeValue(forKey: id)
         roadCrankEvidence.removeValue(forKey: id)
+        bluetoothHeartRateReadings.removeValue(forKey: id)
         records[id]?.heartRateBpm = nil
         records[id]?.cadenceRpm = nil
         records[id]?.powerWatts = nil
@@ -1399,6 +1455,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             metricReceiveUptimes[metric]?.removeValue(forKey: id)
         }
         clearLiveValues(from: id)
+        refreshHeartRate()
         clearTrainerSelection(deviceID: peripheral.identifier)
         trainerQuarantinedIDs.remove(peripheral.identifier)
         records[peripheral.identifier]?.canControlFTMS = false
@@ -1590,9 +1647,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             switch characteristic.uuid.uuidString.uppercased() {
             case "2A37":
                 let measurement = try BikeSensorParser.heartRate(data)
-                records[id]?.heartRateBpm = measurement.beatsPerMinute
-                markUpdated(.heartRate, deviceID: id, at: receivedAt)
-                recalculate(.heartRate)
+                acceptBluetoothHeartRate(measurement.beatsPerMinute,
+                    contactDetected: measurement.contactDetected, deviceID: id, receivedAt: receivedAt)
             case "2A5B":
                 updateRevolutions(
                     try BikeSensorParser.cyclingSpeedAndCadence(data),
@@ -1624,7 +1680,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 if let value = measurement.speedKmh { records[id]?.speedKmh = value; markUpdated(.speed, deviceID: id, at: receivedAt); recalculate(.speed) }
                 if let value = measurement.cadenceRpm { records[id]?.cadenceRpm = value; markUpdated(.cadence, deviceID: id, at: receivedAt); recalculate(.cadence) }
                 if let value = measurement.powerWatts { records[id]?.powerWatts = value; markUpdated(.power, deviceID: id, at: receivedAt); recalculate(.power) }
-                if let value = measurement.heartRateBpm { records[id]?.heartRateBpm = value; markUpdated(.heartRate, deviceID: id, at: receivedAt); recalculate(.heartRate) }
+                if let value = measurement.heartRateBpm {
+                    acceptBluetoothHeartRate(value, contactDetected: nil, deviceID: id, receivedAt: receivedAt)
+                }
                 if let value = measurement.totalEnergyKcal {
                     records[id]?.totalEnergyKcal = value
                     markUpdated(.totalEnergy, deviceID: id, at: receivedAt)
@@ -2351,6 +2409,46 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if snapshot != devices { devices = snapshot }
     }
 
+    private func acceptBluetoothHeartRate(_ bpm: Int, contactDetected: Bool?, deviceID: UUID, receivedAt: Date) {
+        guard HeartRateSourceSelectionPolicy.acceptsMeasurement(bpm: bpm, contactDetected: contactDetected) else {
+            records[deviceID]?.heartRateBpm = nil
+            bluetoothHeartRateReadings.removeValue(forKey: deviceID)
+            metricUpdateTimes[.heartRate]?.removeValue(forKey: deviceID)
+            metricReceiveUptimes[.heartRate]?.removeValue(forKey: deviceID)
+            refreshHeartRate()
+            return
+        }
+        records[deviceID]?.heartRateBpm = bpm
+        markUpdated(.heartRate, deviceID: deviceID, at: receivedAt)
+        let name = records[deviceID]?.name ?? "Bluetooth-Pulssensor"
+        bluetoothHeartRateReadings[deviceID] = VitalReading(metric: .heartRate, value: Double(bpm),
+            startDate: receivedAt, endDate: receivedAt, receivedAt: receivedAt,
+            sourceID: deviceID.uuidString, sourceName: name, deviceName: name, transport: .bluetooth)
+        refreshHeartRate()
+    }
+
+    private func freshestBluetoothHeartRate(at date: Date) -> VitalReading? {
+        let candidates = bluetoothHeartRateReadings.map { id, reading in
+            BluetoothHeartRateCandidate(deviceID: id,
+                isConnected: records[id]?.isConnected == true && connectionAllowed(id), reading: reading)
+        }
+        return HeartRateSourceSelectionPolicy.bluetoothReading(from: candidates,
+            preferredDeviceID: sourcePreferences.preferredDeviceID(for: .heartRate), at: date)
+    }
+
+    private func resolvedHeartRate(at date: Date) -> VitalReading? {
+        VitalReadingPolicy.selectHeartRate(bluetooth: freshestBluetoothHeartRate(at: date),
+            health: healthVitals.liveHeartRate(at: date),
+            mode: heartRateSourceMode, at: date)
+    }
+
+    private func refreshHeartRate() {
+        let reading = resolvedHeartRate(at: Date())
+        heartRateSource = reading?.transport == .bluetooth
+            ? reading.flatMap { UUID(uuidString: $0.sourceID) } : nil
+        if heartRateSelection != reading { heartRateSelection = reading }
+    }
+
     private func markUpdated(_ metric: SensorMetricKind, deviceID: UUID, at date: Date) {
         metricUpdateTimes[metric, default: [:]][deviceID] = date
         metricReceiveUptimes[metric, default: [:]][deviceID] = ProcessInfo.processInfo.systemUptime
@@ -2383,6 +2481,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func recalculate(_ metric: SensorMetricKind) {
+        if metric == .heartRate {
+            refreshHeartRate()
+            return
+        }
         let times = metricUpdateTimes[metric] ?? [:]
         let candidates = records.values.map {
             SensorSourceCandidate(
@@ -2401,9 +2503,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
         switch metric {
         case .heartRate:
-            heartRateBpm = record?.heartRateBpm
-            heartRateSource = selectedID
-            heartRateUpdatedAt = updatedAt
+            break // Pulse selection above enforces freshness before preference.
         case .cadence:
             cadenceRpm = record?.cadenceRpm
             cadenceSource = selectedID

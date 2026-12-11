@@ -749,7 +749,7 @@ struct IndoorWorldView: View {
         do {
             try libraryTraining.tick(active: running && !routing,
                 distance: max(0, accumulated - trainingDistanceOrigin), speed: speed,
-                heartRate: sensors.heartRateBpm.map(Double.init),
+                heartRate: sensors.recordingSnapshot(at: now).heartRateBpm.map(Double.init),
                 cadence: sensors.cadenceRpm, power: sensors.powerWatts.map(Double.init), now: now)
         } catch { message = "Training konnte nicht gespeichert werden: " + error.localizedDescription }
     }
@@ -1235,6 +1235,10 @@ struct IndoorWorldView: View {
             }
             if showHUDPulse {
                 Text("Puls · \(IndoorHUDPolicy.pulse(sample.heartRateBpm))").font(.caption.monospacedDigit())
+                if sample.heartRateBpm != nil, let reading = sensors.currentHeartRateReading {
+                    Text("\(reading.transport == .health ? "Health" : "Bluetooth") · \(reading.sourceName)")
+                        .font(.caption2).lineLimit(1)
+                }
             }
             if showHUDCadence {
                 Text("Kadenz · \(IndoorHUDPolicy.cadence(sample.cadenceRpm))").font(.caption.monospacedDigit())

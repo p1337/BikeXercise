@@ -466,7 +466,7 @@ struct IndoorWorkoutSessionView: View {
             do {
                 try historyRecorder.tick(active: session.phase == .running,
                     distance: nil, speed: sensors.speedKmh,
-                    heartRate: sensors.heartRateBpm.map(Double.init),
+                    heartRate: sensors.recordingSnapshot(at: date).heartRateBpm.map(Double.init),
                     cadence: sensors.cadenceRpm, power: sensors.powerWatts.map(Double.init), now: date)
                 if session.phase == .finished { try historyRecorder.finish(completed: true, now: date) }
             } catch { historyError = error.localizedDescription }

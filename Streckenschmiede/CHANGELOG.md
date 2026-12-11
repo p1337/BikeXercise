@@ -1,5 +1,12 @@
 # BikeXercise – Changelog
 
+## Puls aus Bluetooth und Apple Health; Blutsauerstoff vom Ring
+
+- Eigene Seite „Puls und Blutsauerstoff“ in Indoor, Messquellen und Fahrer-Einstellungen. Nach ausdrücklicher iOS-Lesefreigabe verfügbare Herzfrequenz- und SpO₂-Messungen aus Apple Health lesen, einschließlich dort tatsächlich vorhandener Ring-/Apple-Watch-Daten. Originalquelle und Messzeit bleiben sichtbar.
+- Automatische Pulswahl bevorzugt frischen Bluetooth-Puls; alternativ frische Health-Proben. „Nur Bluetooth“ und „Nur Apple Health“ sind bewusst fest auswählbar. Kein aktueller Puls nach fünf Sekunden ohne gültige neue Messung; ältere Health-Werte stehen separat unter „Letzte Messungen“.
+- Bluetooth-Puls berücksichtigt fehlenden Hautkontakt. Indoor-Aufzeichnung verwendet dieselbe zeitgeprüfte Pulsquelle wie Outdoor und Cockpit. D100-Laststeuerung bleibt unabhängig vom Puls.
+- Blutsauerstoff erscheint separat als letzte SpO₂-Messung mit Zeitpunkt und Quelle. Ob eine bestimmte Ring-App beide Datentypen nach Health überträgt, ist von deren tatsächlichen Daten abhängig. Kein eigener Watch-Livestream und kein unbelegtes proprietäres TCM-Bluetooth-Protokoll. Gerätetest weiterhin erforderlich.
+
 ## Gangvorwahl und Ritzel-Konfigurator
 
 - Click Plus/Minus verändern in Demo weiterhin die Leistung um 25 Watt. In einer realen Indoor-Fahrt wählen sie den leichteren/schwereren virtuellen Gang; die Fahrt bleibt im realen Modus und die Aufzeichnung läuft weiter. Auch Wischen auf der Geschwindigkeitsanzeige wechselt nicht mehr unbeabsichtigt in Demo.

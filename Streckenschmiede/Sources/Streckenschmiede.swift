@@ -1253,6 +1253,7 @@ struct MainView: View {
                 sensors.recordingSnapshot(at: timestamp)
             }
             ride.setApplicationActive(scenePhase == .active)
+            sensors.setHealthForegroundActive(scenePhase == .active)
             prefetchOutdoorOSM()
         }
         .onChange(of: ride.currentLocationTimestamp) { _, _ in prefetchOutdoorOSM() }
@@ -1287,6 +1288,7 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             ride.setApplicationActive(phase == .active)
+            sensors.setHealthForegroundActive(phase == .active)
             sensors.setForegroundActive(phase == .active || ride.isRecording || ride.isAutoPaused)
             applyDisplayAwakePolicy(applicationIsActive: phase == .active)
             if phase == .background || phase == .inactive {
@@ -1476,6 +1478,9 @@ struct MainView: View {
                     SensorValue(title: "Sensorakku", value: sensors.batteryPercent.map { "\($0) %" } ?? "–")
                 }
                 SensorValue(title: "Kalorien", value: sensors.totalEnergyKcal.map { "\($0) kcal" } ?? "–")
+            }
+            Section("Puls und Blutsauerstoff") {
+                VitalSignsSummary(sensors: sensors)
             }
             TrainerControlPanel(sensors: sensors)
             Section("Fahrradsensoren und Trainer") {
@@ -3955,6 +3960,11 @@ struct SettingsView: View {
                     RiderProfileView()
                 } label: {
                     Label("Fahrerprofil", systemImage: "person.crop.circle")
+                }
+                NavigationLink {
+                    VitalSignsView(sensors: sensors)
+                } label: {
+                    Label("Puls und Blutsauerstoff", systemImage: "heart.text.square")
                 }
             }
             Section("Fahrräder") {
