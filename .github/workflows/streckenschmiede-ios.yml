@@ -373,6 +373,10 @@ jobs:
           "$RUNNER_TEMP/ftms-control-tests"
       - name: Test actual SensorHub FTMS status and command sequences
         run: python3 Streckenschmiede/scripts/test_sensor_hub_ftms.py . --swiftc "$(xcrun --find swiftc)"
+      - name: Test FTMS compatibility modes and relative resistance limits
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/FTMSControl.swift Streckenschmiede/Sources/RoadTrainerPowerRamp.swift Streckenschmiede/Sources/RoadTrainerCompatibility.swift Streckenschmiede/Tests/RoadTrainerCompatibilitySelfTest.swift -o "$RUNNER_TEMP/road-trainer-compatibility-tests"
+          "$RUNNER_TEMP/road-trainer-compatibility-tests"
       - name: Test physical road load and virtual gear ratios
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorTrainerLoadModel.swift Streckenschmiede/Tests/IndoorTrainerLoadModelSelfTest.swift -o "$RUNNER_TEMP/indoor-trainer-load-tests"

@@ -1,9 +1,14 @@
 import Foundation
 
-/// Software command limits, not a calibration of the D100 brake. Only integer
-/// targets on the trainer's advertised FTMS grid are sent. Reductions are not
-/// delayed by an upward ramp; a stale confirmation cannot accumulate credit.
+/// Software command limits, not manufacturer limits or brake calibration.
+/// Only integer targets on the trainer's advertised FTMS grid are sent. The
+/// initial usable target is capped at 50 W and all targets at 600 W. Grids up
+/// to 10 W retain the 20 W/s, at-most-10 W rise; coarser grids up to 25 W allow
+/// exactly one step after step/20 seconds. Positive initial targets require
+/// the adapter's real-cadence/coasting guard. Reductions are not delayed by an
+/// upward ramp; a stale confirmation cannot accumulate credit.
 struct RoadTrainerPowerRamp {
+    let initialWatts: Int
     private let lower: Int
     private let upper: Int
     private let increment: Int
@@ -11,31 +16,41 @@ struct RoadTrainerPowerRamp {
     private var confirmedAt: TimeInterval?
 
     init?(range: FTMSValueRange, maximumWatts: Int = 600) {
-        guard Self.supports(range: range), maximumWatts > 0 else { return nil }
-        lower = Int(range.minimum)
-        increment = max(1, Int(range.increment))
-        let bounded = min(Double(maximumWatts), range.maximum)
-        let steps = floor((bounded - range.minimum) / Double(increment))
-        upper = lower + Int(steps) * increment
-        guard upper >= increment else { return nil }
+        guard let values = Self.usableGrid(range: range, maximumWatts: maximumWatts) else { return nil }
+        initialWatts = values.lower
+        lower = values.lower
+        upper = values.upper
+        increment = values.increment
     }
 
     static func supports(range: FTMSValueRange) -> Bool {
+        usableGrid(range: range, maximumWatts: 600) != nil
+    }
+
+    private static func usableGrid(range: FTMSValueRange, maximumWatts: Int)
+        -> (lower: Int, upper: Int, increment: Int)? {
         guard range.minimum.isFinite, range.maximum.isFinite, range.increment.isFinite,
               range.minimum >= Double(Int16.min), range.maximum <= Double(Int16.max),
-              range.minimum <= 0, range.maximum > 0,
+              range.minimum < range.maximum, range.maximum > 0, maximumWatts > 0,
               range.minimum.rounded() == range.minimum,
               range.maximum.rounded() == range.maximum,
               range.increment.rounded() == range.increment,
-              (0...10).contains(range.increment) else { return false }
+              (0...25).contains(range.increment) else { return nil }
         let step = max(1, Int(range.increment))
-        return (0 - Int(range.minimum)) % step == 0 && range.maximum >= Double(step)
+        let advertisedMinimum = Int(range.minimum)
+        let first = advertisedMinimum >= 0 ? advertisedMinimum
+            : advertisedMinimum + ((-advertisedMinimum + step - 1) / step) * step
+        let boundedMaximum = min(600, min(maximumWatts, Int(range.maximum)))
+        guard first <= 50, boundedMaximum >= first else { return nil }
+        let last = first + ((boundedMaximum - first) / step) * step
+        guard last > first else { return nil }
+        return (first, last, step)
     }
 
     /// Call only after both write completion and matching FTMS success response.
     @discardableResult
     mutating func confirm(watts: Int, at now: TimeInterval) -> Bool {
-        guard now.isFinite, now >= 0, watts >= 0, watts <= upper,
+        guard now.isFinite, now >= 0, watts >= lower, watts <= upper,
               (watts - lower) % increment == 0,
               confirmedAt.map({ now >= $0 }) ?? true else { return false }
         confirmedWatts = watts
@@ -53,6 +68,13 @@ struct RoadTrainerPowerRamp {
         // A refresh is an ordinary serialized command, never assumed confirmed.
         if age > 2 { return previous }
         if desired > previous {
+            if increment > 10 {
+                // A 25 W grid cannot use the usual 10 W command. Wait for
+                // its full 1.25 s budget instead; do not refresh at 1 s and
+                // reset that budget before the first legal step can occur.
+                guard age >= Double(increment) / 20 else { return nil }
+                return min(desired, previous + increment)
+            }
             let rise = min(10, 20 * min(age, 0.5))
             let candidate = floorTarget(min(Double(desired), Double(previous) + rise))
             if candidate > previous { return candidate }
@@ -66,8 +88,9 @@ struct RoadTrainerPowerRamp {
     }
 
     private func floorTarget(_ watts: Double) -> Int {
-        let steps = floor((watts - Double(lower)) / Double(increment) + 1e-10)
-        return max(0, min(upper, lower + Int(steps) * increment))
+        let bounded = max(Double(lower), min(watts, Double(upper)))
+        let steps = floor((bounded - Double(lower)) / Double(increment) + 1e-10)
+        return min(upper, lower + Int(steps) * increment)
     }
 }
 

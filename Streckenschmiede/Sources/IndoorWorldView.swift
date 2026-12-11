@@ -508,8 +508,8 @@ struct IndoorWorldView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Leistung und Messwerte kommen von deinen Sensoren.")
                         Text(sensors.trainerDeviceID == nil
-                             ? "D100 noch nicht für die Steuerung verbunden. Beim Start wird auf die Verbindung gewartet."
-                             : "Trainer: " + (sensors.trainerName ?? "D100"))
+                             ? "Trainer noch nicht für die Steuerung verbunden. Beim Start wird auf die Verbindung gewartet."
+                             : "Trainer: " + (sensors.trainerName ?? "FTMS-Trainer"))
                         Text("Fehlende Messwerte werden als fehlend angezeigt. Das Tempo auf der Karte wird aus deiner gemessenen Leistung berechnet.")
                     }.font(.caption).foregroundStyle(.secondary)
                 }
@@ -596,7 +596,7 @@ struct IndoorWorldView: View {
                         } else { requestPanorama(p) }
                     }
                 } label: {
-                    Label(!demo ? "Fahrt mit D100 starten" : "Demofahrt starten",
+                    Label(!demo ? "Fahrt mit Trainer starten" : "Demofahrt starten",
                           systemImage: "play.fill")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 }.buttonStyle(RideGlassButtonStyle())
@@ -2773,10 +2773,10 @@ struct IndoorWorldView: View {
         }
         if let issue = roadTrainerMotionIssue { return issue }
         guard gearControl != nil else { return "Gültige Fahrradübersetzung erforderlich" }
-        if sensors.roadTrainerUsesSimulation {
-            // Native simulation does not require a separate cadence sensor,
-            // rider mass or a power target range. The hub checks this trainer's
-            // actual FTMS feature and its own fresh telemetry before writing.
+        if sensors.roadTrainerUsesSimulation || sensors.roadTrainerUsesResistance {
+            // Simulation and relative resistance need no invented cadence or
+            // rider mass. The hub checks the selected trainer's capabilities,
+            // range and fresh telemetry before either mode can write.
             return currentRoadTrainerSimulation() == nil ? "Ungültige Gangübersetzung" : nil
         }
         guard rideProfileMassKg != nil else { return "Fahrergewicht im Profil ergänzen" }
@@ -2794,7 +2794,8 @@ struct IndoorWorldView: View {
               (0...0.5).contains(ProcessInfo.processInfo.systemUptime - motion) else {
             return "Warte auf eine nutzbare Strecke bzw. Videowiedergabe"
         }
-        return !sensors.roadTrainerUsesSimulation && routeGrade == nil ? "Steigung unbekannt" : nil
+        return !sensors.roadTrainerUsesSimulation && !sensors.roadTrainerUsesResistance && routeGrade == nil
+            ? "Steigung unbekannt" : nil
     }
 
     private func currentRoadTrainerSimulation() -> RoadTrainerSimulationLoad.Output? {
@@ -2802,6 +2803,12 @@ struct IndoorWorldView: View {
               let maximum = rideGearRatios.max() else { return nil }
         return try? RoadTrainerSimulationLoad.output(grade: routeGrade,
             gearRatio: gear.ratio, minimumRatio: minimum, maximumRatio: maximum)
+    }
+
+    private func relativeRoadTrainerResistance(_ load: RoadTrainerSimulationLoad.Output) -> Double {
+        // Reuse the bounded gear/route model only as a relative 0...1 position.
+        // This is neither measured resistance, calibrated torque nor real grade.
+        min(1, max(0, load.requestedGradePercent / RoadTrainerSimulationLoad.maximumGradePercent))
     }
 
     private func currentRoadTrainerLoad() -> IndoorTrainerLoadModel.Output? {
@@ -2819,18 +2826,21 @@ struct IndoorWorldView: View {
 
     private func beginRoadTrainerControl() {
         guard roadTrainerRideIssue == nil, let gear = gearControl else { return }
-        let simulation = sensors.roadTrainerUsesSimulation ? currentRoadTrainerSimulation() : nil
-        let load = sensors.roadTrainerUsesSimulation ? nil : currentRoadTrainerLoad()
+        let relativeMode = sensors.roadTrainerUsesSimulation || sensors.roadTrainerUsesResistance
+        let simulation = relativeMode ? currentRoadTrainerSimulation() : nil
+        let load = relativeMode ? nil : currentRoadTrainerLoad()
         guard simulation != nil || load != nil else { return }
         let session = UUID()
-        // This explicit "D100 koppeln" action identifies an otherwise unknown
-        // DIS model for this selected trainer/session only. Recognised conflicting
-        // models are refused; changing/disconnecting the trainer cancels the intent.
-        guard sensors.beginRoadTrainerControl(session: session, confirmedD100: true) else { return }
+        // The hub chooses a supported control mode for this selected trainer.
+        // An unavailable mode never changes the chosen device or session.
+        guard sensors.beginRoadTrainerControl(session: session) else { return }
         roadTrainerSession = session
-        if let simulation {
+        if sensors.roadTrainerUsesSimulation, let simulation {
             sensors.updateRoadTrainerSimulation(session: session, requestedGrade: simulation.requestedGradePercent,
                                                 gear: gear.selectedGear)
+        } else if sensors.roadTrainerUsesResistance, let simulation {
+            sensors.updateRoadTrainerResistance(session: session,
+                requestedFraction: relativeRoadTrainerResistance(simulation), gear: gear.selectedGear)
         } else if let load {
             sensors.updateRoadTrainerPower(session: session, requestedWatts: load.requestedWatts,
                                           gear: gear.selectedGear)
@@ -2881,6 +2891,18 @@ struct IndoorWorldView: View {
                                                 gear: gear.selectedGear)
             return
         }
+        if sensors.roadTrainerUsesResistance {
+            guard let load = currentRoadTrainerSimulation(), let gear = gearControl else {
+                endRoadTrainerControl("Ungültige Gangübersetzung – Trainerkopplung beendet")
+                return
+            }
+            roadTrainerLimitNote = load.gradeKnown
+                ? "Relativer Widerstand aus Gangwahl und Streckenmodell"
+                : "Relativer Gangwiderstand · Streckenhöhe fehlt"
+            sensors.updateRoadTrainerResistance(session: session,
+                requestedFraction: relativeRoadTrainerResistance(load), gear: gear.selectedGear)
+            return
+        }
         guard let load = currentRoadTrainerLoad(), let gear = gearControl else {
             endRoadTrainerControl("Lastberechnung ungültig – Trainerkopplung beendet")
             return
@@ -2911,10 +2933,18 @@ struct IndoorWorldView: View {
                                                 gear: gearControl?.selectedGear ?? 1)
             return
         }
-        // A temporary route/video wait requests zero braking, never a made-up
+        if sensors.roadTrainerUsesResistance {
+            // The trainer's supported minimum can still apply resistance.
+            // A relative zero is not a zero-watt or physical-stop confirmation.
+            roadTrainerLimitNote = "Minimalwiderstand angefordert · " + reason
+            sensors.updateRoadTrainerResistance(session: session, requestedFraction: 0,
+                                                gear: gearControl?.selectedGear ?? 1)
+            return
+        }
+        // A temporary route/video wait requests the lowest valid power, never a made-up
         // flat grade. Only a later valid motion frame can request load again.
         // Pause, background, stale telemetry and Stop remain terminal events.
-        roadTrainerLimitNote = "0 W angefordert · " + reason
+        roadTrainerLimitNote = "Minimalleistung angefordert · " + reason
         sensors.updateRoadTrainerPower(session: session, requestedWatts: 0,
                                       gear: gearControl?.selectedGear ?? 1)
     }
@@ -2932,17 +2962,26 @@ struct IndoorWorldView: View {
 
     private var roadTrainerCaption: String {
         if roadTrainerSession != nil {
-            if sensors.roadTrainerActive, let grade = sensors.roadTrainerConfirmedGrade {
+            let mode = sensors.roadTrainerModeLabel
+            if sensors.roadTrainerActive, sensors.roadTrainerUsesSimulation,
+               let grade = sensors.roadTrainerConfirmedGrade {
                 let pending = sensors.roadTrainerConfirmedGear != gearControl?.selectedGear
-                return String(format: "Last bestätigt · %.2f %%", grade) + (pending ? " · Schalten …" : "")
+                return mode + String(format: " · %.2f %% bestätigt", grade) + (pending ? " · Schalten …" : "")
             }
-            if sensors.roadTrainerActive, let watts = sensors.roadTrainerConfirmedPower {
+            if sensors.roadTrainerActive, sensors.roadTrainerUsesResistance,
+               let resistance = sensors.roadTrainerConfirmedResistance {
                 let pending = sensors.roadTrainerConfirmedGear != gearControl?.selectedGear
-                return "Last bestätigt · \(watts) W" + (pending ? " · Schalten …" : "")
+                return mode + String(format: " · %.1f bestätigt (relativ)", resistance) +
+                    (pending ? " · Schalten …" : "")
             }
-            return "Trainer wird gekoppelt …"
+            if sensors.roadTrainerActive, !sensors.roadTrainerUsesSimulation, !sensors.roadTrainerUsesResistance,
+               let watts = sensors.roadTrainerConfirmedPower {
+                let pending = sensors.roadTrainerConfirmedGear != gearControl?.selectedGear
+                return mode + " · \(watts) W bestätigt" + (pending ? " · Schalten …" : "")
+            }
+            return mode + " · warte auf Bestätigung"
         }
-        if roadTrainerStartIntent.isPending { return "D100-Kopplung angefordert · warte auf Verbindung/Daten" }
+        if roadTrainerStartIntent.isPending { return "Trainerkopplung angefordert · warte auf Verbindung/Daten" }
         if sensors.roadTrainerSession != nil { return "Trainerstopp wird bestätigt …" }
         return "Gangvorwahl · Trainer nicht gekoppelt"
     }
@@ -3255,7 +3294,7 @@ struct IndoorWorldView: View {
                 .accessibilityLabel(sensors.roadTrainerActive && !demo ? "Virtuelle Gangschaltung" : "Gangvorwahl")
                 .accessibilityValue("Gang \(gearControl?.selectedGear ?? 1) von \(gearControl?.count ?? 10)")
                 .accessibilityHint(demo ? "Links leichter, rechts schwerer. Nur virtuelle Gangwahl." :
-                    (roadTrainerSession == nil ? "Links leichter, rechts schwerer. D100 koppeln aktiviert die Trainerlast." :
+                    (roadTrainerSession == nil ? "Links leichter, rechts schwerer. Trainer koppeln aktiviert die Trainerlast." :
                         "Links leichter, rechts schwerer. Bestätigte Trainerlast wird angezeigt."))
                 .accessibilityAdjustableAction { direction in
                     switch direction {
@@ -3276,7 +3315,7 @@ struct IndoorWorldView: View {
                     } else { requestRoadTrainerControl() }
                 } label: {
                     Label(roadTrainerSession != nil ? "Trainer stoppen" :
-                            (roadTrainerStartIntent.isPending ? "Kopplung abbrechen" : "D100 koppeln"),
+                            (roadTrainerStartIntent.isPending ? "Kopplung abbrechen" : "Trainer koppeln"),
                           systemImage: roadTrainerSession != nil || roadTrainerStartIntent.isPending ? "stop.fill" : "link")
                         .font(.caption.bold()).frame(width: 156).frame(minHeight: 44)
                 }
@@ -3286,7 +3325,7 @@ struct IndoorWorldView: View {
                 .disabled(roadTrainerSession == nil && !roadTrainerStartIntent.isPending &&
                     (!fullscreen || !running || scenePhase != .active || sensors.roadTrainerSession != nil))
                 if roadTrainerSession == nil {
-                    Text(sensors.trainerDeviceID == nil ? "D100 fehlt · im Sensorbereich verbinden" :
+                    Text(sensors.trainerDeviceID == nil ? "Trainer fehlt · im Sensorbereich verbinden" :
                             (roadTrainerRideIssue ?? sensors.roadTrainerAvailabilityIssue ?? sensors.roadTrainerStatus))
                         .font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
                         .frame(width: 156).multilineTextAlignment(.center).lineLimit(3)

@@ -147,6 +147,7 @@ private final class SensorHubFTMSHarness {
     var roadTrainerStatus = ""
     var roadTrainerConfirmedPower: Int?
     var roadTrainerConfirmedGrade: Double?
+    var roadTrainerConfirmedResistance: Double?
     var roadTrainerConfirmedGear: Int?
     var foregroundActive = true
     var cadenceSource: UUID?
@@ -696,6 +697,333 @@ extension SensorHubFTMSHarness {
                    "offline forgetting invents neither physical stop confirmation nor a recovery incident")
         }
     }
+
+    func configureModes(simulation: Bool, resistance: Bool, power: Bool,
+                        model: String? = "Generic FTMS trainer") {
+        let id = trainerDeviceID!
+        let capabilities = FTMSTargetCapabilities(resistance: resistance, power: power,
+                                                  indoorBikeSimulation: simulation)
+        trainerCapabilities = capabilities
+        ftmsCapabilities[id] = capabilities
+        records[id]?.model = model
+        if resistance {
+            let range = FTMSValueRange(minimum: 1, maximum: 20, increment: 0.1)
+            trainerResistanceRange = range
+            ftmsResistanceRanges[id] = range
+        } else {
+            trainerResistanceRange = nil
+            ftmsResistanceRanges[id] = nil
+        }
+        if !power {
+            trainerPowerRange = nil
+            ftmsPowerRanges[id] = nil
+        }
+    }
+
+    static func genericTrainerCapabilitiesAndResistanceStartup() {
+        for model in [nil, "", "KICKR", "Generic FTMS trainer", "355194"] as [String?] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: false, power: false, model: model)
+            expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false),
+                   "generic FTMS capability allows a ride without a fabricated D100 identity")
+            hub.acknowledge(.requestControl, indicationFirst: true)
+            hub.acknowledge(.startOrResume, indicationFirst: false)
+            hub.acknowledge(.setSimulationGrade(0), indicationFirst: true)
+            expect(hub.roadTrainerActive && hub.roadTrainerConfirmedGrade == 0 &&
+                   hub.opcodes == [0x00, 0x07, 0x11],
+                   "generic trainer reaches active SIM only after its own confirmed baseline")
+        }
+
+        for indicationFirst in [false, true] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: false, resistance: true, power: false)
+            let session = UUID()
+            expect(hub.beginRoadTrainerControl(session: session, confirmedD100: false),
+                   "a resistance-only FTMS trainer can enter the actual ride adapter")
+            hub.acknowledge(.requestControl, indicationFirst: indicationFirst)
+            expect(hub.trainerPendingCommand == .setResistance(1) && !hub.roadTrainerActive &&
+                   hub.opcodes == [0x00, 0x04], "resistance startup uses the advertised minimum, never invented zero")
+            hub.acknowledge(.setResistance(1), indicationFirst: !indicationFirst)
+            expect(hub.trainerPendingCommand == .startOrResume && !hub.roadTrainerActive,
+                   "baseline before Start does not prematurely activate the ride")
+            hub.acknowledge(.startOrResume, indicationFirst: indicationFirst)
+            expect(hub.trainerPendingCommand == .setResistance(1) && !hub.roadTrainerActive,
+                   "Start creates a new generation requiring a fresh resistance baseline")
+            hub.acknowledge(.setResistance(1), indicationFirst: !indicationFirst)
+            expect(hub.roadTrainerActive && hub.trainerTargetResistance == 1 &&
+                   hub.roadTrainerSession == session && hub.trainerHasControl && hub.trainerIsRunning,
+                   "only the post-Start resistance ACK activates the same trainer session")
+            expect(hub.opcodes == [0x00, 0x04, 0x07, 0x04] &&
+                   hub.roadTrainerConfirmedGrade == nil && hub.roadTrainerConfirmedPower == nil,
+                   "resistance-only startup neither writes unsupported modes nor labels resistance as watts or grade")
+            // Advance only the ramp's clock input; no radio confirmation or
+            // control decision is fabricated by the fixture.
+            var road = hub.roadTrainer!
+            var ramp = RoadTrainerResistanceRamp(range: hub.trainerResistanceRange!)!
+            expect(ramp.confirm(value: 1, at: ProcessInfo.processInfo.systemUptime - 1),
+                   "resistance fixture advances its confirmed baseline timestamp")
+            road.resistanceRamp = ramp
+            hub.roadTrainer = road
+            hub.updateRoadTrainerResistance(session: session, requestedFraction: 0.5, gear: 2)
+            guard case let .setResistance(value)? = hub.trainerPendingCommand else {
+                expect(false, "actual relative-resistance update sends a resistance target")
+                return
+            }
+            expect(value > 1 && value <= 20 && hub.trainerTargetResistance == 1 &&
+                   hub.roadTrainerConfirmedResistance == 1,
+                   "higher requested resistance writes within reported bounds but keeps the last confirmed value")
+            hub.acknowledge(.setResistance(value), indicationFirst: indicationFirst)
+            expect(hub.trainerTargetResistance == value && hub.roadTrainerConfirmedResistance == value,
+                   "the actual matching ACK publishes the increased resistance target")
+        }
+    }
+
+    static func capabilityFallbackStaysWithTheSameTrainer() {
+        for indicationFirst in [false, true] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: true, power: true)
+            let id = hub.trainerDeviceID!, session = UUID()
+            let other = hub.addUnrelatedPeripheral()
+            expect(hub.beginRoadTrainerControl(session: session, confirmedD100: false), "start generic compatibility fixture")
+            hub.acknowledge(.requestControl, indicationFirst: indicationFirst)
+            hub.acknowledge(.startOrResume, indicationFirst: !indicationFirst)
+            hub.acknowledge(.setSimulationGrade(0), indicationFirst: indicationFirst, result: .opcodeNotSupported)
+            expect(hub.trainerPendingCommand == .setResistance(1) && hub.opcodes == [0x00, 0x07, 0x11, 0x04],
+                   "unsupported SIM drains its exact ACK before trying supported resistance baseline")
+            expect(!hub.roadTrainerActive && hub.roadTrainerSession == session && hub.trainerDeviceID == id &&
+                   hub.workoutTrainerOwnership.session == session && hub.workoutTrainerOwnership.trainer == id,
+                   "fallback preserves exact session and device ownership while baseline remains unconfirmed")
+            expect(hub.roadTrainerConfirmedGrade == nil && hub.trainerTargetGrade == nil && other.writes.isEmpty,
+                   "rejected SIM publishes no target and never redirects any command to another trainer")
+            hub.acknowledge(.setResistance(1), indicationFirst: !indicationFirst, result: .invalidParameter)
+            expect(hub.trainerPendingCommand == .setPower(0) && hub.opcodes == [0x00, 0x07, 0x11, 0x04, 0x05],
+                   "rejected resistance falls through to supported ERG at its validated zero baseline")
+            expect(!hub.roadTrainerActive && hub.roadTrainerSession == session && hub.trainerDeviceID == id &&
+                   hub.trainerTargetResistance == nil && other.writes.isEmpty,
+                   "second fallback keeps the same owner without publishing rejected resistance")
+            hub.acknowledge(.setPower(0), indicationFirst: indicationFirst)
+            expect(hub.roadTrainerActive && hub.roadTrainerConfirmedPower == 0 &&
+                   hub.trainerPendingCommand == nil && hub.roadTrainerConfirmedGrade == nil &&
+                   hub.trainerDeviceID == id && other.writes.isEmpty,
+                   "fresh measured feedback plus exact ERG ACK activates only the original trainer")
+        }
+
+        let exhausted = SensorHubFTMSHarness()
+        exhausted.configureModes(simulation: true, resistance: true, power: true)
+        expect(exhausted.beginRoadTrainerControl(session: UUID(), confirmedD100: false), "start finite fallback fixture")
+        exhausted.acknowledge(.requestControl, indicationFirst: false)
+        exhausted.acknowledge(.startOrResume, indicationFirst: false)
+        exhausted.acknowledge(.setSimulationGrade(0), indicationFirst: true, result: .invalidParameter)
+        exhausted.acknowledge(.setResistance(1), indicationFirst: true, result: .opcodeNotSupported)
+        exhausted.acknowledge(.setPower(0), indicationFirst: true, result: .opcodeNotSupported)
+        expect(exhausted.trainerPendingCommand == .stop &&
+               exhausted.opcodes == [0x00, 0x07, 0x11, 0x04, 0x05, 0x08] &&
+               !exhausted.roadTrainerActive && exhausted.workoutTrainerOwnership.terminalRequested,
+               "exhausted modes stop instead of retrying a rejected mode or selecting another trainer")
+        exhausted.acknowledge(.stop, indicationFirst: false)
+        expect(exhausted.roadTrainerSession == nil && exhausted.trainerStopGate.state == .confirmed,
+               "fallback exhaustion closes only after the actual Stop acknowledgement")
+
+        let missingCadence = SensorHubFTMSHarness()
+        missingCadence.configureModes(simulation: true, resistance: false, power: true)
+        missingCadence.fixtureCadence = nil
+        expect(missingCadence.beginRoadTrainerControl(session: UUID(), confirmedD100: false),
+               "SIM can start from fresh trainer telemetry without invented crank cadence")
+        missingCadence.acknowledge(.requestControl, indicationFirst: true)
+        missingCadence.acknowledge(.startOrResume, indicationFirst: false)
+        missingCadence.acknowledge(.setSimulationGrade(0), indicationFirst: true, result: .opcodeNotSupported)
+        expect(missingCadence.trainerPendingCommand == .stop && !missingCadence.opcodes.contains(0x05),
+               "ERG fallback stays unavailable without fresh actual cadence even when power mode is advertised")
+
+        let running = SensorHubFTMSHarness()
+        running.configureModes(simulation: true, resistance: true, power: true)
+        let session = UUID(), trainer = running.trainerDeviceID!
+        expect(running.beginRoadTrainerControl(session: session, confirmedD100: false), "start running-mode rejection fixture")
+        running.acknowledge(.requestControl, indicationFirst: false)
+        running.acknowledge(.startOrResume, indicationFirst: true)
+        running.acknowledge(.setSimulationGrade(0), indicationFirst: false)
+        let generation = running.trainerAuthorizationGeneration
+        running.sendRoadTrainerCommand(.setSimulationGrade(1), phase: .running, gear: 4)
+        running.acknowledge(.setSimulationGrade(1), indicationFirst: true, result: .invalidParameter)
+        expect(running.trainerPendingCommand == .setResistance(1) && !running.roadTrainerActive &&
+               running.roadTrainerConfirmedGrade == nil && running.trainerTargetGrade == nil,
+               "a rejected running target retires old target evidence and primes the next supported mode")
+        running.acknowledge(.setResistance(1), indicationFirst: false)
+        expect(running.roadTrainerActive && running.trainerDeviceID == trainer &&
+               running.roadTrainerSession == session && running.trainerAuthorizationGeneration == generation &&
+               running.roadTrainerConfirmedResistance == 1,
+               "running fallback resumes only after its new baseline ACK under the same device, session and control generation")
+    }
+
+    static func compatibilityFailuresCannotBypassTerminalControl() {
+        for result in [FTMSControlResult.operationFailed, .controlNotPermitted] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: true, power: true)
+            expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false), "start non-compatibility failure fixture")
+            hub.acknowledge(.requestControl, indicationFirst: true)
+            hub.acknowledge(.startOrResume, indicationFirst: false)
+            hub.acknowledge(.setSimulationGrade(0), indicationFirst: true, result: result)
+            expect(!hub.opcodes.contains(0x04) && !hub.opcodes.contains(0x05) && !hub.roadTrainerActive,
+                   "operation failure or control denial never becomes a compatibility fallback")
+        }
+
+        for terminal in 0..<4 {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: true, power: true)
+            let id = hub.trainerDeviceID!
+            expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false), "start fallback terminal fixture")
+            hub.acknowledge(.requestControl, indicationFirst: false)
+            hub.acknowledge(.startOrResume, indicationFirst: true)
+            if terminal == 0 {
+                hub.trainerCommandTimeout?.perform()
+            } else {
+                if terminal == 1 {
+                    hub.manager.allowedDisconnectIDs = [id]
+                    hub.forgetDevice(id)
+                } else {
+                    hub.handleTrainerStatus(terminal == 2 ? .stopped : .paused, deviceID: id)
+                }
+                hub.acknowledge(.setSimulationGrade(0), indicationFirst: true, result: .opcodeNotSupported)
+            }
+            let sent = hub.peripherals[id]!.writes.map { $0.first! }
+            expect(!sent.contains(0x04) && !sent.contains(0x05) && !hub.roadTrainerActive,
+                   "timeout, forgotten device, Stop and Pause suppress a late compatibility fallback")
+        }
+
+        for command in [FTMSControlCommand.requestControl, .startOrResume] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: true, power: true)
+            expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false), "start unsupported control fixture")
+            if command == .startOrResume { hub.acknowledge(.requestControl, indicationFirst: true) }
+            hub.acknowledge(command, indicationFirst: false, result: .opcodeNotSupported)
+            expect(!hub.opcodes.contains(0x04) && !hub.opcodes.contains(0x05) && !hub.opcodes.contains(0x11) &&
+                   !hub.roadTrainerActive, "unsupported Control or Start never switches load mode")
+        }
+
+        for result in [FTMSControlResult.opcodeNotSupported, .invalidParameter] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: true, power: true)
+            let session = UUID(), id = hub.trainerDeviceID!
+            expect(hub.beginRoadTrainerControl(session: session, confirmedD100: false), "start rejected Stop fixture")
+            hub.acknowledge(.requestControl, indicationFirst: false)
+            hub.acknowledge(.startOrResume, indicationFirst: true)
+            hub.acknowledge(.setSimulationGrade(0), indicationFirst: false)
+            hub.stopRoadTrainerControl(session: session)
+            hub.acknowledge(.stop, indicationFirst: true, result: result)
+            expect(hub.trainerStopGate.state == .manualRequired && hub.trainerRecovery.owner == id &&
+                   !hub.roadTrainerActive && !hub.opcodes.contains(0x04) && !hub.opcodes.contains(0x05),
+                   "unsupported or rejected Stop retains unresolved recovery and never changes control mode")
+        }
+    }
+
+    func configurePowerRange(_ range: FTMSValueRange) {
+        trainerPowerRange = range
+        ftmsPowerRanges[trainerDeviceID!] = range
+    }
+
+    static func positiveERGFloorUsesActualAdvertisedBaseline() {
+        let ranges: [(FTMSValueRange, Int)] = [
+            (.init(minimum: 25, maximum: 600, increment: 1), 25),
+            (.init(minimum: -5, maximum: 995, increment: 10), 5),
+            (.init(minimum: 25, maximum: 625, increment: 25), 25),
+        ]
+        for (range, minimum) in ranges {
+            for indicationFirst in [false, true] {
+                let hub = SensorHubFTMSHarness()
+                hub.configureModes(simulation: false, resistance: false, power: true)
+                hub.configurePowerRange(range)
+                expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false),
+                       "fresh actual pedaling permits the advertised positive or offset ERG baseline")
+                hub.acknowledge(.requestControl, indicationFirst: indicationFirst)
+                expect(hub.trainerPendingCommand == .setPower(minimum) && !hub.roadTrainerActive,
+                       "Control ACK primes the first valid nonnegative point on the actual power grid")
+                hub.acknowledge(.setPower(minimum), indicationFirst: !indicationFirst)
+                hub.acknowledge(.startOrResume, indicationFirst: indicationFirst)
+                expect(hub.trainerPendingCommand == .setPower(minimum) && !hub.roadTrainerActive,
+                       "Start requires a fresh ACK at the legal positive baseline rather than unsupported zero")
+                hub.acknowledge(.setPower(minimum), indicationFirst: !indicationFirst)
+                expect(hub.roadTrainerActive && hub.roadTrainerConfirmedPower == minimum &&
+                       hub.trainerTargetPower == minimum && hub.opcodes == [0x00, 0x05, 0x07, 0x05],
+                       "only the post-Start positive baseline ACK activates ERG")
+                let powers = hub.device.writes.filter { $0.first == 0x05 }
+                expect(powers.count == 2 && powers.allSatisfy {
+                    Array($0) == [0x05, UInt8(minimum & 0xFF), UInt8(minimum >> 8)]
+                }, "every baseline wire packet uses the exact legal grid value with no zero substitute")
+            }
+        }
+
+        for cadence in [nil, 0, 19.9] as [Double?] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: false, resistance: false, power: true)
+            hub.configurePowerRange(.init(minimum: 25, maximum: 600, increment: 1))
+            hub.fixtureCadence = cadence
+            expect(!hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false) && hub.device.writes.isEmpty &&
+                   hub.workoutTrainerOwnership.session == nil && !hub.roadTrainerActive,
+                   "missing or too-low real cadence cannot start a trainer whose ERG minimum is positive")
+        }
+    }
+
+    static func positiveERGFloorCoastingStopsWithoutInvalidZero() {
+        for stage in 0..<6 {
+            for watchdogFirst in [false, true] {
+                let hub = SensorHubFTMSHarness()
+                hub.configureModes(simulation: false, resistance: false, power: true)
+                hub.configurePowerRange(.init(minimum: 25, maximum: 600, increment: 1))
+                expect(hub.beginRoadTrainerControl(session: UUID(), confirmedD100: false), "start positive-floor coasting fixture")
+                if stage >= 1 { hub.acknowledge(.requestControl, indicationFirst: false) }
+                if stage >= 2 { hub.acknowledge(.setPower(25), indicationFirst: true) }
+                if stage >= 3 { hub.acknowledge(.startOrResume, indicationFirst: false) }
+                if stage >= 4 { hub.acknowledge(.setPower(25), indicationFirst: true) }
+                if stage >= 5 { hub.sendRoadTrainerCommand(.setPower(26), phase: .running, gear: 2) }
+                let pending = hub.trainerPendingCommand, before = hub.device.writes
+                hub.fixtureCadence = 0
+                if watchdogFirst || pending == nil {
+                    hub.pollRoadTrainer()
+                    if pending != nil {
+                        expect(hub.device.writes == before && hub.trainerPendingCommand == pending &&
+                               hub.workoutTrainerOwnership.terminalRequested,
+                               "coasting requests terminal stop while preserving the original in-flight command")
+                    }
+                }
+                if let pending { hub.acknowledge(pending, indicationFirst: true) }
+                if !watchdogFirst { hub.pollRoadTrainer() }
+                expect(hub.trainerPendingCommand == .stop && hub.device.writes == before + [Data([0x08, 0x01])] &&
+                       !hub.roadTrainerActive && hub.workoutTrainerOwnership.terminalRequested,
+                       "coasting during control, baseline, Start or running target serializes only Stop, never invalid zero")
+                hub.acknowledge(.stop, indicationFirst: false)
+                expect(hub.trainerStopGate.state == .confirmed && hub.roadTrainerSession == nil &&
+                       hub.workoutTrainerOwnership.session == nil,
+                       "positive-floor coasting completes only after the actual matching Stop ACK")
+            }
+        }
+    }
+
+    static func capabilityFallbackHonorsPositiveERGFloor() {
+        for cadence in [80.0, 0.0] {
+            let hub = SensorHubFTMSHarness()
+            hub.configureModes(simulation: true, resistance: false, power: true)
+            hub.configurePowerRange(.init(minimum: 25, maximum: 600, increment: 1))
+            hub.fixtureCadence = cadence
+            let session = UUID(), id = hub.trainerDeviceID!
+            expect(hub.beginRoadTrainerControl(session: session, confirmedD100: false),
+                   "SIM with fresh telemetry remains available independently of a positive ERG floor")
+            hub.acknowledge(.requestControl, indicationFirst: true)
+            hub.acknowledge(.startOrResume, indicationFirst: false)
+            hub.acknowledge(.setSimulationGrade(0), indicationFirst: true, result: .opcodeNotSupported)
+            if cadence >= 20 {
+                expect(hub.trainerPendingCommand == .setPower(25) &&
+                       hub.opcodes == [0x00, 0x07, 0x11, 0x05] && !hub.roadTrainerActive,
+                       "supported positive-floor ERG fallback primes its actual minimum, never zero")
+                hub.acknowledge(.setPower(25), indicationFirst: false)
+                expect(hub.roadTrainerActive && hub.roadTrainerConfirmedPower == 25 &&
+                       hub.roadTrainerSession == session && hub.trainerDeviceID == id,
+                       "positive-floor fallback becomes active only after its own ACK on the same trainer")
+            } else {
+                expect(hub.trainerPendingCommand == .stop && !hub.opcodes.contains(0x05) && !hub.roadTrainerActive,
+                       "coasting cannot fall back to a positive ERG floor even if power is advertised")
+            }
+        }
+    }
 }
 
 @main
@@ -713,6 +1041,16 @@ private enum SensorHubFTMSHarnessMain {
         SensorHubFTMSHarness.forgettingFailureKeepsRecovery()
         try SensorHubFTMSHarness.forgettingWithoutActiveControl()
         SensorHubFTMSHarness.forgettingOfflineProfileTrainer()
+        let originalWithForgetAssertions = SensorHubFTMSHarness.assertions
+        SensorHubFTMSHarness.expect(originalWithForgetAssertions == 965, "all 965 existing adapter assertions are preserved")
+        SensorHubFTMSHarness.genericTrainerCapabilitiesAndResistanceStartup()
+        SensorHubFTMSHarness.capabilityFallbackStaysWithTheSameTrainer()
+        SensorHubFTMSHarness.compatibilityFailuresCannotBypassTerminalControl()
+        let compatibilityAssertions = SensorHubFTMSHarness.assertions
+        SensorHubFTMSHarness.expect(compatibilityAssertions == 1233, "all 1233 existing adapter assertions are preserved")
+        SensorHubFTMSHarness.positiveERGFloorUsesActualAdvertisedBaseline()
+        SensorHubFTMSHarness.positiveERGFloorCoastingStopsWithoutInvalidZero()
+        SensorHubFTMSHarness.capabilityFallbackHonorsPositiveERGFloor()
         print("SensorHubFTMSHarness: \(SensorHubFTMSHarness.assertions) assertions passed against extracted production adapter methods")
     }
 }

@@ -1492,7 +1492,7 @@ struct MainView: View {
                 Button {
                     sensors.scan()
                 } label: {
-                    Label("Sensoren, D100 und Clicks suchen", systemImage: "dot.radiowaves.left.and.right")
+                    Label("Sensoren, Trainer und Clicks suchen", systemImage: "dot.radiowaves.left.and.right")
                 }
                 NavigationLink {
                     SensorSourceSelectionView(sensors: sensors)
@@ -3517,7 +3517,7 @@ private struct TrainerControlPanel: View {
     @State private var gradeTarget = 0.0
 
     var body: some View {
-        Section("D100 / FTMS-Steuerung") {
+        Section("Trainer / FTMS-Steuerung") {
             if sensors.trainerStopGate.state == .manualRequired {
                 Text("Stopp des bisherigen Trainers nicht bestätigt. Trainer manuell sicher anhalten. Bluetooth ersetzt keinen physischen Stopp.")
                     .font(.caption)

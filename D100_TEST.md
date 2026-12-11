@@ -1,5 +1,23 @@
 # D100, Click und Trittfrequenzsensor – Einrichtung und Prüfung
 
+## BX-031: kompatible FTMS-Steuerungsmodi – neuer Prüfbuild noch offen
+
+Die neue Fahrtsteuerung richtet sich nach den gemeldeten FTMS-Fähigkeiten und Bereichen des ausgewählten Trainers. Ein anderer Modellname allein verhindert die Steuerung nicht. **Noch kein veröffentlichter Mindestbuild für diesen Umfang; Build 450 enthält zunächst nur den davor abgeschlossenen Vergessen-Patch.**
+
+| Modus in der Fahrt | Bedeutung der bestätigten Anzeige |
+| --- | --- |
+| FTMS-Simulation | Vom Trainer bestätigte Simulationsvorgabe des Gang-/Streckenmodells; keine gemessene Steigung oder mechanische Gangnummer. |
+| Relative Widerstandssteuerung | Vom Trainer bestätigte Stufe innerhalb seines gemeldeten Bereichs; keine Wattmessung und kein kalibriertes Drehmoment. |
+| Dynamische Leistungssteuerung | Bestätigtes Wattziel aus dem Fahrmodell; benötigt dessen reale Sensor-/Profildaten. |
+
+Die Reihenfolge lautet SIM, Widerstand, Leistung. Meldet der Trainer zu einem passenden Zielbefehl ausdrücklich „nicht unterstützt“ oder „ungültiger Parameter“, kann die App geordnet einen geeigneten anderen Modus **desselben Geräts** versuchen. Der neue Modus wird erst nach echter Bestätigung als aktiv gezeigt. Timeout, Kontrollverlust, Stop und Vergessen lösen keinen solchen Wechsel aus.
+
+Nach verifiziertem Release **Fahrt mit Trainer starten**, bestätigten Modus abwarten und zunächst über die Bildschirmgänge eine höhere und niedrigere Last vergleichen; anschließend die Click-Tasten prüfen. Tatsächlich installierten Build, angezeigten Modus und fühlbare Änderung getrennt zurückmelden. Keine absichtlichen Protokollfehler am Gerät erzeugen. Lokale Prüfung: 1.513 Adapter-, 1.144 Kompatibilitäts-, 561 PowerRamp- und 573 Trainerintegrationsassertions bestanden. Hat der Leistungsmodus ein positives Startminimum, sind mindestens 20 echte rpm erforderlich; bei Tretpause wird die Last über den bestehenden Stop-Ablauf beendet. Eine positive Geräteuntergrenze wird nicht als null Watt ausgegeben. Die reale D100-/Click-Abnahme bleibt offen.
+
+## Verifizierter Zwischenrelease 450 – BX-030 zur Geräteprüfung bereit
+
+**450 / 2.50.450** enthält Geräte-Vergessen, noch nicht die zusätzlichen BX-031-Steuerungsmodi. [Apple-CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48826637308) erfolgreich: 965 Adapter- und 38 Persistenzassertions, Signatur, Profil sowie HealthKit-/Wi-Fi-Entitlements bestätigt. Öffentlicher Manifest-/IPA-Download und statischer Installationslink separat geprüft; Bundle-ID, Info.plist und ZIP stimmen. IPA 5.032.199 Bytes, SHA-256 `8f2165688d0c693f45b7d44f367831176db983d29634c19e4c29a54bcd193429`, identisch mit der nativen CI; Paketzeit **11.12.2026, 17:56:05 MEZ**. BX-030/T01 ist auf tatsächlich installiertem 450 prüfbar; keine Nutzerabnahme geschlossen. Die folgenden älteren BX-030-/449-Abschnitte bleiben historische Zwischenstände.
+
 ## BX-030: Geräte dauerhaft vergessen – implementiert, Prüfbuild noch offen
 
 **Letzter separat verifizierter Download: 449 / 2.50.449.** [Native CI, Signatur und Pages](https://github.com/p1337/BikeXercise/actions/runs/48815320365) sowie öffentlicher Store-/Manifest-/IPA-Abruf bestätigt; Paketzeit 11.12.2026, 17:00:03 MEZ. IPA 5.012.333 Bytes, SHA-256 `4b802b1f03f171903ea2305aab649e8a9879aa0f8f69836fae119aa9a3748e0f`, identisch mit der nativen CI. **449 enthält den bisherigen Click-/FTMS-Folgepatch, noch kein „Gerät vergessen“.** Physische Click-/Trainerfunktion bleibt offen.

@@ -14,6 +14,7 @@ enum RoadTrainerPowerRampSelfTest {
     static func main() {
         let standard = FTMSValueRange(minimum: 0, maximum: 1000, increment: 1)
         var ramp = RoadTrainerPowerRamp(range: standard)!
+        expectRoad(ramp.initialWatts == 0, "zero-aligned range keeps its true zero initial target")
         expectRoad(ramp.next(requestedWatts: 200, at: 1) == nil, "no baseline before ACK")
         expectRoad(ramp.confirm(watts: 0, at: 10), "exact zero baseline")
         expectRoad(ramp.next(requestedWatts: 200, at: 10.249) == nil, "minimum interval")
@@ -34,7 +35,7 @@ enum RoadTrainerPowerRampSelfTest {
             expectRoad(ramp.next(requestedWatts: watts, at: 11) == nil, "invalid requested watts")
         }
         expectRoad(!ramp.confirm(watts: -1, at: 11), "negative baseline rejected")
-        expectRoad(!ramp.confirm(watts: 601, at: 11), "manufacturer power cap")
+        expectRoad(!ramp.confirm(watts: 601, at: 11), "app power cap")
         expectRoad(!ramp.confirm(watts: 0, at: .nan), "invalid ACK time")
 
         var stepped = RoadTrainerPowerRamp(range: .init(minimum: -10, maximum: 603, increment: 5))!
@@ -45,13 +46,17 @@ enum RoadTrainerPowerRampSelfTest {
         expectRoad(!stepped.confirm(watts: 598, at: 1.5), "off-grid ACK rejected")
         expectRoad(stepped.next(requestedWatts: 100, at: 8) == 100, "stale baseline may unload")
         for invalid in [
-            FTMSValueRange(minimum: 50, maximum: 600, increment: 1),
-            .init(minimum: -2, maximum: 600, increment: 5),
-            .init(minimum: 0, maximum: 600, increment: 20),
+            FTMSValueRange(minimum: 51, maximum: 600, increment: 1),
+            .init(minimum: 0, maximum: 600, increment: 26),
             .init(minimum: 0.5, maximum: 600, increment: 1),
             .init(minimum: 0, maximum: 600, increment: 0.5),
             .init(minimum: .nan, maximum: 600, increment: 1),
             .init(minimum: 0, maximum: .infinity, increment: 1),
+            .init(minimum: -32769, maximum: 600, increment: 1),
+            .init(minimum: 0, maximum: 32768, increment: 1),
+            .init(minimum: 0, maximum: 600, increment: -1),
+            .init(minimum: 25, maximum: 25, increment: 1),
+            .init(minimum: 600, maximum: 1000, increment: 1),
             .init(minimum: 0, maximum: 0, increment: 1),
             .init(minimum: 0, maximum: 5, increment: 10)
         ] {
@@ -60,6 +65,67 @@ enum RoadTrainerPowerRampSelfTest {
         var continuous = RoadTrainerPowerRamp(range: .init(minimum: 0, maximum: 600, increment: 0))!
         expectRoad(continuous.confirm(watts: 0, at: 0), "unspecified increment uses integer wire units")
         expectRoad(continuous.next(requestedWatts: 4.9, at: 0.25) == 4, "integer floor with zero increment")
+
+        var positive = RoadTrainerPowerRamp(range: .init(minimum: 25, maximum: 1000, increment: 1))!
+        expectRoad(positive.initialWatts == 25, "positive minimum is the actual initial target")
+        expectRoad(!positive.confirm(watts: 0, at: 0), "a positive-minimum trainer never receives an invented zero ACK")
+        expectRoad(positive.confirm(watts: 25, at: 0), "minimum starts only after actual matching confirmation")
+        expectRoad(positive.next(requestedWatts: 200, at: 0.25) == 30, "positive range retains the fine-grid ramp")
+        expectRoad(positive.quantizedTarget(0) == 25 && positive.quantizedTarget(24.9) == 25,
+                   "below-minimum demands return the actual minimum; the adapter must stop on coasting")
+        expectRoad(positive.quantizedTarget(1000) == 600, "positive range keeps the app maximum")
+        expectRoad(RoadTrainerPowerRamp(range: .init(minimum: 50, maximum: 600, increment: 1))?.initialWatts == 50,
+                   "50 W is the app's supported initial-target ceiling, not a manufacturer limit")
+
+        var offset = RoadTrainerPowerRamp(range: .init(minimum: -2, maximum: 603, increment: 5))!
+        expectRoad(offset.initialWatts == 3, "negative offset rounds up to the first nonnegative advertised target")
+        expectRoad(!offset.confirm(watts: 0, at: 0), "zero outside the actual offset raster is invalid")
+        expectRoad(offset.confirm(watts: 3, at: 0), "offset initial target is valid")
+        expectRoad(offset.next(requestedWatts: 100, at: 0.25) == 8, "offset raster supports bounded upward targets")
+        expectRoad(offset.quantizedTarget(0) == 3 && offset.quantizedTarget(600) == 598,
+                   "offset minimum and cap stay on the actual advertised grid")
+        expectRoad(RoadTrainerPowerRamp(range: .init(minimum: 0, maximum: 1000, increment: 1), maximumWatts: 900)?.quantizedTarget(1000) == 600,
+                   "a custom parameter cannot bypass the 600 W app ceiling")
+        expectRoad(RoadTrainerPowerRamp(range: standard, maximumWatts: 0) == nil,
+                   "nonpositive configured cap is rejected")
+        expectRoad(RoadTrainerPowerRamp(range: .init(minimum: 25, maximum: 600, increment: 1), maximumWatts: 25) == nil,
+                   "a configured cap that leaves no adjustable interval is rejected")
+
+        for step in [11, 20, 25] {
+            var coarse = RoadTrainerPowerRamp(range: .init(minimum: 0, maximum: 1000, increment: Double(step)))!
+            let dwell = Double(step) / 20
+            expectRoad(coarse.initialWatts == 0 && coarse.confirm(watts: 0, at: 0), "coarse range starts at its true baseline")
+            expectRoad(coarse.next(requestedWatts: 600, at: dwell - 0.001) == nil,
+                       "coarse increment waits for its entire 20 W/s dwell, without an early refresh")
+            expectRoad(coarse.next(requestedWatts: 600, at: dwell) == step,
+                       "the first legal coarse step becomes reachable after its dwell")
+            expectRoad(coarse.next(requestedWatts: 600, at: 1.99) == step,
+                       "delayed coarse request still advances at most one advertised step")
+            expectRoad(coarse.next(requestedWatts: 600, at: 2.001) == 0,
+                       "stale coarse ACK only refreshes its previous target")
+            expectRoad(coarse.confirmedWatts == 0, "coarse target planning does not pretend an ACK")
+            if step == 25 {
+                expectRoad(coarse.next(requestedWatts: 600, at: 1) == nil,
+                           "one-second refresh cannot starve the 1.25-second coarse dwell")
+            }
+            expectRoad(coarse.confirm(watts: step, at: dwell), "actual coarse target ACK is accepted")
+            expectRoad(coarse.next(requestedWatts: 0, at: dwell + 0.25) == 0,
+                       "coarse decrease does not wait for upward dwell")
+            expectRoad(!coarse.confirm(watts: step + 1, at: dwell + 0.25), "coarse ACK rejects a wire integer outside its raster")
+        }
+
+        var coarseSequence = RoadTrainerPowerRamp(range: .init(minimum: 0, maximum: 1000, increment: 25))!
+        expectRoad(coarseSequence.confirm(watts: 0, at: 0), "coarse sequence begins at a confirmed minimum")
+        for frame in 1...120 {
+            let now = Double(frame) * 0.25
+            if let target = coarseSequence.next(requestedWatts: 1000, at: now) {
+                let old = coarseSequence.confirmedWatts!
+                expectRoad(target - old <= 25 && target <= 600, "each coarse command stays within one step and app cap")
+                expectRoad(coarseSequence.confirm(watts: target, at: now), "quarter-second polling accepts only actual emitted coarse targets")
+            }
+        }
+        expectRoad(coarseSequence.confirmedWatts == 600,
+                   "quarter-second polling reaches the cap without refresh starvation or multi-step jumps")
 
         // A complete increasing command sequence obeys limits on every ACK.
         var sequence = RoadTrainerPowerRamp(range: standard)!

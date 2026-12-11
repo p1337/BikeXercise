@@ -1,5 +1,14 @@
 # BikeXercise – Changelog
 
+## Passende Steuerungsmodi für FTMS-Trainer
+
+- Die Fahrtkopplung verwendet die vom gewählten Trainer gemeldeten Steuerungsfähigkeiten. Eine abweichende oder fehlende Modellbezeichnung allein sperrt einen kompatiblen FTMS-Trainer nicht mehr.
+- Auswahl in dieser Reihenfolge: Simulation, relative Widerstandsstufen, dynamische Leistungssteuerung. Widerstands- und Leistungsmodus verwenden die tatsächlichen Gerätebereiche und benötigen die jeweils passenden frischen Messwerte.
+- Leistungssteuerung berücksichtigt positive Mindestwerte und versetzte Leistungsraster. Die erste Vorgabe liegt auf dem tatsächlichen Geräteraster; bei positiver Mindestleistung beginnt sie erst ab 20 gemessenen rpm und endet bei Tretpause über den bestätigten Stop-Ablauf. Gröbere unterstützte Schritte erhalten eine passende Wartezeit statt am alten 10-W-Raster hängen zu bleiben.
+- Lehnt der Trainer einen Lastmodus ausdrücklich als nicht unterstützt oder ungültig ab, kann die App einen anderen geeigneten Modus desselben Geräts verwenden. Jeder Modus wird pro Kopplung höchstens einmal versucht. Die neue Steuerung beginnt mit ihrer kleinsten zulässigen Vorgabe und zeigt erst nach passender Bestätigung eine aktive Last.
+- Widerstandsstufen werden aus Gangwahl und Streckenmodell relativ abgeleitet und ausdrücklich als relativ angezeigt. Die Stufen sind keine gemessenen Wattwerte oder kalibrierte Straßensteigung. Erhöhungen laufen schrittweise nach bestätigten Trainerantworten.
+- Ein Timeout, Kontrollverlust, Stop oder Vergessen führt weiterhin in den bestehenden Stopp-/Recoveryablauf. Fehlende Schnittstellen oder unbrauchbare Gerätebereiche werden angezeigt; proprietäre beziehungsweise nicht elektronisch steuerbare Trainer erhalten keine erfundene Unterstützung.
+
 ## Geräte dauerhaft vergessen und Trainerverbindung bereinigen
 
 - „Gerät vergessen“ ist bei jedem Bluetooth-Gerät und auch bei gespeicherten Sensoren ohne aktuelle Verbindung verfügbar. Die automatische Verbindung bleibt nach neuer Suche, Kartenstart, Fahrradwechsel und App-Neustart deaktiviert. Erst bewusstes „Verbinden“ gibt dieses Gerät wieder frei.

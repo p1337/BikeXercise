@@ -178,7 +178,9 @@ enum IndoorTrainerIntegrationSelfTest {
             if latest == 595 { break }
         }
         expect(latest == 595, "600 W ceiling quantizes down to 595 W rather than above limit")
-        expect(!RoadTrainerPowerRamp.supports(range: .init(minimum: 25, maximum: 600, increment: 1)),
-               "range without zero cannot impose minimum power during coasting")
+        let positiveMinimum = FTMSValueRange(minimum: 25, maximum: 600, increment: 1)
+        expect(RoadTrainerPowerRamp.supports(range: positiveMinimum) &&
+               RoadTrainerPowerRamp(range: positiveMinimum)?.initialWatts == 25,
+               "positive minimum uses its actual baseline; the adapter separately stops when cadence cannot sustain it")
     }
 }

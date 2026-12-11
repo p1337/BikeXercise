@@ -51,18 +51,21 @@ def main() -> None:
     sources = repo / "Streckenschmiede" / "Sources"
     source = (sources / "SensorHub.swift").read_text()
     anchors = [
-        "private enum RoadTrainerMode:", "private enum RoadTrainerPhase:",
+        "private enum RoadTrainerPhase:",
         "private struct RoadTrainerSession {", "var currentWorkoutTrainerAuthorization:",
         "var trainerTransportReady:", "private func readyFTMSControlPoint(",
         "private func isCurrentFTMSCallback(", "private func isCurrentConnectedPeripheral(",
         "private func isCurrentFTMSStatusCallback(", "private func receiveTrainerStatus(",
         "private func recordTrainerProtocol(",
         "private func connectionAllowed(", "private func roadTrainerIssue(",
+        "private var preferredRoadTrainerMode:", "var roadTrainerModeLabel:",
+        "private func availableRoadTrainerModes(",
         "func beginRoadTrainerControl(", "func updateRoadTrainerPower(",
-        "func updateRoadTrainerSimulation(", "func stopRoadTrainerControl(",
+        "func updateRoadTrainerSimulation(", "func updateRoadTrainerResistance(", "func stopRoadTrainerControl(",
         "private func startRoadTrainerWatchdog(", "private func pollRoadTrainer(",
         "private func roadTrainerInputsReady(", "private func sendRoadTrainerCommand(",
-        "private func completeRoadTrainerCommand(", "private func activateRoadTrainerSession(",
+        "private func completeRoadTrainerCommand(", "private func tryRoadTrainerModeFallback(",
+        "private func activateRoadTrainerSession(",
         "private func clearRoadTrainerSession(", "func stopWorkoutTrainer(",
         "func emergencyStopTrainer(", "private func applyTrainerStopAction(",
         "func forgetDevice(", "private func forgetSavedDeviceAssignments(",
@@ -104,6 +107,7 @@ def main() -> None:
                    str(sources / "FTMSControl.swift"), str(sources / "RoadTrainerPowerRamp.swift"),
                    str(sources / "RoadTrainerSimulation.swift"), str(sources / "ClickBridgeCore.swift"),
                    str(sources / "SensorForgetPolicy.swift"), str(sources / "SensorSourceSelection.swift"),
+                   str(sources / "RoadTrainerCompatibility.swift"),
                    str(fixture), "-o", str(executable)]
         subprocess.run(command, check=True, timeout=120)
         subprocess.run([str(executable)], check=True, timeout=30)
