@@ -80,14 +80,34 @@ import Foundation
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
         try encoder.encode(changed).write(to: session, options: .atomic)
         check(!frozen.matchesCurrent(engine.snapshot), "changed durable snapshot is not the previous receipt")
+        let conflictingBytes = try Data(contentsOf: session)
+        check(!engine.clearFinalizedSession(matching: finished), "same UUID with changed durable contents must not clear")
+        try check(Data(contentsOf: session) == conflictingBytes, "failed clear must neither rewrite nor remove the durable data")
+        check(engine.snapshot == finished, "failed clear retains in-memory original")
         reject("stale worker write") { _ = try plan.write(documents: docs, archiveURL: index) }
         try check(Data(contentsOf: file) == originalBytes, "archived GPX unchanged")
         try saved.write(to: session, options: .atomic)
         check(frozen.matchesCurrent(engine.snapshot), "verified restoration")
-        check(engine.clearPersistedSession(), "explicit serialized session clear")
+        check(engine.clearFinalizedSession(matching: finished), "exact serialized finalized session clear")
         check(!fm.fileExists(atPath: session.path), "session removed only after verified archival")
         guard let next = engine.start(now: end.addingTimeInterval(60)) else { fatalError("next ride") }
         check(next.rideID != finished.rideID, "next ride is independent")
+        // Empty-session rollover must also reject a same-UUID durable conflict.
+        let emptyURL = root.appendingPathComponent("empty.json")
+        let emptyEngine = RideSessionEngine(storeURL: emptyURL, now: start)
+        guard emptyEngine.start(now: start) != nil,
+              let empty = emptyEngine.finish(now: end) else { fatalError("empty fixture") }
+        let emptyBytes = try Data(contentsOf: emptyURL)
+        var nonempty = empty
+        nonempty.samples = [p1]
+        try encoder.encode(nonempty).write(to: emptyURL, options: .atomic)
+        let nonemptyBytes = try Data(contentsOf: emptyURL)
+        check(emptyEngine.start(now: end.addingTimeInterval(60)) == nil, "empty rollover rejects durable original samples")
+        try check(Data(contentsOf: emptyURL) == nonemptyBytes, "empty rollover preserves samples")
+        check(emptyEngine.snapshot == empty, "empty rollover retains previous state")
+        try emptyBytes.write(to: emptyURL, options: .atomic)
+        check(emptyEngine.start(now: end.addingTimeInterval(60))?.rideID != empty.rideID &&
+              emptyEngine.snapshot?.phase == .recording, "verified empty rollover remains possible")
         print("\(count)/\(count) native finalized session/GPX assertions passed (synthetic data, no iOS device or HealthKit)")
     }
 }

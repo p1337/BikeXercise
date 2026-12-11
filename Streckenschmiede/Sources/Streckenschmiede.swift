@@ -539,7 +539,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         syncFromSession(now: now)
         updateLocationMode()
         guard !sessionEngine.samples.isEmpty else {
-            guard sessionEngine.clearPersistedSession() else {
+            guard sessionEngine.clearFinalizedSession(matching: completed) else {
                 status = "Leere Sitzung konnte nicht entfernt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
                 retryOutcome = archiveRetryFailure(sessionEngine.lastPersistenceUnderlyingError, owner: owner)
                 return false
@@ -551,7 +551,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         do {
             exportURL = try writeDailyGPX(now: now)
-            guard sessionEngine.clearPersistedSession() else {
+            guard sessionEngine.clearFinalizedSession(matching: completed) else {
                 status = "Fahrt archiviert; Sitzungsdatei konnte nicht entfernt werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsdatei")
                 retryOutcome = archiveRetryFailure(sessionEngine.lastPersistenceUnderlyingError, owner: owner)
                 return false

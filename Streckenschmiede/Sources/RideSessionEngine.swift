@@ -173,7 +173,7 @@ final class RideSessionEngine {
                 lastPersistenceError = "Vorherige Sitzung muss zuerst gesichert werden"
                 return nil
             }
-            guard clearPersistedSession() else { return nil }
+            guard clearFinalizedSession(matching: snapshot) else { return nil }
         }
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(),
@@ -384,6 +384,21 @@ final class RideSessionEngine {
 
     func persistNow(now: Date = Date()) {
         persist(force: true, now: now)
+    }
+
+    /// A successful archive write does not authorize clearing a different
+    /// generation of the same ride. Re-read the exact durable snapshot without
+    /// repairing or rewriting it, immediately before the serialized clear.
+    @discardableResult
+    func clearFinalizedSession(matching expected: RideSessionSnapshot) -> Bool {
+        guard expected.phase == .finished, expected.endedAt != nil,
+              snapshot == expected,
+              DurableRideSnapshotVerification.verify(expected: expected, storeURL: storeURL,
+                                                     encoder: encoder, decoder: decoder) else {
+            lastPersistenceError = "Archivierte Sitzung stimmt nicht mehr mit den Originaldaten überein"
+            return false
+        }
+        return clearPersistedSession()
     }
 
     @discardableResult
