@@ -29,6 +29,8 @@ Diese Git-Nachweise sind Indizien für den dokumentierten Entwicklungsstand; Com
 
 Die [LICENSE](LICENSE) des Repositorys enthält GNU GPL v3. Sie wird nicht entfernt oder geändert. Ob und in welchem Umfang sie auf separat entstandene iOS-Dateien anwendbar ist, ist durch Herkunft, Lizenzhinweise, Abhängigkeiten und Rechtekette zu klären. Die vorhandenen [Drittanbieterhinweise](Streckenschmiede/THIRD_PARTY_NOTICES.md) nennen u. a. ClickBridge und TrainerHUD (MIT), Garmin FIT SDK als CI-Prüfwerkzeug und DJI-Protokollreferenzen. Diese Hinweise erhalten; keine endgültige Lizenzfreigabe aus der bloßen Existenz einer Notice ableiten.
 
+**11.12.2026 – Click-/FTMS-Folgekorrektur:** Die bisherigen TrainerHUD-Hinweise wurden um den primären Korrekturbeleg für FF05-Lebenszeichen (Commit `450c17a022b97e83a1066a343598e317ae33eafb`) ergänzt. Eigenständige Parser-/Statuskorrektur und Regressionen; keine neue Laufzeitbibliothek, kein übernommener Authentifizierungsclient oder Firmwarebestandteil. Die zwiftboard-Recherche zum zeitlich begrenzten linken Unlock blieb lesend; keine Zwift-Anmeldung, Tokenverwendung oder Serveranfrage durch diesen Patch.
+
 Vor proprietärer Lizenzierung, kommerzieller App-Store-Freigabe oder Einschränkung von Weitergaberechten: vollständige Komponenten- und Asset-Liste, Herkunft und Lizenz je Komponente, tatsächliche Rechteinhaber, GPL-Pflichten (einschließlich Corresponding Source und weiterer Vertriebsbedingungen), Drittanbieterbedingungen und Verträglichkeit mit Apple-Vertrieb prüfen. Eine Lizenzänderung wirkt nicht rückwirkend auf bereits eingeräumte Rechte. Kommerzieller Vertrieb an sich ist unter GPL nicht verboten.
 
 ### Kostenfreie Maßnahmen jetzt

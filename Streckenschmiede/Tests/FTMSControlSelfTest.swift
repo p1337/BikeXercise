@@ -119,6 +119,26 @@ enum FTMSControlSelfTest {
         let pause = try FTMSControlCodec.machineStatus(Data([0x02, 0x02]))
         ftmsExpect(controlLoss == .controlPermissionLost, "control loss")
         ftmsExpect(pause == .paused, "pause status")
+        // FTMS 1.0.1 Table 4.16 defines only 0x01 Stop and 0x02 Pause.
+        // Every reserved byte must remain unclassified, not manufacture a stop.
+        for rawParameter in UInt8.min...UInt8.max {
+            let status = try FTMSControlCodec.machineStatus(Data([0x02, rawParameter]))
+            let expected: FTMSMachineStatus
+            switch rawParameter {
+            case 0x01: expected = .stopped
+            case 0x02: expected = .paused
+            default: expected = .other(0x02)
+            }
+            ftmsExpect(status == expected, "stop/pause parameter \(rawParameter)")
+        }
+        for truncated in [Data(), Data([0x02])] {
+            do {
+                _ = try FTMSControlCodec.machineStatus(truncated)
+                ftmsExpect(false, "truncated machine status must fail")
+            } catch FTMSControlError.truncated {
+                // A missing parameter cannot establish a stop either.
+            }
+        }
 
         do {
             _ = try FTMSControlCodec.encode(
@@ -157,6 +177,81 @@ enum FTMSControlSelfTest {
         _ = stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false)
         _ = stopGate.procedureCompleted(wasStop: true, succeeded: true, connected: true, hasControl: true)
         ftmsExpect(stopGate.requestStop(connected: true, hasControl: true, pending: false, pendingIsStop: false) == .sendStop, "explicit repeat stop after confirmation")
+
+        // No flag alone grants control: it only permits waiting for an existing
+        // Request Control. Absent/disconnected/terminal procedures cannot use it.
+        for connected in [false, true] {
+            for hasControl in [false, true] {
+                for pending in [false, true] {
+                    for pendingIsStop in [false, true] {
+                        for pendingMayGrantControl in [false, true] {
+                            var candidate = TrainerStopGate()
+                            let action = candidate.requestStop(
+                                connected: connected, hasControl: hasControl,
+                                pending: pending, pendingIsStop: pendingIsStop,
+                                pendingMayGrantControl: pendingMayGrantControl
+                            )
+                            let mayWait = pending && !pendingIsStop && pendingMayGrantControl
+                            let permitted = connected && (hasControl || mayWait)
+                            let expectedState: TrainerStopGate.State = !permitted ? .manualRequired
+                                : pending && !pendingIsStop ? .waitingForPrevious : .waitingForStop
+                            let expectedAction: TrainerStopGate.Action = !permitted ? .adviseManualStop
+                                : pending ? .none : .sendStop
+                            ftmsExpect(action == expectedAction, "stop request authorization matrix")
+                            ftmsExpect(candidate.state == expectedState, "stop request serialization matrix")
+                            ftmsExpect(!candidate.permitsOrdinaryCommands, "stop request always closes ordinary writes")
+                        }
+                    }
+                }
+            }
+        }
+        var noImplicitGrant = TrainerStopGate()
+        ftmsExpect(noImplicitGrant.requestStop(connected: true, hasControl: false, pending: true,
+            pendingIsStop: false) == .adviseManualStop, "default never assumes future control")
+
+        // A terminal request during Request Control waits for the real ACK. The
+        // adapter supplies the resulting control state, never the earlier hope.
+        for connectedAtACK in [false, true] {
+            for hasControlAtACK in [false, true] {
+                for succeeded in [false, true] {
+                    var acquiringControl = TrainerStopGate()
+                    ftmsExpect(acquiringControl.requestStop(connected: true, hasControl: false,
+                        pending: true, pendingIsStop: false, pendingMayGrantControl: true) == .none,
+                        "request-control stop waits without sending")
+                    ftmsExpect(acquiringControl.state == .waitingForPrevious,
+                        "request-control token remains pending")
+                    ftmsExpect(acquiringControl.requestStop(connected: true, hasControl: true,
+                        pending: true, pendingIsStop: false) == .none,
+                        "repeated stop does not bypass the pending ACK")
+                    let action = acquiringControl.procedureCompleted(wasStop: false, succeeded: succeeded,
+                        connected: connectedAtACK, hasControl: hasControlAtACK)
+                    let canStop = connectedAtACK && hasControlAtACK
+                    ftmsExpect(action == (canStop ? .sendStop : .adviseManualStop),
+                        "matching ACK requires actual connected control")
+                    ftmsExpect(acquiringControl.state == (canStop ? .waitingForStop : .manualRequired),
+                        "rejected or lost control cannot send Stop")
+                    ftmsExpect(!acquiringControl.permitsOrdinaryCommands,
+                        "control ACK never resumes ordinary writes")
+                    if canStop {
+                        ftmsExpect(acquiringControl.procedureCompleted(wasStop: true, succeeded: true,
+                            connected: true, hasControl: true) == .none,
+                            "only the subsequent Stop response completes the drain")
+                        ftmsExpect(acquiringControl.state == .confirmed,
+                            "drained Request Control plus Stop is confirmed")
+                        ftmsExpect(!acquiringControl.permitsOrdinaryCommands,
+                            "confirmed Stop still requires a new explicit session")
+                    }
+                }
+            }
+        }
+        var acquiringTimeout = TrainerStopGate()
+        _ = acquiringTimeout.requestStop(connected: true, hasControl: false, pending: true,
+            pendingIsStop: false, pendingMayGrantControl: true)
+        ftmsExpect(acquiringTimeout.transportUncertain() == .adviseManualStop,
+            "request-control timeout remains manual")
+        ftmsExpect(acquiringTimeout.procedureCompleted(wasStop: false, succeeded: true,
+            connected: true, hasControl: true) == .none && acquiringTimeout.state == .manualRequired,
+            "late control ACK cannot revive a timed-out stop")
         let a = NSObject(), b = NSObject()
         let A = ObjectIdentifier(a), B = ObjectIdentifier(b)
         var gate = FTMSIndicationGate()
@@ -255,7 +350,7 @@ enum FTMSControlSelfTest {
         let statuses: [FTMSMachineStatus] = [.reset, .safetyStop, .stopped, .paused, .started, .controlPermissionLost, .other(0)]
         for (i, pendingCommand) in commands.enumerated() {
             for (j, status) in statuses.enumerated() {
-                let expected = i != 0 && (j < 2 || (j < 4 && i != 3 && i != 4))
+                let expected = i != 0 && j < 2
                 ftmsExpect(FTMSStatusSafetyPolicy.invalidatesPending(pendingCommand, on: status) == expected, "terminal status policy")
             }
         }

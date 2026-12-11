@@ -30,6 +30,21 @@ enum ClickPacketError: Error, Equatable {
     case missingBitmap
     case duplicateBitmap
     case invalidValue
+
+    /// Closed, non-sensitive diagnostic vocabulary; never include packet data.
+    var diagnosticLabel: String {
+        switch self {
+        case .empty: return "leeres Paket"
+        case .tooLarge: return "Paket zu groß"
+        case .truncated: return "abgeschnittenes Paket"
+        case .varintOverflow: return "Zahlenwert zu groß"
+        case .invalidField: return "ungültiges Protobuf-Feld"
+        case .unsupportedWire: return "unbekannter Protobuf-Datentyp"
+        case .missingBitmap: return "Tastenmaske fehlt"
+        case .duplicateBitmap: return "Tastenmaske mehrfach"
+        case .invalidValue: return "ungültiger Wert"
+        }
+    }
 }
 
 enum ClickControllerSide: String, Codable, CaseIterable, Sendable {
@@ -169,10 +184,11 @@ enum ClickPacketDecoder {
         case 0xFE:
             return .lostControl
         case 0xFF:
-            if data == Data([0xFF, 0x05, 0x00, 0xEA, 0x05])
-                || data == Data([0xFF, 0x05, 0x00, 0xFA, 0x05]) {
-                return .stopped
-            }
+            // FF 05 is not proof of a stopped button stream. TrainerHUD's
+            // author removed precisely that inference in commit 450c17a022b9
+            // ("treat FF 05 as heartbeat"). Preserve vendor metadata for
+            // diagnosis without failing the session or manufacturing a key.
+            // https://github.com/hugoBourretDesmarais/TrainerHUD/commit/450c17a022b97e83a1066a343598e317ae33eafb
             return .unknown(opcode, payload)
         default:
             return .unknown(opcode, payload)

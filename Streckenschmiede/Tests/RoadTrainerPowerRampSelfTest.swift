@@ -75,6 +75,9 @@ enum RoadTrainerPowerRampSelfTest {
 
         expectRoad(RoadTrainerModelEvidence.isD100("VAN RYSEL D100"), "DIS model")
         expectRoad(RoadTrainerModelEvidence.isD100("8883242"), "DIS model product code")
+        expectRoad(RoadTrainerModelEvidence.isD100("355194"), "D100 Zwift DIS product-family model")
+        expectRoad(!RoadTrainerModelEvidence.isD100("1355194"), "family model is an exact token, not a substring")
+        expectRoad(!RoadTrainerModelEvidence.permits(model: "355194 D500", explicitlyConfirmedD100: true), "conflicting concrete model wins over family reference")
         expectRoad(RoadTrainerModelEvidence.isD100("8830223"), "original D100 product code")
         for reference in ["8830224", "8830222", "8735158"] {
             expectRoad(RoadTrainerModelEvidence.isD100(reference), "official regional D100 product code")

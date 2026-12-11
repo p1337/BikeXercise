@@ -1,5 +1,13 @@
 # D100, Click und Trittfrequenzsensor – Einrichtung und Prüfung
 
+## Neue Feldmeldung nach Bereitstellung von 446
+
+Der Trainer wird als aktiver D100 mit Modell **355194** erkannt und liefert Messwerte; die neue Reklamation betrifft „Stopp, Pause oder Reset während eines laufenden Befehls“ und danach gesperrte Steuerung. Links kam kurz eine Reaktion, nach Kartenstart wieder keine; die Diagnose zeigt eingehende Pakete, aber keine dekodierten Tastenpakete. Der nächste Folgepatch ist lokal geprüft, aber noch nicht als neuer Mindestbuild veröffentlicht. Build 446 ist für diese erneute Reklamation nicht erfolgreich abgenommen.
+
+Die Folgekorrektur unterscheidet laufende Transaktion und terminale Stopabsicht, prüft aktuelle Statuskanäle und dekodiert reservierte Statusparameter ohne erfundenen Stopp. Eine echte Reset-/Safety-/Kontrollverlustmeldung oder fehlende Bestätigung bleibt eine Störung. **FTMS-Diagnose** enthält die begrenzte Befehls-/Statusreihenfolge auch nach einer Trennung. Beim Click wird FF05 als informatives Herstellerpaket behandelt; **Empfangsdiagnose** behält den letzten unbekannten Typ und Parserfehler trotz späterer Batteriemeldungen. Weder ein neuer Controllerbefehl noch ein Zwift-Login wurde eingebaut.
+
+Für die nächste Geräteprüfung zuerst denselben Trainer ausdrücklich koppeln, bestätigte Last und Bildschirmgänge vergleichen. Bei erneutem Fehler die aufgeklappte FTMS-Diagnose und beim linken Click die erhaltenen Angaben „Letzter unbekannter Typ“/„Letzter Paketfehler“ aufnehmen. Robert bestätigt auf die angebotene Zwift-Gegenprobe, dass die Tasten bis vor wenigen Tagen funktioniert haben und die Störung seit den heutigen App-Änderungen besteht. Daher hat die Prüfung der App-Regression Vorrang; eine Zwift-Gegenprobe ist keine Voraussetzung. Die [zwiftboard-Primärimplementierung](https://github.com/thomaschampagne/zwiftboard/blob/ee4b1f2156d316398f71aeb09b67282901456b8e/README.md) beschreibt zusätzlich einen zeitlich begrenzten, serverseitig signierten linken Unlock. Ein Zusammenhang mit dieser konkreten Störung ist nicht belegt.
+
 ## Folgeprüfung nach der erneuten Reklamation
 
 Nach Bereitstellung von 445 meldet Robert weiter ausgefallene linke Tasten und eine D100-Modellwarnung trotz unverändertem aktivem Trainer. Die Modellprüfung ist in Build 446 korrigiert: Ein unbekannter DIS-Herstellertext ist kein Beweis für einen anderen Trainer; die ausdrückliche D100-Startaktion gilt ausschließlich für den ausgewählten Trainer und die aktuelle Sitzung. Nachweislich andere erkannte Modelle bleiben abgelehnt. Die tatsächliche Modellangabe erscheint in der Gerätekarte. Veröffentlichter Mindestbuild für diesen Folgepatch: **446 / 2.50.446**; native Prüfung, Signatur und öffentliche Paketkontrolle sind erfolgreich.

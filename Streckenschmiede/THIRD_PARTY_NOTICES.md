@@ -49,6 +49,13 @@ Wire-Parser, Zustandsautomat und die Anpassung an Streckenschmiede sind keine
 Kopie fremder proprietärer Implementierungen. BikeControl-Code und
 swiftcontrol-GPL-Code sind nicht enthalten.
 
+Die Einordnung der Herstellerpakete `FF0500EA05` und `FF0500FA05` als
+informative Lebenszeichen statt Übertragungsstopp wurde zusätzlich gegen die
+ausdrückliche Korrektur des ursprünglichen Autors geprüft:
+<https://github.com/hugoBourretDesmarais/TrainerHUD/commit/450c17a022b97e83a1066a343598e317ae33eafb>.
+Die eigenen Empfangs-/Statusregressionen enthalten diese bereits verwendeten
+Protokollvektoren; keine zusätzliche Bibliothek oder Controller-Firmware.
+
 MIT License
 
 Copyright (c) 2026 Hugo Bourret-Desmarais

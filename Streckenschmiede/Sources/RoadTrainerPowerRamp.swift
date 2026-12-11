@@ -77,7 +77,9 @@ struct RoadTrainerPowerRamp {
 /// recognised conflicting trainer models still win over user confirmation.
 /// This policy never acquires FTMS control or changes any load/ACK limits.
 enum RoadTrainerModelEvidence {
-    private static let references: Set<String> = ["8883242", "8830224", "8830223", "8830222", "8735158"]
+    // 355194 is the D100 Zwift product-family model, also reported by DIS.
+    // https://www.decathlon.de/p/rollentrainer-d100-interaktiv-mit-zwift-cog-und-click/355194/m8883242
+    private static let references: Set<String> = ["355194", "8883242", "8830224", "8830223", "8830222", "8735158"]
 
     private static func tokens(_ model: String?) -> [String] {
         (model ?? "").uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)

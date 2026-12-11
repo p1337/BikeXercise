@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Run actual SensorHub FTMS methods with an isolated, recording transport.
+
+No production Swift file is rewritten. Each method is copied verbatim from
+the checkout being tested into a temporary harness; ambiguous/missing anchors
+fail. The fixture replaces radio/measurement input, never FTMS decisions.
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def member(source: str, anchor: str) -> str:
+    lines = source.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if line.startswith("    " + anchor)]
+    if len(starts) != 1:
+        raise RuntimeError(f"Expected exactly one production member: {anchor}; found {len(starts)}")
+    start = starts[0]
+    if "{" in lines[start] and lines[start].rstrip().endswith("}"):
+        return lines[start]
+    for end in range(start + 1, len(lines)):
+        if lines[end].rstrip("\r\n") == "    }":
+            return "".join(lines[start:end + 1])
+    raise RuntimeError(f"Unterminated production member: {anchor}")
+
+
+def callback(source: str, parameter: str) -> str:
+    needle = "        " + parameter
+    if source.count(needle) != 1:
+        raise RuntimeError(f"The production callback must be unique: {parameter}")
+    middle = source.index(needle)
+    start = source.rfind("    func peripheral(\n", 0, middle)
+    if start < 0:
+        raise RuntimeError(f"Missing callback declaration: {parameter}")
+    end = source.index("\n    }", middle) + len("\n    }")
+    return source[start:end] + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repository", nargs="?", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--swiftc", default=shutil.which("swiftc"))
+    args = parser.parse_args()
+    if not args.swiftc:
+        parser.error("swiftc is required")
+    repo = args.repository.resolve()
+    sources = repo / "Streckenschmiede" / "Sources"
+    source = (sources / "SensorHub.swift").read_text()
+    anchors = [
+        "private enum RoadTrainerMode:", "private enum RoadTrainerPhase:",
+        "private struct RoadTrainerSession {", "var currentWorkoutTrainerAuthorization:",
+        "var trainerTransportReady:", "private func readyFTMSControlPoint(",
+        "private func isCurrentFTMSCallback(", "private func isCurrentConnectedPeripheral(",
+        "private func isCurrentFTMSStatusCallback(", "private func receiveTrainerStatus(",
+        "private func recordTrainerProtocol(",
+        "private func connectionAllowed(", "private func roadTrainerIssue(",
+        "func beginRoadTrainerControl(", "func updateRoadTrainerPower(",
+        "func updateRoadTrainerSimulation(", "func stopRoadTrainerControl(",
+        "private func startRoadTrainerWatchdog(", "private func pollRoadTrainer(",
+        "private func roadTrainerInputsReady(", "private func sendRoadTrainerCommand(",
+        "private func completeRoadTrainerCommand(", "private func activateRoadTrainerSession(",
+        "private func clearRoadTrainerSession(", "func stopWorkoutTrainer(",
+        "func emergencyStopTrainer(", "private func applyTrainerStopAction(",
+        "private func sendTrainerCommand(", "private func handleTrainerResponse(",
+        "private func handleTrainerStatus(", "private func publishConfirmedTrainerTargets(",
+        "private func failTrainerCommand(", "private func clearTrainerProcedure(",
+        "private func loseTrainerControl(",
+    ]
+    production = "\n".join(member(source, anchor) for anchor in anchors)
+    production += "\n" + callback(source, "didWriteValueFor characteristic: CBCharacteristic,")
+    production += "\n" + callback(source, "didDiscoverCharacteristicsFor service: CBService,")
+    template = (repo / "Streckenschmiede" / "Tests" / "SensorHubFTMSHarness.swift").read_text()
+    marker = "    // INSERT_VERBATIM_PRODUCTION_MEMBERS"
+    if template.count(marker) != 1:
+        raise RuntimeError("Harness insertion point must be unique")
+    combined = template.replace(marker, production)
+    print("SensorHub source SHA-256: " + hashlib.sha256(source.encode()).hexdigest(), flush=True)
+    print(f"Verbatim production members: {len(anchors) + 2}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="bikexercise-ftms-hub-") as temporary:
+        root = Path(temporary)
+        fixture = root / "SensorHubFTMSFixture.swift"
+        fixture.write_text(combined)
+        executable = root / "sensor-hub-ftms-tests"
+        command = [args.swiftc, "-swift-version", "5",
+                   str(sources / "FTMSControl.swift"), str(sources / "RoadTrainerPowerRamp.swift"),
+                   str(sources / "RoadTrainerSimulation.swift"), str(sources / "ClickBridgeCore.swift"),
+                   str(fixture), "-o", str(executable)]
+        subprocess.run(command, check=True, timeout=120)
+        subprocess.run([str(executable)], check=True, timeout=30)
+
+
+if __name__ == "__main__":
+    main()

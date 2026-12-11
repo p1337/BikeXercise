@@ -3524,6 +3524,14 @@ private struct TrainerControlPanel: View {
                 Button("Manuellen Stopp bestätigen") { sensors.acknowledgeManualTrainerStop() }
                     .disabled(!sensors.trainerCanAcknowledgeManualStop)
             }
+            if !sensors.trainerProtocolDiagnostics.isEmpty {
+                DisclosureGroup("FTMS-Diagnose") {
+                    Text(sensors.trainerProtocolDiagnostics.joined(separator: "\n"))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
             if sensors.trainerDeviceID == nil {
                 Text("FTMS-Trainer verbinden und darunter „Als Trainer steuern“ wählen.")
                     .foregroundStyle(.secondary)

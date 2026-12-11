@@ -120,6 +120,8 @@ enum ClickReceptionPolicySelfTest {
         try checkReceptionEvidence()
         checkSubscriptionLoss()
         try checkHeldKeyAfterSubscriptionLoss()
+        try checkVendorHeartbeatStream()
+        try checkDiagnosticMetadataRetention()
         print("ClickReceptionPolicySelfTest: \(assertions) assertions passed")
     }
 
@@ -249,5 +251,124 @@ enum ClickReceptionPolicySelfTest {
         diagnostic.observe(packet, acceptedButtons: [.plus], suppressedAfterReconnect: true)
         expect(diagnostic.hasAcceptedButton && diagnostic.lastPacket.contains("zuerst loslassen"),
                "real received key and deliberate held-key suppression remain distinguishable")
+    }
+
+    static func checkVendorHeartbeatStream() throws {
+        var session = ClickSessionMachine()
+        var tracker = ClickButtonTracker()
+        var diagnostics = ClickReceptionDiagnostics()
+        var gears = try IndoorGearControl(ratios: [1, 1.5, 2, 2.5, 3], selectedGear: 3)
+        expect(session.beginConnectedDiscovery(), "vendor regression begins with actual connected lifecycle")
+        for phase in [ClickSessionPhase.subscribing, .initializing, .awaitingInput] {
+            expect(session.advance(to: phase), "normal subscriptions and initialization remain required")
+        }
+
+        // Replay the adapter's packet routing with the production ingress,
+        // decoder, lifecycle, tracker and gear core. No CoreBluetooth hardware
+        // or fabricated firmware response is involved in this pure-core check.
+        func receive(_ data: Data, at now: TimeInterval) throws -> [ClickButtonEvent] {
+            guard let packet = try ClickPacketIngress.decode(data, isClick: true, isTrainer: false) else { return [] }
+            switch packet {
+            case .handshake:
+                _ = session.advance(to: .receiving)
+                diagnostics.observe(packet)
+            case .stopped, .lostControl, .encryptionRequired:
+                session.fail("terminal packet")
+                gears.cancelAll()
+                diagnostics.observe(packet)
+            case let .buttons(pressed, _):
+                guard session.phase == .receiving else { return [] }
+                let accepted = Set(pressed.filter { $0.side == .left })
+                diagnostics.observe(packet, acceptedButtons: accepted)
+                let events = tracker.update(accepted, at: now)
+                for event in events where event.button == .minus {
+                    if event.phase == .down { _ = gears.handle(source: "left", direction: .down, at: now) }
+                    if event.phase == .up { _ = gears.handle(source: "left", direction: nil, at: now) }
+                }
+                return events
+            default:
+                diagnostics.observe(packet)
+            }
+            return []
+        }
+
+        let handshake = try receive(ClickGATT.initialize + Data([2, 3]), at: 1)
+        expect(handshake.isEmpty && session.phase == .receiving, "RideOn makes protocol ready without making a button")
+        let firstHeartbeat = try receive(Data([0xFF, 0x05, 0x00, 0xEA, 0x05]), at: 1.1)
+        expect(firstHeartbeat.isEmpty && session.phase == .receiving, "FF0500EA05 cannot poison the receiving state")
+        expect(!diagnostics.hasAcceptedButton && tracker.pressedButtons.isEmpty && gears.selectedGear == 3,
+               "heartbeat alone neither confirms input nor changes a gear")
+
+        // Independent TrainerHUD left-arrow capture already used by the core
+        // tests; not a vector produced from BikeXercise's own button constants.
+        let arrowCapture = Data([0x23, 0x08, 0xFE, 0xFF, 0xFF, 0xFF, 0x0F,
+                                 0x1A, 0x04, 0x08, 0x00, 0x10, 0x00,
+                                 0x1A, 0x04, 0x08, 0x01, 0x10, 0x00,
+                                 0x1A, 0x04, 0x08, 0x02, 0x10, 0x00,
+                                 0x1A, 0x04, 0x08, 0x03, 0x10, 0x00])
+        let arrow = try receive(arrowCapture, at: 1.2)
+        expect(arrow.count == 1 && arrow[0].button == .left && arrow[0].phase == .down,
+               "real left-arrow frame still reaches the tracker after vendor heartbeat")
+        let releaseArrow = try receive(frame(pressed: []), at: 1.3)
+        expect(releaseArrow.count == 1 && releaseArrow[0].phase == .up, "arrow release is preserved")
+        let secondHeartbeat = try receive(Data([0xFF, 0x05, 0x00, 0xFA, 0x05]), at: 1.4)
+        expect(secondHeartbeat.isEmpty && session.phase == .receiving && gears.selectedGear == 3,
+               "FF0500FA05 also keeps the active input stream alive without a shift")
+        let minus = try receive(Data([0x23, 0x08, 0xFF, 0xFD, 0x03]), at: 1.5)
+        expect(minus.count == 1 && minus[0].button == .minus && minus[0].phase == .down,
+               "valid minus after heartbeat produces exactly one press")
+        expect(gears.selectedGear == 2, "only the real minus frame changes the selected gear")
+        let releaseMinus = try receive(frame(pressed: []), at: 1.6)
+        expect(releaseMinus.count == 1 && releaseMinus[0].phase == .up && gears.poll(at: 2.3) == nil,
+               "real release ends repetition; heartbeat has not manufactured a hold")
+        _ = try receive(Data([0xFE]), at: 2.4)
+        expect(session.phase == .attention, "actual control loss still terminates the active session")
+        let blocked = try receive(Data([0x23, 0x08, 0xFF, 0xFD, 0x03]), at: 2.5)
+        expect(blocked.isEmpty && gears.selectedGear == 2, "control-loss protection is not weakened by the vendor fix")
+    }
+
+    static func checkDiagnosticMetadataRetention() throws {
+        var diagnostics = ClickReceptionDiagnostics()
+        // Payload resembles an authentication challenge. Retain only the
+        // vendor subtype and length, never the challenge or any token bytes.
+        let challenge = Data([0xFF, 0x03, 0x00, 0xDE, 0xAD, 0xBE, 0xEF])
+        diagnostics.observe(try ClickPacketDecoder.decode(challenge))
+        expect(diagnostics.lastUnknownPacket == "0xFF/0x03 · 7 Byte", "vendor opcode/subtype/length are retained")
+        diagnostics.observe(.battery(80))
+        diagnostics.observe(.idle)
+        expect(diagnostics.lastPacket == "Bereitschaftsmeldung" && diagnostics.summary.contains("0xFF/0x03 · 7 Byte"),
+               "later battery and idle cannot erase the last unknown packet identity")
+        expect(!diagnostics.summary.contains("DEADBEEF") && !diagnostics.hasAcceptedButton,
+               "retained metadata cannot expose challenge contents or establish button input")
+
+        let malformed = Data([0x23, 0x08])
+        do {
+            _ = try ClickPacketDecoder.decode(malformed)
+            fatalError("truncated bitmap unexpectedly decoded")
+        } catch let error as ClickPacketError {
+            diagnostics.observeMalformed(malformed, error: error)
+        }
+        expect(diagnostics.lastMalformedPacket == "0x23 · 2 Byte · abgeschnittenes Paket",
+               "the actual typed decoder failure is retained with safe packet metadata")
+        diagnostics.observe(.battery(79))
+        expect(diagnostics.lastPacket == "Batteriemeldung" && diagnostics.summary.contains("abgeschnittenes Paket"),
+               "later battery cannot erase the most recent decoder error")
+        expect(diagnostics.summary.contains("0xFF/0x03"), "unknown and malformed metadata occupy independent fixed slots")
+
+        diagnostics.observeMalformed(Data(), error: .empty)
+        expect(diagnostics.lastMalformedPacket == "Typ fehlt · 0 Byte · leeres Paket", "empty error packet is safe")
+        diagnostics.observeMalformed(Data(repeating: 0xA5, count: 513), error: .tooLarge)
+        expect(diagnostics.lastMalformedPacket == "0xA5 · 513 Byte · Paket zu groß", "oversized packet retains no payload")
+        diagnostics.observe(.unknown(0x37, Data()))
+        expect(diagnostics.lastUnknownPacket == "0x37 · 1 Byte", "non-vendor opcode is not assigned a fictional subtype")
+        for _ in 0..<1000 {
+            diagnostics.observe(.unknown(0xFF, Data([0x05, 0, 0xEA, 5])))
+            diagnostics.observe(.battery(80))
+        }
+        expect(diagnostics.lastUnknownPacket == "0xFF/0x05 · 5 Byte" && diagnostics.summary.count < 600,
+               "repeated status packets retain exactly bounded metadata, never a packet history")
+        diagnostics = ClickReceptionDiagnostics()
+        expect(diagnostics.lastUnknownPacket == nil && diagnostics.lastMalformedPacket == nil,
+               "a new connection clears both diagnostic metadata slots")
     }
 }

@@ -208,7 +208,11 @@ enum FTMSControlCodec {
         case 0x01: return .reset
         case 0x02:
             guard bytes.count >= 2 else { throw FTMSControlError.truncated }
-            return bytes[1] == 0x02 ? .paused : .stopped
+            switch bytes[1] {
+            case 0x01: return .stopped
+            case 0x02: return .paused
+            default: return .other(opcode) // Reserved parameters do not prove a stop.
+            }
         case 0x03: return .safetyStop
         case 0x04: return .started
         case 0xFF: return .controlPermissionLost
@@ -255,12 +259,22 @@ struct TrainerStopGate: Equatable {
     private(set) var state: State = .idle
     var permitsOrdinaryCommands: Bool { state == .idle }
 
-    mutating func requestStop(connected: Bool, hasControl: Bool, pending: Bool, pendingIsStop: Bool) -> Action {
+    mutating func requestStop(
+        connected: Bool,
+        hasControl: Bool,
+        pending: Bool,
+        pendingIsStop: Bool,
+        pendingMayGrantControl: Bool = false
+    ) -> Action {
         switch state {
         case .manualRequired, .waitingForPrevious, .waitingForStop: return .none
         case .confirmed, .idle: break
         }
-        guard connected, hasControl else { return fail() }
+        // Only the adapter's current Request Control may establish control at
+        // its matching ACK. Keep that procedure serialized; do not infer control
+        // now or send Stop until procedureCompleted checks the actual grant.
+        guard connected,
+              hasControl || (pending && !pendingIsStop && pendingMayGrantControl) else { return fail() }
         if pending {
             state = pendingIsStop ? .waitingForStop : .waitingForPrevious
             return .none
@@ -460,12 +474,14 @@ enum FTMSStatusSafetyPolicy {
     }
 
     static func invalidatesPending(_ command: FTMSControlCommand?, on status: FTMSMachineStatus) -> Bool {
-        guard let command else { return false }
+        guard command != nil else { return false }
         switch status {
         case .reset, .safetyStop:
             return true
-        case .stopped, .paused:
-            return command != .stop && command != .pause
+        // Stop/Pause still terminate ownership, but the adapter drains the
+        // matching pending ACK through TrainerStopGate before issuing Stop.
+        // Discarding that token here would turn a known status into transport
+        // uncertainty. Control-permission loss is handled separately by the hub.
         default:
             return false
         }

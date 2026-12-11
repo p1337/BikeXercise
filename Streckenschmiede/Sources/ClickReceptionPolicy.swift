@@ -63,6 +63,8 @@ struct ClickReceptionDiagnostics: Equatable {
     private(set) var malformedPacketCount = 0
     private(set) var hasAcceptedButton = false
     private(set) var lastPacket = "Noch kein Click-Paket"
+    private(set) var lastUnknownPacket: String?
+    private(set) var lastMalformedPacket: String?
 
     private func incremented(_ value: Int) -> Int { min(Self.maximumCount, value + 1) }
 
@@ -94,17 +96,25 @@ struct ClickReceptionDiagnostics: Equatable {
         case .idle: lastPacket = "Bereitschaftsmeldung"
         case let .unknown(opcode, payload):
             unknownPacketCount = incremented(unknownPacketCount)
-            lastPacket = String(format: "Unbekannter Pakettyp 0x%02X · %d Byte", opcode, payload.count + 1)
+            let identity = Self.packetIdentity(opcode: opcode,
+                vendorSubtype: opcode == 0xFF ? payload.first : nil, byteCount: payload.count + 1)
+            lastUnknownPacket = identity
+            lastPacket = "Unbekannter Pakettyp \(identity)"
         case .encryptionRequired: lastPacket = "Verschlüsselungsanforderung"
         case .stopped: lastPacket = "Übertragung beendet"
         case .lostControl: lastPacket = "Steuerung übernommen"
         }
     }
 
-    mutating func observeMalformed() {
+    mutating func observeMalformed(_ data: Data? = nil, error: ClickPacketError? = nil) {
         packetCount = incremented(packetCount)
         malformedPacketCount = incremented(malformedPacketCount)
         lastPacket = "Ungültiges Click-Paket"
+        if let data, let error {
+            lastMalformedPacket = Self.packetIdentity(opcode: data.first,
+                vendorSubtype: data.first == 0xFF ? data.dropFirst().first : nil,
+                byteCount: data.count) + " · \(error.diagnosticLabel)"
+        }
     }
 
     var readyLabel: String {
@@ -112,9 +122,20 @@ struct ClickReceptionDiagnostics: Equatable {
     }
 
     var summary: String {
-        "Seit Verbindung: \(packetCount) Pakete · \(buttonPacketCount) Tastenpakete\n"
+        let current = "Seit Verbindung: \(packetCount) Pakete · \(buttonPacketCount) Tastenpakete\n"
             + "Seitenfilter: \(filteredPacketCount) · unbekannt: \(unknownPacketCount) · ungültig: \(malformedPacketCount)\n"
             + "Zuletzt: \(lastPacket)"
+        // Two fixed metadata slots survive later battery/idle packets. There
+        // is no payload history, identifier, authentication challenge or token.
+        let details = [lastUnknownPacket.map { "Letzter unbekannter Typ: \($0)" },
+                       lastMalformedPacket.map { "Letzter Paketfehler: \($0)" }].compactMap { $0 }
+        return ([current] + details).joined(separator: "\n")
+    }
+
+    private static func packetIdentity(opcode: UInt8?, vendorSubtype: UInt8?, byteCount: Int) -> String {
+        let type = opcode.map { String(format: "0x%02X", $0) } ?? "Typ fehlt"
+        let subtype = vendorSubtype.map { String(format: "/0x%02X", $0) } ?? ""
+        return "\(type)\(subtype) · \(byteCount) Byte"
     }
 }
 

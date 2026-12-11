@@ -131,6 +131,16 @@ enum ClickBridgeCoreSelfTest {
             try ClickPacketDecoder.decode(ClickGATT.initialize + Data([1]))
         }
 
+        // Upstream TrainerHUD 450c17a corrected FF05-as-stop. These exact
+        // frames previously sent BikeXercise into attention until reconnect.
+        for bytes: [UInt8] in [[0xFF, 0x05, 0x00, 0xEA, 0x05],
+                               [0xFF, 0x05, 0x00, 0xFA, 0x05]] {
+            clickExpect(try ClickPacketDecoder.decode(Data(bytes)) == .unknown(0xFF, Data(bytes.dropFirst())),
+                        "vendor heartbeat cannot be interpreted as a terminal stop")
+        }
+        clickExpect(try ClickPacketDecoder.decode(Data([0xFE])) == .lostControl,
+                    "actual control-loss opcode retains its terminal meaning")
+
         for percent in [0, 50, 100] {
             clickExpect(
                 try ClickPacketDecoder.decode(Data([0x19, 0x10, UInt8(percent)])) == .battery(percent),

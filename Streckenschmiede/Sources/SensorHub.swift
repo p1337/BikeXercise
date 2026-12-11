@@ -68,6 +68,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var trainerStopGate = TrainerStopGate()
     @Published private(set) var trainerQuarantinedIDs: Set<UUID> = []
     @Published private(set) var trainerRecovery = TrainerRecoveryGate()
+    @Published private(set) var trainerProtocolDiagnostics: [String] = []
+    private var trainerProtocolSequence = 0
     @Published private(set) var workoutTrainerOwnership = WorkoutTrainerOwnership()
     @Published private(set) var roadTrainerSession: UUID?
     @Published private(set) var roadTrainerActive = false
@@ -447,6 +449,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var powerUpdatedAt: Date?
     private var temperatureUpdatedAt: Date?
     private var ftmsControlPoints: [UUID: CBCharacteristic] = [:]
+    private var ftmsStatusCharacteristics: [UUID: CBCharacteristic] = [:]
     private var ftmsIndicationGates: [UUID: FTMSIndicationGate] = [:]
 
     private func readyFTMSControlPoint(_ id: UUID) -> CBCharacteristic? {
@@ -465,6 +468,36 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         return manager?.state == .poweredOn && connectionAllowed(id) &&
             peripherals[id] === peripheral && peripheral.state == .connected &&
             ftmsControlPoints[id] === characteristic
+    }
+
+    private func isCurrentFTMSStatusCallback(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic) -> Bool {
+        guard isCurrentConnectedPeripheral(peripheral),
+              ftmsStatusCharacteristics[peripheral.identifier] === characteristic,
+              characteristic.uuid == CBUUID(string: "2ADA"), characteristic.isNotifying,
+              characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate),
+              let service = characteristic.service, service.uuid == CBUUID(string: "1826"),
+              peripheral.services?.contains(where: { $0 === service }) == true,
+              service.characteristics?.contains(where: { $0 === characteristic }) == true else { return false }
+        return true
+    }
+
+    private func recordTrainerProtocol(_ message: String) {
+        trainerProtocolSequence = min(9_999, trainerProtocolSequence + 1)
+        let entry = "#\(trainerProtocolSequence) " + String(message.prefix(180))
+        trainerProtocolDiagnostics = Array((trainerProtocolDiagnostics + [entry]).suffix(12))
+    }
+
+    private func receiveTrainerStatus(_ data: Data, peripheral: CBPeripheral, characteristic: CBCharacteristic) {
+        guard trainerDeviceID == peripheral.identifier,
+              isCurrentFTMSStatusCallback(peripheral, characteristic) else { return }
+        // Only standard status opcode/parameter metadata; no device identifiers or payload history.
+        let code = data.prefix(2).map { String(format: "%02X", $0) }.joined(separator: " ")
+        recordTrainerProtocol("Status [\(code)] bei \(trainerPendingCommand?.title ?? "keinem offenen Befehl")")
+        do {
+            try handleTrainerStatus(FTMSControlCodec.machineStatus(data), deviceID: peripheral.identifier)
+        } catch {
+            recordTrainerProtocol("Ungültiger FTMS-Status · \(data.count) Byte")
+        }
     }
     private var ftmsCapabilities: [UUID: FTMSTargetCapabilities] = [:]
     private var ftmsResistanceRanges: [UUID: FTMSValueRange] = [:]
@@ -650,6 +683,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if let id = trainerDeviceID { clearTrainerSelection(deviceID: id) }
         else { clearTrainerProcedure(); trainerHasControl = false; trainerIsRunning = false }
         ftmsControlPoints.removeAll()
+        ftmsStatusCharacteristics.removeAll()
         ftmsIndicationGates.removeAll()
         ftmsCapabilities.removeAll()
         ftmsResistanceRanges.removeAll()
@@ -964,7 +998,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             _ = workoutTrainerOwnership.requestTerminalStop(session: owner)
         }
         let action = trainerStopGate.requestStop(connected: trainerTransportReady, hasControl: trainerHasControl,
-            pending: trainerCommandInFlight, pendingIsStop: trainerPendingCommand == .stop)
+            pending: trainerCommandInFlight, pendingIsStop: trainerPendingCommand == .stop,
+            pendingMayGrantControl: trainerPendingCommand == .requestControl)
         if trainerStopGate.state == .waitingForPrevious {
             trainerControlStatus = "Stopp vorgemerkt – laufender Befehl muss zuerst bestätigt werden; bei Gefahr manuell anhalten"
         }
@@ -1428,6 +1463,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         publishDevices()
         status = "\(displayName(for: peripheral)) verbunden"
         prepareConnectedClickDiscovery(peripheral, newConnection: true)
+        ftmsStatusCharacteristics.removeValue(forKey: peripheral.identifier)
         peripheral.discoverServices(Self.supportedServices + Self.clickServices)
     }
 
@@ -1483,6 +1519,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         trainerQuarantinedIDs.remove(peripheral.identifier)
         records[peripheral.identifier]?.canControlFTMS = false
         ftmsControlPoints.removeValue(forKey: peripheral.identifier)
+        ftmsStatusCharacteristics.removeValue(forKey: peripheral.identifier)
         ftmsIndicationGates.removeValue(forKey: peripheral.identifier)
         ftmsCapabilities.removeValue(forKey: peripheral.identifier)
         ftmsResistanceRanges.removeValue(forKey: peripheral.identifier)
@@ -1575,6 +1612,11 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         if service.uuid == CBUUID(string: "1826") {
             guard peripherals[id] === peripheral, peripheral.state == .connected else { return }
+            let statusCandidates = (service.characteristics ?? []).filter {
+                $0.uuid == CBUUID(string: "2ADA") &&
+                    ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
+            }
+            ftmsStatusCharacteristics[id] = statusCandidates.count == 1 ? statusCandidates.first : nil
             let candidates = (service.characteristics ?? []).filter { $0.uuid == CBUUID(string: "2AD9") }
             let point = candidates.count == 1 ? candidates.first : nil
             let valid = point.flatMap { candidate in
@@ -1603,7 +1645,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             if characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
                 peripheral.setNotifyValue(true, for: characteristic)
             }
-            if characteristic.properties.contains(.read) {
+            // Status/Control Point are event/procedure channels, not initial
+            // snapshots. A vendor-exposed read can replay an old stop or ACK.
+            if uuid != "2ADA", uuid != "2AD9", characteristic.properties.contains(.read) {
                 peripheral.readValue(for: characteristic)
             }
         }
@@ -1753,13 +1797,13 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                       readyFTMSControlPoint(id) === characteristic else { return }
                 handleTrainerResponse(try FTMSControlCodec.response(data), deviceID: id)
             case "2ADA":
-                handleTrainerStatus(try FTMSControlCodec.machineStatus(data), deviceID: id)
+                receiveTrainerStatus(data, peripheral: peripheral, characteristic: characteristic)
             case ClickGATT.notify.uppercased(), ClickGATT.indicate.uppercased():
                 try handleClickPacket(data, peripheral: peripheral)
             default: break
             }
             publishDevices()
-        } catch is ClickPacketError {
+        } catch let error as ClickPacketError {
             if records[id]?.isClick == true, !isTrainer(id),
                Self.clickNotificationUUIDs.contains(characteristic.uuid.uuidString.uppercased()) {
                 // A missing release may be inside the rejected packet. Cancel held
@@ -1768,7 +1812,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 let message = "Click-Paket von \(displayName(for: peripheral)) war ungültig"
                 clickPacketRecovery.reject(deviceID: id, message: message)
                 records[id]?.clickIssue = ClickPacketRecoveryPolicy.deviceIssue
-                clickReceptionDiagnostics[id, default: ClickReceptionDiagnostics()].observeMalformed()
+                clickReceptionDiagnostics[id, default: ClickReceptionDiagnostics()].observeMalformed(data, error: error)
                 updateClickSnapshot(id)
                 status = message
                 publishDevices()
@@ -1803,6 +1847,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             failTrainerCommand("Trainerbefehl konnte nicht gesendet werden: \(error.localizedDescription)")
         } else {
             trainerWriteConfirmed = true
+            recordTrainerProtocol("Schreibbestätigung · \(trainerPendingCommand?.title ?? "Befehl")")
             if let response = trainerDeferredResponse {
                 trainerDeferredResponse = nil
                 handleTrainerResponse(response, deviceID: peripheral.identifier)
@@ -2214,6 +2259,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerDeferredResponse = nil
             trainerCommandInFlight = true
             trainerControlStatus = "\(command.title) …"
+            recordTrainerProtocol(String(format: "Senden 0x%02X · %@", command.opcode, command.title))
             let timeout = DispatchWorkItem { [weak self] in
                 guard let self, self.trainerPendingToken == token else { return }
                 self.failTrainerCommand("Keine Bestätigung vom Trainer – Befehl abgebrochen")
@@ -2240,13 +2286,19 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private func handleTrainerResponse(_ response: FTMSControlResponse, deviceID: UUID) {
         guard trainerDeviceID == deviceID, let command = trainerPendingCommand else { return }
         guard response.requestOpcode == command.opcode else {
+            recordTrainerProtocol(String(format: "Antwort 0x%02X passt nicht zu 0x%02X", response.requestOpcode, command.opcode))
             trainerControlStatus = "Unerwartete FTMS-Antwort – warte auf den laufenden Befehl"
             return
         }
         guard trainerWriteConfirmed else {
             trainerDeferredResponse = response
+            recordTrainerProtocol(String(format: "Antwort 0x%02X vor Schreibbestätigung · Ergebnis 0x%02X", response.requestOpcode, response.result.rawValue))
             return
         }
+        recordTrainerProtocol(String(format: "Antwort 0x%02X · Ergebnis 0x%02X", response.requestOpcode, response.result.rawValue))
+        let terminalRequested = trainerStopGate.state == .waitingForPrevious ||
+            trainerStopGate.state == .waitingForStop || trainerStopGate.state == .manualRequired ||
+            workoutTrainerOwnership.terminalRequested
         let completedToken = trainerPendingToken
         let ownedTarget = trainerPendingToken.map {
             workoutTrainerOwnership.complete(trainer: deviceID, token: $0, succeeded: response.result == .success)
@@ -2291,6 +2343,15 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerControlStatus = response.result.message
             return
         }
+        if terminalRequested && command != .stop {
+            // A successful Request Control may be needed only to finish the queued
+            // stop. A late start/target ACK must not reactivate or publish load.
+            if command == .requestControl { trainerHasControl = true }
+            publishConfirmedTrainerTargets(.init())
+            trainerIsRunning = false
+            recordTrainerProtocol("Antwort nur zum Beenden übernommen · kein Wiederanlauf")
+            return
+        }
         // Preserve the mode/session-specific ACK provenance from the concurrent fix.
         publishConfirmedTrainerTargets(.accepting(command))
         switch command {
@@ -2323,35 +2384,40 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         // A notification must not erase the manual-stop warning or authorize a new session.
         guard trainerStopGate.state != .manualRequired else { return }
         if FTMSStatusSafetyPolicy.invalidatesPending(trainerPendingCommand, on: trainerStatus) {
-            failTrainerCommand("Trainer meldet Stopp, Pause oder Reset während eines laufenden Befehls")
+            failTrainerCommand("Trainer meldet \(trainerStatus) bei \(trainerPendingCommand?.title ?? "laufendem Befehl")")
             trainerIsRunning = false
             return
-        }
-        if let session = roadTrainerSession {
-            switch trainerStatus {
-            case .reset, .stopped, .paused, .safetyStop:
-                stopRoadTrainerControl(session: session, reason: "Trainer wurde angehalten – Kopplung beendet")
-            default: break
-            }
         }
         switch trainerStatus {
         case .reset:
             loseTrainerControl("Trainer wurde zurückgesetzt – Steuerung erneut anfordern")
             trainerIsRunning = false
-        case .stopped:
+        case .stopped, .paused:
+            let ownTerminalProcedure = trainerPendingCommand == .stop || trainerPendingCommand == .pause
+            let needsTerminalDrain = trainerPendingCommand != nil || trainerIsRunning ||
+                workoutTrainerOwnership.session != nil || roadTrainer != nil
             trainerAuthorizationGeneration = UUID()
             publishConfirmedTrainerTargets(.init())
             trainerIsRunning = false
-            trainerControlStatus = "Trainer wurde am Gerät gestoppt"
-        case .paused:
-            trainerAuthorizationGeneration = UUID()
-            publishConfirmedTrainerTargets(.init())
-            trainerIsRunning = false
-            trainerControlStatus = "Trainer wurde am Gerät pausiert"
+            let reason = trainerStatus == .paused ? "Trainer meldet Pause" : "Trainer meldet Stopp"
+            if !ownTerminalProcedure, needsTerminalDrain, trainerStopGate.state != .confirmed {
+                // Preserve the actual in-flight token. Drain its matching response,
+                // then send a serialized stop; do not turn an ordinary status into
+                // a transport failure or allow its late ACK to start the ride again.
+                if let session = roadTrainerSession { stopRoadTrainerControl(session: session, reason: reason) }
+                else { emergencyStopTrainer() }
+                recordTrainerProtocol(reason + " · laufende Prozedur wird beendet")
+            } else if trainerStopGate.state != .waitingForPrevious && trainerStopGate.state != .waitingForStop {
+                trainerControlStatus = reason
+            }
         case .safetyStop:
             loseTrainerControl("Sicherheitsstopp am Trainer")
             trainerIsRunning = false
         case .started:
+            guard trainerStopGate.permitsOrdinaryCommands, !workoutTrainerOwnership.terminalRequested else {
+                recordTrainerProtocol("Startstatus während beendeter Sitzung · keine neue Kopplung")
+                return
+            }
             if !trainerIsRunning { trainerAuthorizationGeneration = UUID() }
             trainerIsRunning = true
             trainerControlStatus = "Trainer wurde am Gerät gestartet"
@@ -2376,6 +2442,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func failTrainerCommand(_ message: String) {
+        recordTrainerProtocol("Abbruch · " + message)
         publishConfirmedTrainerTargets(.init())
         trainerAuthorizationGeneration = UUID()
         if roadTrainer != nil {

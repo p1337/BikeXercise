@@ -1,5 +1,9 @@
 # BikeXercise – offene Geräte- und Freigabeabnahmen
 
+## Erneuter Fehlerbericht nach Bereitstellung von Build 446
+
+BX-001, BX-027/T01/T02/T04 und BX-006 bleiben fehlgeschlagen/offen. Linker Click laut Robert kurz nutzbar, nach Kartenstart wieder ohne Funktion; die neue Empfangsdiagnose zeigt links eingehende Pakete, aber 0 erkannte Tastenpakete und 0 Seitenfilter. Rechts werden Tasten erkannt. D100 als aktiver Trainer mit Modell 355194 und echten Messwerten sichtbar; FTMS-Steuerung endet jetzt bei „Stopp, Pause oder Reset während eines laufenden Befehls“ und unbestätigtem Stopp. Exakte installierte Buildnummer nicht im Screenshot, die Diagnose entspricht dem eingeführten 446-Pfad. Keine neue Modell-/Geräteannahme und keine Teilabnahme aus der kurzzeitigen linken Reaktion. Gezielte Folgekorrektur im bestehenden P0-Auftrag lokal geprüft: 516 Assertions am tatsächlichen SensorHub-Adapter, 133 Click-Empfangsprüfungen, 463 Modell-/Rampenprüfungen und FTMS-Kernregressionen bestanden. Normaler Start, terminales Beenden ohne Wiederanlauf, aktuelle Statusobjekte und Click-FF05-Lebenszeichen abgedeckt. Der nächste Prüfbuild wird erst nach nativer Signatur-/Paketprüfung und verifizierter Veröffentlichung benannt. Alle bisherigen 70 offenen Checkbox-Einträge unverändert erhalten.
+
 ## Erneute Reklamation nach Bereitstellung von Build 445 (11.12.2026)
 
 BX-001, BX-027/T01/T02/T04 und BX-006 bleiben fehlgeschlagen/offen: links trotz „Empfängt“ keine Taste und keine sichtbare letzte Eingabe; unveränderter D100 ist aktiver Trainer, reale Kartenfahrt wird aber vom Modellabgleich blockiert. Neue Screenshots enthalten keine Buildnummer. Codeprüfung und gezielte Folgekorrektur im bestehenden P0-Auftrag sind abgeschlossen und mit Build 446 veröffentlicht; der reale Erfolg am linken Click und am D100 bleibt offen. Keine bisherige Teilabnahme oder Test-ID entfernt.
