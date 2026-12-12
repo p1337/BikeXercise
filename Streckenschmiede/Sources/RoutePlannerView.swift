@@ -273,10 +273,13 @@ struct RoutePlannerView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     }
-                    Picker("Karten-Grundeinstellung", selection: $rideMapLayerRaw) {
+                    Picker("Karten-Grundeinstellung", selection: mapLayerSelection) {
                         ForEach(RideMapLayer.availableLayers) { layer in
                             Label(layer.title, systemImage: layer.systemImage).tag(layer.rawValue)
                         }
+                    }
+                    if let notice = mapLayerResolution.substitutionNotice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
                     Text("Beim Übernehmen fragt BikeXercise die sichtbare Karte ab und verlangt danach eine letzte Startbestätigung. Kartenansicht und Routingmotor bleiben getrennt.")
                         .font(.caption)
@@ -336,6 +339,15 @@ struct RoutePlannerView: View {
         } message: {
             Text(routeActivationSummary)
         }
+    }
+
+    private var mapLayerResolution: RideMapProviderResolution {
+        RideMapProviderPolicy.resolve(requestedRawValue: rideMapLayerRaw)
+    }
+
+    private var mapLayerSelection: Binding<String> {
+        Binding(get: { mapLayerResolution.effective.rawValue },
+                set: { rideMapLayerRaw = $0 })
     }
 
     private var routingProvider: RoutingProviderKind {
@@ -577,7 +589,8 @@ struct RoutePlannerView: View {
 
     private func reviewPendingRoute(on layer: RideMapLayer) {
         do {
-            try routeActivation.selectMapLayer(rawValue: layer.rawValue)
+            let provider = RideMapProviderPolicy.resolve(requestedRawValue: layer.rawValue)
+            try routeActivation.selectMapLayer(rawValue: provider.effective.rawValue)
             Task { @MainActor in
                 await Task.yield()
                 showingStartConfirmation = true
@@ -594,7 +607,8 @@ struct RoutePlannerView: View {
             guard let layer = RideMapLayer(rawValue: confirmed.mapLayerRawValue) else {
                 throw RouteActivationConfirmationError.invalidMapLayer
             }
-            rideMapLayerRaw = layer.rawValue
+            let provider = RideMapProviderPolicy.resolve(requestedRawValue: layer.rawValue)
+            rideMapLayerRaw = provider.effective.rawValue
             onSelectRoute(confirmed.plan)
             dismiss()
         } catch {
@@ -613,7 +627,8 @@ struct RoutePlannerView: View {
               let mapLayer = RideMapLayer(rawValue: mapLayerRawValue) else {
             return "Die Route wird erst nach deiner Bestätigung aktiviert."
         }
-        return "\(plan.destinationName) · \(formatDistance(plan.distanceMeters)) · \(formatDuration(plan.expectedTravelTime))\n\(plan.providerName) · \(mapLayer.title)"
+        let provider = RideMapProviderPolicy.resolve(requestedRawValue: mapLayer.rawValue)
+        return "\(plan.destinationName) · \(formatDistance(plan.distanceMeters)) · \(formatDuration(plan.expectedTravelTime))\n\(plan.providerName) · \(provider.title)"
     }
 
     private func recalculateCurrentDestination() {

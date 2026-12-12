@@ -1602,7 +1602,7 @@ struct IndoorWorldView: View {
             if showHUDPulse {
                 Text("Puls · \(IndoorHUDPolicy.pulse(sample.heartRateBpm))").font(.caption.monospacedDigit())
                 if sample.heartRateBpm != nil, let reading = sensors.currentHeartRateReading {
-                    Text("\(reading.transport == .health ? "Health" : "Bluetooth") · \(reading.sourceName)")
+                    Text("\(reading.transport.title) · \(reading.sourceName)")
                         .font(.caption2).lineLimit(1)
                 }
             }

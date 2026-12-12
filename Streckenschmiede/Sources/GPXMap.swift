@@ -73,8 +73,12 @@ struct LiveRideMap: View {
 
     // Leave room for the home indicator and, on OSM maps, the separate attribution link.
     private var mapControlsBottomPadding: CGFloat {
-        if compactControls { return selectedMapLayer.usesOSMData ? 16 : 6 }
-        return selectedMapLayer.usesOSMData ? 28 : 18
+        let base = compactControls
+            ? (selectedMapLayer.usesOSMData ? 16 : 6)
+            : (selectedMapLayer.usesOSMData ? 28 : 18)
+        let extraAttributionRows = max(0, mapProvider.attributionLinks.count - 1)
+        let replacementHeight = mapProvider.compactSubstitutionNotice == nil ? 0 : 28
+        return CGFloat(base + extraAttributionRows * 14 + replacementHeight)
     }
     private let attributionBottomPadding: CGFloat = 4
 
@@ -130,12 +134,7 @@ struct LiveRideMap: View {
             .simultaneousGesture(MagnifyGesture().onChanged { _ in
                 followsPosition = false
             })
-            .onAppear {
-                if selectedMapLayer == .openCycleMap, RideMapLayer.openCycleMapKey == nil {
-                    rideMapLayerRaw = RideMapLayer.appleStandard.rawValue
-                }
-                recenter()
-            }
+            .onAppear { recenter() }
     }
 
     private var observedPreferences: some View {
@@ -157,15 +156,24 @@ struct LiveRideMap: View {
     }
 
     @ViewBuilder private var mapAttribution: some View {
-        if selectedMapLayer.usesOSMData, let url = URL(string: selectedMapLayer.attributionURL) {
-            Link(destination: url) {
-                Text(selectedMapLayer.attribution)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.78), in: Capsule())
+        if !mapProvider.attributionLinks.isEmpty || mapProvider.compactSubstitutionNotice != nil {
+            VStack(alignment: .trailing, spacing: 3) {
+                if let notice = mapProvider.compactSubstitutionNotice {
+                    Text(notice)
+                        .font(.system(size: 10, weight: .medium))
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(mapProvider.attributionLinks) { credit in
+                    Link(credit.title, destination: credit.url)
+                        .font(.system(size: 10, weight: .semibold))
+                }
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: 260, alignment: .trailing)
             .padding(.trailing, 4)
             .padding(.bottom, attributionBottomPadding)
         }
@@ -223,103 +231,10 @@ struct LiveRideMap: View {
         .padding(.bottom, mapControlsBottomPadding)
     }
 
-    @ViewBuilder
     private var mapSurface: some View {
-        switch selectedMapLayer {
-        case .openStreetMap:
-            RasterRideMap(
-                providerID: selectedMapLayer.rawValue,
-                tileTemplate: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-                nativeStyle: .standard,
-                coordinates: coordinates,
-                trackID: trackID,
-                plannedRoute: plannedRoute,
-                plannedRouteRevision: plannedRouteRevision,
-                savedMarkers: savedMarkers,
-                allowsRouteEditing: allowsRouteEditing,
-                currentCoordinate: currentCoordinate,
-                courseDegrees: courseDegrees,
-                cameraTarget: rasterCameraTarget,
-                cameraDocked: cameraPresentation == .docked,
-                cameraRevision: cameraRevision,
-                centerRequestRevision: centerRequestRevision,
-                speedKmh: speedKmh,
-                manualZoomRevision: manualZoomRevision,
-                manualZoomMeters: rideMapZoomMeters,
-                showsTraffic: showsTrafficOnCurrentLayer,
-                onLongPress: onLongPress,
-                onRouteLineMove: onRouteLineMove,
-                onRouteMarkerMove: onRouteMarkerMove,
-                followsPosition: $followsPosition,
-                ghostMarkers: ghostMarkers
-            )
-        case .cycleOSM:
-            RasterRideMap(
-                providerID: selectedMapLayer.rawValue,
-                tileTemplate: "https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
-                nativeStyle: .standard,
-                coordinates: coordinates,
-                trackID: trackID,
-                plannedRoute: plannedRoute,
-                plannedRouteRevision: plannedRouteRevision,
-                savedMarkers: savedMarkers,
-                allowsRouteEditing: allowsRouteEditing,
-                currentCoordinate: currentCoordinate,
-                courseDegrees: courseDegrees,
-                cameraTarget: rasterCameraTarget,
-                cameraDocked: cameraPresentation == .docked,
-                cameraRevision: cameraRevision,
-                centerRequestRevision: centerRequestRevision,
-                speedKmh: speedKmh,
-                manualZoomRevision: manualZoomRevision,
-                manualZoomMeters: rideMapZoomMeters,
-                showsTraffic: showsTrafficOnCurrentLayer,
-                onLongPress: onLongPress,
-                onRouteLineMove: onRouteLineMove,
-                onRouteMarkerMove: onRouteMarkerMove,
-                followsPosition: $followsPosition,
-                ghostMarkers: ghostMarkers
-            )
-        case .openCycleMap:
-            if let openCycleMapKey = RideMapLayer.openCycleMapKey {
-                RasterRideMap(
-                    providerID: selectedMapLayer.rawValue,
-                    tileTemplate: "https://tile.thunderforest.com/cycle/{z}/{x}/{y}.png?apikey=\(openCycleMapKey)",
-                    nativeStyle: .standard,
-                    coordinates: coordinates,
-                    trackID: trackID,
-                    plannedRoute: plannedRoute,
-                    plannedRouteRevision: plannedRouteRevision,
-                    savedMarkers: savedMarkers,
-                    allowsRouteEditing: allowsRouteEditing,
-                    currentCoordinate: currentCoordinate,
-                    courseDegrees: courseDegrees,
-                    cameraTarget: rasterCameraTarget,
-                    cameraDocked: cameraPresentation == .docked,
-                    cameraRevision: cameraRevision,
-                    centerRequestRevision: centerRequestRevision,
-                    speedKmh: speedKmh,
-                manualZoomRevision: manualZoomRevision,
-                manualZoomMeters: rideMapZoomMeters,
-                    showsTraffic: showsTrafficOnCurrentLayer,
-                    onLongPress: onLongPress,
-                    onRouteLineMove: onRouteLineMove,
-                    onRouteMarkerMove: onRouteMarkerMove,
-                    followsPosition: $followsPosition,
-                ghostMarkers: ghostMarkers
-                )
-            } else {
-                appleMap
-            }
-        default:
-            appleMap
-        }
-    }
-
-    private var appleMap: some View {
         RasterRideMap(
-            providerID: selectedMapLayer.rawValue,
-            tileTemplate: nil,
+            providerID: mapProvider.effective.rawValue,
+            tileTemplate: mapProvider.tileTemplate,
             nativeStyle: nativeMapStyle,
             coordinates: coordinates,
             trackID: trackID,
@@ -334,14 +249,14 @@ struct LiveRideMap: View {
             cameraRevision: cameraRevision,
             centerRequestRevision: centerRequestRevision,
             speedKmh: speedKmh,
-                manualZoomRevision: manualZoomRevision,
-                manualZoomMeters: rideMapZoomMeters,
+            manualZoomRevision: manualZoomRevision,
+            manualZoomMeters: rideMapZoomMeters,
             showsTraffic: showsTrafficOnCurrentLayer,
             onLongPress: onLongPress,
             onRouteLineMove: onRouteLineMove,
             onRouteMarkerMove: onRouteMarkerMove,
             followsPosition: $followsPosition,
-                ghostMarkers: ghostMarkers
+            ghostMarkers: ghostMarkers
         )
     }
 
@@ -353,9 +268,11 @@ struct LiveRideMap: View {
         }
     }
 
-    private var selectedMapLayer: RideMapLayer {
-        RideMapLayer(rawValue: rideMapLayerRaw) ?? .appleStandard
+    private var mapProvider: RideMapProviderResolution {
+        RideMapProviderPolicy.resolve(requestedRawValue: rideMapLayerRaw)
     }
+
+    private var selectedMapLayer: RideMapLayer { mapProvider.effective }
 
     private var showsTrafficOnCurrentLayer: Bool {
         rideMapTrafficEnabled && !selectedMapLayer.usesOSMData
@@ -556,72 +473,6 @@ struct LiveRideMap: View {
             latitude: resultLatitude * 180 / .pi,
             longitude: resultLongitude * 180 / .pi
         )
-    }
-}
-
-enum RideMapLayer: String, CaseIterable, Identifiable {
-    case appleStandard
-    case appleSatellite
-    case appleHybrid
-    case openStreetMap
-    case cycleOSM
-    case openCycleMap
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .appleStandard: "Apple Karte"
-        case .appleSatellite: "Apple Satellit"
-        case .appleHybrid: "Apple Hybrid"
-        case .openStreetMap: "OpenStreetMap"
-        case .cycleOSM: "OSM Fahrrad · CyclOSM"
-        case .openCycleMap: "OpenCycleMap"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .appleStandard: "map"
-        case .appleSatellite: "globe.americas.fill"
-        case .appleHybrid: "square.2.layers.3d"
-        case .openStreetMap: "signpost.right.and.left"
-        case .cycleOSM, .openCycleMap: "bicycle"
-        }
-    }
-
-    var usesOSMData: Bool {
-        self == .openStreetMap || self == .cycleOSM || self == .openCycleMap
-    }
-
-    var attribution: String {
-        switch self {
-        case .openStreetMap: "© OpenStreetMap contributors"
-        case .cycleOSM: "CyclOSM · © OpenStreetMap contributors"
-        case .openCycleMap: "Maps © Thunderforest · Data © OpenStreetMap contributors"
-        default: ""
-        }
-    }
-
-    var attributionURL: String {
-        switch self {
-        case .cycleOSM: "https://www.cyclosm.org/"
-        case .openCycleMap: "https://www.thunderforest.com/terms/"
-        default: "https://www.openstreetmap.org/copyright"
-        }
-    }
-
-    static var openCycleMapKey: String? {
-        guard let key = Bundle.main.object(forInfoDictionaryKey: "THUNDERFOREST_API_KEY") as? String,
-              key.count == 32,
-              key.allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
-        return key
-    }
-
-    static var availableLayers: [RideMapLayer] {
-        allCases.filter { layer in
-            layer != .openCycleMap || openCycleMapKey != nil
-        }
     }
 }
 

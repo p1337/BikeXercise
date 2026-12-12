@@ -33,10 +33,12 @@ enum LibraryRouteVariantSelfTest {
             point(Double($0), max(0, 100 - abs(Double($0) - 1000) * 0.2))
         })!
         expect(!LibraryRouteVariantMatcher.matches(original, wide), "similar endpoints alone cannot match a long different section")
-        let square = (0..<50).map { point(Double($0 * 20), 0) } +
-            (0..<50).map { point(1000, Double($0 * 20)) } +
-            (0..<50).map { point(Double(1000 - $0 * 20), 1000) } +
-            (0...50).map { point(0, Double(1000 - $0 * 20)) }
+        var square: [LibraryRouteCoordinate] = []
+        square.reserveCapacity(201)
+        for index in 0..<50 { square.append(point(Double(index * 20), 0)) }
+        for index in 0..<50 { square.append(point(1000, Double(index * 20))) }
+        for index in 0..<50 { square.append(point(Double(1000 - index * 20), 1000)) }
+        for index in 0...50 { square.append(point(0, Double(1000 - index * 20))) }
         let clockwise = LibraryRouteVariantMatcher.shape(square)!
         let anticlockwise = LibraryRouteVariantMatcher.shape(Array(square.reversed()))!
         expect(!LibraryRouteVariantMatcher.matches(clockwise, anticlockwise), "closed loops retain direction despite identical endpoints")

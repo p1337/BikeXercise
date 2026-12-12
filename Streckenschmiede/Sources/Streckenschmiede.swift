@@ -16,6 +16,7 @@ struct StreckenschmiedeApp: App {
         // Empty Store configuration is a no-op. A configured build listens for
         // verified Store updates before its first training entry is rendered.
         ProAccessStore.shared.useStoreProvider(StoreKitProAccessStore.shared)
+        WatchHeartRateMonitor.shared.start()
     }
 
     var body: some Scene {
@@ -4041,10 +4042,6 @@ struct SettingsView: View {
                 rawValue: rideCockpitTextSizeRaw,
                 fieldCount: rideCockpitFieldCount
             ).rawValue
-            if RideMapLayer(rawValue: rideMapLayerRaw) == .openCycleMap,
-               RideMapLayer.openCycleMapKey == nil {
-                rideMapLayerRaw = RideMapLayer.appleStandard.rawValue
-            }
         }
          .onChange(of: rideCockpitFieldCount) { _, _ in
             // Preserve the explicitly chosen font size when changing field count.
@@ -4209,13 +4206,25 @@ struct SettingsView: View {
         .navigationTitle("Cockpit")
     }
 
+    private var mapLayerResolution: RideMapProviderResolution {
+        RideMapProviderPolicy.resolve(requestedRawValue: rideMapLayerRaw)
+    }
+
+    private var mapLayerSelection: Binding<String> {
+        Binding(get: { mapLayerResolution.effective.rawValue },
+                set: { rideMapLayerRaw = $0 })
+    }
+
     private var mapAndNavigationSettings: some View {
         Form {
             Section("Kartendarstellung") {
-                Picker("Standardkarte", selection: $rideMapLayerRaw) {
+                Picker("Standardkarte", selection: mapLayerSelection) {
                     ForEach(RideMapLayer.availableLayers) { layer in
                         Label(layer.title, systemImage: layer.systemImage).tag(layer.rawValue)
                     }
+                }
+                if let notice = mapLayerResolution.substitutionNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Diese Karte erscheint standardmäßig im Fahrtcockpit. Beim Übernehmen einer neuen Route fragt die App nochmals nach der sichtbaren Karte.")
                     .font(.caption)

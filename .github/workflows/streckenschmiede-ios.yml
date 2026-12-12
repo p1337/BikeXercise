@@ -73,6 +73,9 @@ jobs:
       - name: Compile native app without optional HealthKit integration
         run: |
           xcrun --sdk iphoneos swiftc -emit-sil -whole-module-optimization -parse-as-library -swift-version 5 -module-name BikeXercise -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Streckenschmiede/Sources/*.swift -o /dev/null
+      - name: Compile native Watch pulse sources without signing
+        run: |
+          xcrun --sdk watchos swiftc -emit-sil -whole-module-optimization -parse-as-library -swift-version 5 -module-name BikeXerciseWatch -target arm64_32-apple-watchos10.0 -sdk "$(xcrun --sdk watchos --show-sdk-path)" Streckenschmiede/Sources/VitalReading.swift Streckenschmiede/Sources/WatchHeartRateProtocol.swift Streckenschmiede/Sources/WatchHeartRatePolicy.swift Streckenschmiede/Watch/Sources/*.swift -o /dev/null
       - name: Test actual SensorHub FTMS initialization and command sequences
         run: python3 Streckenschmiede/scripts/test_sensor_hub_ftms.py . --swiftc "$(xcrun --find swiftc)"
       - name: Test durable original-trainer recovery across process restarts
@@ -89,6 +92,14 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/StoreProductConfiguration.swift Streckenschmiede/Sources/StoreEntitlementPolicy.swift Streckenschmiede/Sources/StoreAccessClock.swift Streckenschmiede/Sources/StoreAccessClockJournal.swift Streckenschmiede/Tests/StoreEntitlementPolicySelfTest.swift -o "$RUNNER_TEMP/store-entitlement-tests"
           "$RUNNER_TEMP/store-entitlement-tests"
+      - name: Test Watch pulse session identity and original measurement freshness
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/VitalReading.swift Streckenschmiede/Sources/WatchHeartRateProtocol.swift Streckenschmiede/Sources/WatchHeartRatePolicy.swift Streckenschmiede/Tests/WatchHeartRatePolicySelfTest.swift -o "$RUNNER_TEMP/watch-pulse-policy-tests"
+          "$RUNNER_TEMP/watch-pulse-policy-tests"
+      - name: Test effective map provider and visible attribution
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/RideMapProviderPolicy.swift Streckenschmiede/Tests/RideMapProviderPolicySelfTest.swift -o "$RUNNER_TEMP/ride-map-provider-tests"
+          "$RUNNER_TEMP/ride-map-provider-tests"
       - name: Test automatic GPS route preparation and stale request rejection
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorStartPreparationPolicy.swift Streckenschmiede/Sources/CurrentPositionRequestPolicy.swift Streckenschmiede/Tests/IndoorStartPreparationSelfTest.swift -o "$RUNNER_TEMP/indoor-start-tests"
@@ -523,6 +534,12 @@ jobs:
         run: python3 Streckenschmiede/scripts/generate_app_icon.py
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Build standalone Watch companion without signing or embedding
+        working-directory: Streckenschmiede/Watch
+        run: |
+          xcodegen generate
+          xcodebuild -project BikeXerciseWatch.xcodeproj -scheme BikeXerciseWatch -configuration Release -sdk watchos -destination 'generic/platform=watchOS' -derivedDataPath "$RUNNER_TEMP/watch-native" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          test -d "$RUNNER_TEMP/watch-native/Build/Products/Release-watchos/BikeXerciseWatch.app"
       - name: Generate project
         working-directory: Streckenschmiede
         run: xcodegen generate

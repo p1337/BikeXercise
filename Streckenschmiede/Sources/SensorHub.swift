@@ -43,6 +43,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var status = "Bluetooth wird gestartet"
     @Published private(set) var devices: [SensorDeviceSnapshot] = []
     let healthVitals: HealthVitalsMonitor
+    let watchPulse: WatchHeartRateMonitor
     @Published private(set) var heartRateSourceMode: HeartRateSourceMode
     @Published private var heartRateSelection: VitalReading?
     var currentHeartRateReading: VitalReading? { resolvedHeartRate(at: Date()) }
@@ -310,6 +311,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var reconnectTimer: DispatchSourceTimer?
     private var heartRateExpiryTimer: DispatchSourceTimer?
     private var healthVitalsSubscription: AnyCancellable?
+    private var watchPulseSubscription: AnyCancellable?
     private var proAccessSubscription: AnyCancellable?
     // BLE and trainer decisions are serialized on the main queue. Read the
     // current entitlement at the command boundary, never a cached menu flag.
@@ -717,12 +719,19 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     override init() {
         sourcePreferences = SensorSourcePreferenceStore.load()
         healthVitals = HealthVitalsMonitor()
+        watchPulse = WatchHeartRateMonitor.shared
         heartRateSourceMode = UserDefaults.standard.string(forKey: Self.heartRateSourceModeKey)
             .flatMap(HeartRateSourceMode.init(rawValue:)) ?? .automatic
         super.init()
         // objectWillChange fires before the monitor stores its new value.
         // Read it on the next main turn and forward non-pulse changes as well.
         healthVitalsSubscription = healthVitals.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshHeartRate()
+                self?.objectWillChange.send()
+            }
+        }
+        watchPulseSubscription = watchPulse.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 self?.refreshHeartRate()
                 self?.objectWillChange.send()
@@ -787,6 +796,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             guard let reading = currentHeartRateReading else { return .unavailable }
             if reading.transport == .health {
                 return RideMetricSource(kind: .appleHealth, deviceName: reading.sourceName)
+            }
+            if reading.transport == .watch {
+                return RideMetricSource(kind: .appleWatch, deviceName: reading.sourceName)
             }
             let deviceID = UUID(uuidString: reading.sourceID)
             return .connectedSensor(name: reading.sourceName,
@@ -3294,6 +3306,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private func resolvedHeartRate(at date: Date) -> VitalReading? {
         VitalReadingPolicy.selectHeartRate(bluetooth: freshestBluetoothHeartRate(at: date),
             health: healthVitals.liveHeartRate(at: date),
+            watch: watchPulse.liveHeartRate(at: date),
             mode: heartRateSourceMode, at: date)
     }
 

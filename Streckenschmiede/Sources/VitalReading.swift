@@ -8,12 +8,22 @@ enum VitalMetric: String, CaseIterable, Hashable {
 enum VitalTransport: String, Equatable {
     case bluetooth
     case health
+    case watch
+
+    var title: String {
+        switch self {
+        case .bluetooth: return "Bluetooth"
+        case .health: return "Apple Health"
+        case .watch: return "Apple Watch live"
+        }
+    }
 }
 
 enum HeartRateSourceMode: String, CaseIterable, Identifiable, Hashable {
     case automatic
     case bluetooth
     case health
+    case watch
 
     var id: String { rawValue }
     var title: String {
@@ -21,6 +31,7 @@ enum HeartRateSourceMode: String, CaseIterable, Identifiable, Hashable {
         case .automatic: return "Automatisch"
         case .bluetooth: return "Nur Bluetooth"
         case .health: return "Nur Apple Health"
+        case .watch: return "Nur Apple Watch live"
         }
     }
 }
@@ -97,15 +108,18 @@ enum VitalReadingPolicy {
     }
 
     /// Explicit transport modes never silently select the other transport.
-    /// Automatic prefers a fresh direct BLE measurement, then fresh Health.
+    /// Automatic prefers fresh direct BLE, then the active Watch session,
+    /// then a fresh stored Health sample. Explicit modes never cross sources.
     static func selectHeartRate(bluetooth: VitalReading?, health: VitalReading?,
-                                mode: HeartRateSourceMode, at now: Date) -> VitalReading? {
+                                watch: VitalReading? = nil, mode: HeartRateSourceMode, at now: Date) -> VitalReading? {
         let ble = bluetooth?.transport == .bluetooth ? liveHeartRate(bluetooth, at: now) : nil
         let saved = health?.transport == .health ? liveHeartRate(health, at: now) : nil
+        let streamed = watch?.transport == .watch ? liveHeartRate(watch, at: now) : nil
         switch mode {
-        case .automatic: return ble ?? saved
+        case .automatic: return ble ?? streamed ?? saved
         case .bluetooth: return ble
         case .health: return saved
+        case .watch: return streamed
         }
     }
 

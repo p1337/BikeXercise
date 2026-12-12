@@ -925,7 +925,7 @@ private final class PolicyTileOverlay: MKTileOverlay {
         var request = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         request.setValue(
-            "Streckenschmiede/\(version) (+https://p1337.github.io/meshtastic-backend/)",
+            "Streckenschmiede/\(version) (+https://p1337.github.io/BikeXercise/)",
             forHTTPHeaderField: "User-Agent"
         )
         session.dataTask(with: request) { data, response, error in

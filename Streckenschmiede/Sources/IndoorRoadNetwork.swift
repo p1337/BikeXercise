@@ -320,7 +320,7 @@ enum OSMRequestPolicy {
         request.httpMethod = "POST"
         request.httpBody = Data(encoded.replacingOccurrences(of: "+", with: "%2B").utf8)
         request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue("BikeXercise-iOS/2 (https://github.com/p1337/meshtastic-backend)", forHTTPHeaderField: "User-Agent")
+        request.setValue("BikeXercise-iOS/2 (https://p1337.github.io/BikeXercise/)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.allowsCellularAccess = true
         return request

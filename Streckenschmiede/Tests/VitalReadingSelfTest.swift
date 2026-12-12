@@ -106,8 +106,8 @@ enum VitalReadingSelfTest {
         expect(VitalReadingPolicy.completeTimestampGroups([health], receivedCount: 64,
             limit: 64, oldestReturnedEndDate: nil).isEmpty,
                "unknown truncation boundary is not assumed complete")
-        expect(HeartRateSourceMode.allCases.count == 3, "all supported modes exposed")
-        expect(Set(HeartRateSourceMode.allCases.map(\.id)).count == 3, "persistent identities unique")
+        expect(HeartRateSourceMode.allCases.count == 4, "all supported modes exposed")
+        expect(Set(HeartRateSourceMode.allCases.map(\.id)).count == 4, "persistent identities unique")
         expect(HeartRateSourceMode.allCases.allSatisfy { !$0.title.isEmpty }, "picker has descriptive titles")
     }
 

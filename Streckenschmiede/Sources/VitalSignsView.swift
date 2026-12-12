@@ -21,13 +21,14 @@ struct VitalSignsView: View {
                     Text("Automatisch").tag(HeartRateSourceMode.automatic)
                     Text("Nur Bluetooth").tag(HeartRateSourceMode.bluetooth)
                     Text("Nur Apple Health").tag(HeartRateSourceMode.health)
+                    Text("Nur Apple Watch live").tag(HeartRateSourceMode.watch)
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     VStack(alignment: .leading, spacing: 5) {
                         LabeledContent("Aktueller Puls", value:
                             sensors.recordingSnapshot(at: context.date).heartRateBpm.map { "\($0) bpm" } ?? "–")
                         if let reading = sensors.currentHeartRateReading {
-                            Text("\(reading.transport == .health ? "Apple Health" : "Bluetooth") · \(reading.sourceName)")
+                            Text("\(reading.transport.title) · \(reading.sourceName)")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(reading.endDate, format: .dateTime.hour().minute().second())
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -37,11 +38,13 @@ struct VitalSignsView: View {
                         }
                     }
                 }
-                Text("Automatisch bevorzugt einen frischen Bluetooth-Puls und nutzt sonst eine frische Health-Messung. Nach fünf Sekunden ohne neue Messung wird kein aktueller Puls angezeigt oder aufgezeichnet.")
+                Text("Automatisch bevorzugt frischen Bluetooth-Puls, danach die laufende Watch-Übertragung und zuletzt eine frische Health-Messung. Nach fünf Sekunden ohne neue Messung wird kein aktueller Puls angezeigt oder aufgezeichnet.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Den bevorzugten Bluetooth-Sensor wählst du unter Messquellen → Puls.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+
+            WatchPulseStatusSection(monitor: sensors.watchPulse)
 
             Section("Apple Health") {
                 Text(health.status).font(.subheadline)
@@ -78,7 +81,7 @@ struct VitalSignsView: View {
                 DisclosureGroup("TCM-Ring oder Apple Watch einrichten") {
                     Text("TCM-Ring: In Oplayer Smart Life mit dem Ring synchronisieren. In Apple Health → Profil → Apps → Oplayer Smart Life die angebotenen Schreibkategorien für Herzfrequenz und Blutsauerstoff einschalten.")
                     Text("Danach hier die Health-Lesefreigabe erteilen. BikeXercise kann nur Messungen verwenden, die die Ring-App tatsächlich an Apple Health überträgt.")
-                    Text("Apple Watch: Verfügbare, mit dem iPhone synchronisierte Herzfrequenzmessungen erscheinen mit ihrer Health-Quelle. Diese Verbindung startet kein Training auf der Watch.")
+                    Text("Apple Watch: Synchronisierte Herzfrequenzmessungen erscheinen mit ihrer Health-Quelle. Für die direkte Übertragung die separate BikeXercise-Puls-App auf der Watch öffnen und dort „Puls übertragen“ starten. Die Health-Lesefreigabe allein startet diese Sitzung nicht.")
                     Text("Bluetooth-Pulsmesser direkt unter Sensoren verbinden. Für den TCM-Ring ist ein direkter Pulsdienst noch nicht bestätigt; seine Verbindung mit Oplayer allein reicht dafür nicht.")
                 }
                 .font(.subheadline)
