@@ -1,5 +1,7 @@
 # BikeXercise: Verbindlicher Arbeits- und Abnahmeablauf
 
+**Aktuelle Tagesanweisung 12.12.2026:** Robert hat sofortige und stündliche Weiterarbeit an allen bereits beauftragten offenen Funktionen bis heute 16:00 MEZ ausdrücklich freigegeben. Die folgenden älteren allgemeinen Takt-/Feature-/Enddatumsaussagen sind insoweit durch [TAGESPLAN_2026-12-12.md](TAGESPLAN_2026-12-12.md) präzisiert. Abnahmekriterien, Datenbestand und die gesonderten Entscheidungen zu Kosten, Verteilung und Schutzrechten bleiben erhalten.
+
 Dieser Ablauf gilt für jeden Entwicklungsauftrag und jeden stündlichen Lauf. [TODO.md](TODO.md) führt die Aufgaben, [ABNAHME_OFFEN.md](ABNAHME_OFFEN.md) führt die noch nicht bestätigten Abnahmepunkte. Ein veröffentlichter Build bedeutet **zur Prüfung bereit**, nicht **abgenommen** oder **erledigt**.
 
 ## Aufgabenaufnahme und Umsetzungstakt

@@ -1,5 +1,16 @@
 # BikeXercise – offene Geräte- und Freigabeabnahmen
 
+## Aufnahme 12.12.2026 – Free/Pro und automatische GPS-Route, noch nicht veröffentlicht
+
+Die bisher vorhandenen 72 offenen Prüf-IDs bleiben unverändert offen. Folgende fünf Prüfungen kommen hinzu; keine davon ist aus dem Aufnahmeplan als bestanden oder testbereit abzuleiten.
+
+- [ ] BX-012/T01: Free/Pro-Funktionsgrenze nach verifiziertem Release mit freiem, aktivem Trial- und berechtigtem Beta-Pro-Zustand prüfen: Free-Indoor bleibt Demo trotz verbundenem Trainer, Pro erlaubt echte Indoor-Nachfahrt/Workouts. Alle direkten Einstiege aus Hauptansicht, GPX, Bibliothek, Health und Video sowie HUD-Moduswechsel abdecken. Gesperrte Funktion abgeschwächt grün mit PRO und kurzem Hinweis; Outdoor, eigene Fahrten/Profile und Datenexport bleiben verfügbar. Build und tatsächlich geprüften Status nennen.
+- [ ] BX-012/T02: Einmalige 72 Stunden ab dokumentiertem Erststart, exakte Ablaufgrenze, Relaunch/Update, offline, Uhr zurück/vor, beschädigte/fehlende Persistenz und gesonderte kostenlose Beta prüfen. Keine Verlängerung durch Demo/Pro-Wechsel oder normales App-Update. Verifizierten Kaufstatus nicht aus lokalen Flags ableiten. Kein Kauf/automatisches Abo. Grenzen lokaler Trial-Identität offen ausweisen.
+- [ ] BX-012/T03: Traineradapter und laufende reale Fahrt bei Pro-Ablauf, Hintergrund/Vordergrund, Disconnect/Reconnect, manuellem FTMS-/Workout-Zugriff und Quellenwechsel prüfen. Kein unberechtigter neuer Start oder Wiederanlauf; Stop/Pause/Entlastung immer bedienbar, kein unsicherer Lastsprung und kein stilles Umschreiben echter Aufzeichnung als Demo. Modelltests zunächst ohne echte Last, danach konkrete Geräteprüfung nur am verifiziert veröffentlichten Build.
+- [ ] BX-032/T01: Frisch „Freie Fahrt“ öffnen: Standort automatisch anfordern, nach gültigem GPS befahrbare Startgeometrie/Route ohne zweiten Berechnungstap anzeigen; danach GPS-Taste mit gleicher Wirkung. Vorhandene Zielfahrt zum echten eingegebenen Ziel rechnen. Ohne Ziel keine erfundene Zieladresse. Fahrt/Trainer bleiben bis ausdrücklichem Start inaktiv; kein Distanzgewinn durch Straßen-Snap. iPhone, tatsächlich installierten Build und Ergebnis nennen.
+- [ ] BX-032/T02: Während GPS-/Adress-/Routenanfrage tippen, erneut GPS drücken, Modus wechseln, Ansicht verlassen und zurückkehren sowie aktive Fahrt prüfen: alte Antworten überschreiben keine neueren Felder/Route/Kamera. Verweigerte Freigabe, fehlende/alte/ungenaue Position und Timeout zeigen verständlichen Zustand und erhalten manuelle Bedienung. Bestehende GPX-/Video-Tracks nicht durch automatischen GPS-Einstieg ersetzen.
+
+
 ## Aktuell: Folgekorrektur für Bluetooth-Initialisierung und Click-Wiederverbindung
 
 **Verifizierter Prüfbuild 452 / 2.50.452:** [Code 997b5a3](https://github.com/p1337/BikeXercise/commit/997b5a35bb37f7640260b1ef1a842ecf6f3a3852), [CI und Pages](https://github.com/p1337/BikeXercise/actions/runs/48865488561), signierte IPA und tatsächliche Installationsseite sind erfolgreich geprüft. 1.584 FTMS- und 54 Click-Adapterassertions bestanden. Der Live-Download stimmt in Version, Build, Bundle-ID und SHA-256 mit den Release-Metadaten überein. Vollständiger Paketnachweis und aktuelle Schritte: [D100_TEST.md](D100_TEST.md).

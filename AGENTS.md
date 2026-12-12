@@ -2,7 +2,13 @@
 
 Gilt repositoryweit. [TODO.md](TODO.md) ist die gemeinsame Aufgaben- und Abnahmeliste.
 
-## Aktuell: Feature-Stopp (11.12.2026)
+## Aktuell: Tagesauftrag bis 16:00 MEZ (12.12.2026)
+
+Robert hat am 12.12.2026 die unmittelbare und stündliche Weiterarbeit an den noch offenen beauftragten Funktionen bis heute 16:00 Uhr deutscher Zeit ausdrücklich erneut angeordnet. Der frühere allgemeine Feature-Stopp ist für diesen Tagesauftrag aufgehoben. Zusätzlich ausdrücklich beauftragt: Free/Pro und einmalige drei Tage Pro, durchgängige Pro-Prüfung für echte Indoor-Fahrten/Trainer, abgeschwächte grüne PRO-Kennzeichnung mit kurzem Hinweis sowie automatische Standortermittlung und Routenberechnung bei Freier Fahrt und GPS-Taste. Maßgeblich sind [Tagesplan](TAGESPLAN_2026-12-12.md), aktuelle TODO und Abnahmeliste. Der direkte Chat beginnt sofort; die bestehende Entwicklungsautomation ist erneut stündlich eingeplant, keine zweite Automation.
+
+Ziel ist ein nachweisbar getesteter und veröffentlichter Stand bis 16:00 Uhr. Echte Geräteabnahmen, benötigte externe Zugänge und ausdrücklich zurückgestellte Entscheidungen dürfen nicht erfunden oder als erledigt markiert werden. Bestehende Freigaben zum regulären Upload/Build gelten weiter. Keine tatsächlichen Preise/Käufe, Kosten, App-Store-Einreichung, Verteilungs-/Zertifikatsumstellung oder vertrauliche Schutzrechtsveröffentlichung ohne die dafür gesondert notwendige Entscheidung. Software, die unabhängig davon fertiggestellt werden kann, unmittelbar bearbeiten. Der Tagesplan enthält die Dateizuständigkeiten; parallele Läufe dürfen dieselben Dateien nicht konkurrierend ändern.
+
+## Historie: Feature-Stopp und Ausnahmen (11.12.2026)
 
 **Zusätzlicher ausdrücklich beauftragter Umfang (Robert, 11.12.2026): BX-028 Pulsquellen aus Smart Ring, Apple Watch/Apple Health und Bluetooth-Pulsmessern sowie BX-029 Blutsauerstoff aus dem Ring. Diese Anschlussanforderung wird im laufenden Chat umgesetzt und regulär geprüft/veröffentlicht. Apple Health nur lesend und nach iOS-Freigabe; Herkunft und echte Messzeit erhalten, alte Werte nicht als Live-Puls verwenden. Das konkrete TCM-Ring-Protokoll ist ohne Nachweis nicht als offene Bluetooth-Schnittstelle anzunehmen. Der D100-Gerätetest bleibt offen und die bestehende Steuerung erhalten. Der übrige Feature-Stopp und bestehende Schutz-/Freigabegrenzen gelten weiter.**
 
