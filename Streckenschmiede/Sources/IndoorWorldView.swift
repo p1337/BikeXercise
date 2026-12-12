@@ -9,6 +9,7 @@ struct IndoorWorldView: View {
     enum Mode: String { case route = "GPX-Streckenfahrt", free = "Freie Welt", video = "Real Video" }
     let mode: Mode
     @ObservedObject var sensors: SensorHub
+    @ObservedObject private var proAccess = ProAccessStore.shared
     @Environment(\.scenePhase) private var scenePhase
     var initialRouteURL: URL? = nil
     var initialRouteSnapshot: SelectedRideReplaySnapshot? = nil
@@ -56,6 +57,10 @@ struct IndoorWorldView: View {
     @State private var selectedStart: MKLocalSearchCompletion?
     @State private var selectedEnd: MKLocalSearchCompletion?
     @StateObject private var positionPicker = CurrentPositionPicker()
+    @State private var startPreparation = IndoorStartPreparationPolicy()
+    @State private var startPreparationTask: Task<Void, Never>?
+    @State private var startPreparationTimeout: Task<Void, Never>?
+    @State private var freeStartAwaitingRoad: IndoorStartPreparationPolicy.Ticket?
     @State private var selectedStartCoordinate: CLLocationCoordinate2D?
     @State private var selectedEndCoordinate: CLLocationCoordinate2D?
     private let currentPositionLabel = "Aktuelle Position"
@@ -155,7 +160,8 @@ struct IndoorWorldView: View {
     @AppStorage("rideRoutingProfile") private var localRoutingProfile = BicycleRoutingProfile.preferCycleways.rawValue
     @State private var selectedRoad: [CLLocationCoordinate2D] = []
     @State private var running = false
-    @State private var demo = false
+    @State private var demo = true
+    @State private var showingProHint = false
     @AppStorage("indoorDemoWatts") private var demoWatts = 150.0
     @AppStorage("indoorHUDDistance") private var showHUDDistance = true
     @AppStorage("indoorHUDPower") private var showHUDPower = true
@@ -494,7 +500,21 @@ struct IndoorWorldView: View {
                         ForEach(VisualMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.menu)
                 }
-                Toggle("Demomodus (ohne Trainer)", isOn: $demo)
+                HStack {
+                    Text("Indoor-Fahrt")
+                    Spacer()
+                    ProFeatureBadge(feature: indoorProFeature)
+                }
+                Toggle("Demomodus (ohne Trainer)", isOn: Binding(
+                    get: { demo }, set: { requestIndoorDemo($0) }
+                ))
+                if !proAccess.hasPro {
+                    Text("Free · Indoor-Demo aktiv. Echte Sensorfahrt und Trainersteuerung sind Pro-Funktionen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if trainerConnectedForRide {
+                    Text("Trainer verbunden · Demo aus")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if demo {
                     HStack {
                         Button { changeRidePower(by: -25) } label: { Image(systemName: "minus.circle").font(.title2) }
@@ -558,7 +578,14 @@ struct IndoorWorldView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Button {
+                    let requestedRealRide = !demo
+                    reconcileIndoorAccess()
+                    if requestedRealRide && demo {
+                        showingProHint = true
+                        return
+                    }
                     addressFocus = nil
+                    cancelStartPreparation()
                     if mode == .free {
                         cancelRoadElevationTask()
                         selectRoadElevationProvider(restart: true)
@@ -575,12 +602,7 @@ struct IndoorWorldView: View {
                     currentPowerWatts = sensors.recordingSnapshot(at: Date()).powerWatts.map(Double.init)
                     // A late first BLE packet must not turn a deliberately
                     // selected sensor ride into a permanent demo session.
-                    if !demo {
-                        trainingDistanceOrigin = accumulated
-                        trainingLastTick = ProcessInfo.processInfo.systemUptime
-                        libraryTraining.begin(routeID: activeLibraryRouteID ?? recordedVideo.map { "local-" + $0.entry.rideID.uuidString },
-                            title: mode.rawValue, mode: mode == .video ? "Video" : "Indoor")
-                    }
+                    if !demo { beginRealLibraryTrainingIfNeeded() }
                     running = true
                     fullscreen = true
                     if !demo {
@@ -623,7 +645,13 @@ struct IndoorWorldView: View {
             player?.currentItem?.cancelPendingSeeks()
             player?.pause()
             finishLibraryTraining()
-        }) { fullscreenRide }
+        }) {
+            fullscreenRide.popover(isPresented: $showingProHint) { indoorProHint }
+        }
+        .popover(isPresented: Binding(
+            get: { showingProHint && !fullscreen },
+            set: { showingProHint = $0 }
+        )) { indoorProHint }
         .fileImporter(isPresented: $importer, allowedContentTypes: [.xml, .data]) { result in
             do {
                 let url = try result.get()
@@ -647,6 +675,7 @@ struct IndoorWorldView: View {
             } catch { message = error.localizedDescription }
         }
         .onAppear {
+            reconcileIndoorAccess()
             if !fullscreen, !running { refreshRideProfileMass() }
             if !initialRouteLoaded, let snapshot = initialRouteSnapshot {
                 initialRouteLoaded = true
@@ -657,6 +686,7 @@ struct IndoorWorldView: View {
                 do { try loadIndoorRoute(initialRouteURL) }
                 catch { message = error.localizedDescription; routeError = true }
             }
+            prepareAutomaticFreeStart()
         }
         .task {
             if let recordedVideo, player == nil && !routing {
@@ -680,13 +710,16 @@ struct IndoorWorldView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else {
+                if phase == .background { cancelStartPreparation() }
                 endRoadTrainerControl("App nicht im Vordergrund")
                 cancelRoadElevationTask()
                 cancelGearInputs()
                 return
             }
+            reconcileIndoorAccess()
             // A scene transition resets presentation, never the active ride.
             if !fullscreen, !running { refreshRideProfileMass() }
+            prepareAutomaticFreeStart()
             lastTickUptime = ProcessInfo.processInfo.systemUptime
             if fullscreen, mode != .video {
                 cameraHeading = nil
@@ -703,6 +736,7 @@ struct IndoorWorldView: View {
         }
         .onReceive(sensors.indoorClickInvalidations) { _ in cancelGearInputs() }
         .onChange(of: sensors.trainerDeviceID) { previous, current in
+            reconcileIndoorAccess()
             // The explicit start action may already have read the initial
             // selection before SwiftUI delivers this callback. Do not stop
             // the very session that the hub has just accepted for that ID.
@@ -718,11 +752,14 @@ struct IndoorWorldView: View {
             cancelGearInputs()
         }
         .onChange(of: sensors.trainerTransportReady) { wasReady, isReady in
+            reconcileIndoorAccess()
             if wasReady, !isReady {
                 endRoadTrainerControl("Trainerverbindung unterbrochen")
                 cancelGearInputs()
             }
         }
+        .onChange(of: trainerConnectedForRide) { _, _ in reconcileIndoorAccess() }
+        .onChange(of: proAccess.state) { _, _ in reconcileIndoorAccess() }
         .onChange(of: sensors.roadTrainerSession) { _, session in
             if roadTrainerSession != nil && session != roadTrainerSession {
                 roadTrainerSession = nil
@@ -749,7 +786,7 @@ struct IndoorWorldView: View {
             if let p = riderPosition ?? current { updateCamera(p); requestPanorama(p) }
         }
         .onDisappear {
-            positionPicker.cancel()
+            cancelStartPreparation()
             routeQueryDebounce?.cancel()
             if !fullscreen {
                 endRoadTrainerControl("Fahrt verlassen")
@@ -762,12 +799,71 @@ struct IndoorWorldView: View {
             }
         }
     }
+
+    private var indoorProFeature: ProFeature {
+        mode == .video ? .realVideo : (mode == .route ? .routeReplay : .indoorTraining)
+    }
+
+    private var trainerConnectedForRide: Bool {
+        guard let id = sensors.trainerDeviceID else { return false }
+        return sensors.devices.contains { $0.id == id && $0.isConnected }
+    }
+
+    private var indoorProHint: some View {
+        Text("Diese Funktion ist nur für Pro.")
+            .font(.callout).padding()
+            .presentationCompactAdaptation(.popover)
+    }
+
+    private func requestIndoorDemo(_ requestedDemo: Bool) {
+        let state = proAccess.refresh()
+        if !requestedDemo && !state.hasPro { showingProHint = true }
+        let resolved = ProAccessPolicy.usesIndoorDemo(requestedDemo: requestedDemo,
+            state: state, trainerConnected: trainerConnectedForRide)
+        applyIndoorDemo(resolved)
+    }
+
+    private func reconcileIndoorAccess() {
+        let state = proAccess.refresh()
+        let resolved = ProAccessPolicy.usesIndoorDemo(requestedDemo: demo,
+            state: state, trainerConnected: trainerConnectedForRide)
+        if resolved && !demo {
+            showingProHint = true
+            message = "Pro-Zugang beendet. Echte Fahrt angehalten; Indoor-Demo bleibt verfügbar."
+        }
+        applyIndoorDemo(resolved)
+    }
+
+    private func applyIndoorDemo(_ value: Bool) {
+        guard value != demo else { return }
+        // A mode change ends the preceding real recording before changing its
+        // meaning. It never silently relabels measured history as a demo.
+        endRoadTrainerControl("Fahrtmodus gewechselt")
+        cancelGearInputs()
+        finishLibraryTraining()
+        running = false
+        player?.pause()
+        powerPhysics.reset()
+        currentPowerWatts = nil
+        lastPowerSample = .distantPast
+        powerHUDWatts = nil
+        demo = value
+    }
+
+    private func beginRealLibraryTrainingIfNeeded() {
+        guard !demo, proAccess.allows(indoorProFeature), libraryTraining.session == nil else { return }
+        trainingDistanceOrigin = accumulated
+        trainingLastTick = ProcessInfo.processInfo.systemUptime
+        libraryTraining.begin(routeID: activeLibraryRouteID ?? recordedVideo.map { "local-" + $0.entry.rideID.uuidString },
+            title: mode.rawValue, mode: mode == .video ? "Video" : "Indoor")
+    }
+
     private func recordLibraryTraining(now: Date) {
         guard fullscreen, libraryTraining.session != nil else { return }
         let uptime = ProcessInfo.processInfo.systemUptime
         guard uptime - trainingLastTick >= 1 else { return }
         trainingLastTick = uptime
-        if demo {
+        if demo || !proAccess.allows(indoorProFeature) {
             finishLibraryTraining()
             return
         }
@@ -1011,21 +1107,26 @@ struct IndoorWorldView: View {
         VStack(alignment: .leading, spacing: 12) {
             addressEntry(.start)
             Toggle("Zielfahrt", isOn: $guided)
-                .onChange(of: guided) { _, _ in if !routing { invalidateRoute() } }
+                .onChange(of: guided) { _, _ in
+                    if !startPreparation.ownsInput(startPreparationInput) {
+                        cancelStartPreparation(); invalidateRoute()
+                    }
+                }
             if guided { addressEntry(.end) }
             Button {
                 routeQueryDebounce?.cancel()
                 _ = splitRouteQuery(query)
                 addressFocus = nil
-                Task { await findStart() }
+                prepareStartRoute()
             } label: {
                 HStack {
-                    if routing { ProgressView().tint(.black) }
+                    if routing || freeStartAwaitingRoad != nil { ProgressView().tint(.black) }
                     else { Image(systemName: guided ? "point.topleft.down.to.point.bottomright.curvepath" : "location.magnifyingglass") }
-                    Text(routing ? "Wird berechnet …" : (guided ? "Route berechnen" : "Startpunkt suchen"))
+                    Text(routing || freeStartAwaitingRoad != nil ? "Wird berechnet …" :
+                        (guided ? "Route berechnen" : "Streckenstart vorbereiten"))
                 }.font(.headline).frame(maxWidth: .infinity, minHeight: 46)
             }.buttonStyle(RideGlassButtonStyle())
-                .disabled(routing || positionPicker.isLocating || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                .disabled(routing || freeStartAwaitingRoad != nil || positionPicker.isLocating || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                           (guided && destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }.disabled(routing)
     }
@@ -1051,10 +1152,10 @@ struct IndoorWorldView: View {
                 onSubmit: {
                     if start {
                         routeQueryDebounce?.cancel()
-                        if splitRouteQuery(query) { Task { await findStart() }; return }
+                        if splitRouteQuery(query) { prepareStartRoute(); return }
                     }
                     if start && guided { addressFocus = .end }
-                    else { addressFocus = nil; Task { await findStart() } }
+                    else { addressFocus = nil; prepareStartRoute() }
                 }
             )
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 40)
@@ -1078,9 +1179,13 @@ struct IndoorWorldView: View {
                 .accessibilityLabel(start ? "Aktuelle GPS-Position als Start übernehmen" : "Aktuelle GPS-Position als Ziel übernehmen")
             }
                 .onChange(of: text.wrappedValue) { _, value in
-                    guard !routing else { return }
+                    // A final dictation/UITextField callback can arrive while
+                    // routing is disabled. Only our exact input snapshot may
+                    // bypass invalidation; genuine edits cancel the old work.
+                    if startPreparation.ownsInput(startPreparationInput) { return }
                     let coordinate = start ? selectedStartCoordinate : selectedEndCoordinate
                     if coordinate != nil && value == currentPositionLabel { return }
+                    cancelStartPreparation()
                     if start { selectedStartCoordinate = nil } else { selectedEndCoordinate = nil }
                     let chosen = start ? selectedStart : selectedEnd
                     if let chosen, value == IndoorAddressSearch.label(chosen) { return }
@@ -1094,7 +1199,7 @@ struct IndoorWorldView: View {
                                 do { try await Task.sleep(nanoseconds: 1_000_000_000) }
                                 catch { return }
                                 guard !Task.isCancelled, query == value, addressFocus == .start else { return }
-                                if splitRouteQuery(value) { await findStart() }
+                                if splitRouteQuery(value) { prepareStartRoute() }
                             }
                             return
                         }
@@ -1116,6 +1221,7 @@ struct IndoorWorldView: View {
                 }
                 ForEach(Array(search.results.prefix(5).enumerated()), id: \.offset) { _, suggestion in
                     Button {
+                        cancelStartPreparation()
                         invalidateRoute()
                         if start {
                             selectedStartCoordinate = nil
@@ -1146,9 +1252,61 @@ struct IndoorWorldView: View {
         }
     }
     private func pickCurrentPosition(for field: AddressField) {
+        guard mode == .free, !running, !fullscreen else { return }
+        cancelStartPreparation()
+        guard let ticket = startPreparation.begin(input: startPreparationInput,
+            freeMode: mode == .free, rideActive: running || fullscreen) else { return }
+        requestStartPosition(for: field, ticket: ticket)
+    }
+
+    private var startPreparationInput: IndoorStartPreparationPolicy.Input {
+        .init(start: query, destination: destinationQuery, guided: guided,
+            startLatitude: selectedStartCoordinate?.latitude,
+            startLongitude: selectedStartCoordinate?.longitude,
+            destinationLatitude: selectedEndCoordinate?.latitude,
+            destinationLongitude: selectedEndCoordinate?.longitude)
+    }
+
+    private func preparationIsCurrent(_ ticket: IndoorStartPreparationPolicy.Ticket) -> Bool {
+        mode == .free && startPreparation.accepts(ticket, input: startPreparationInput,
+                                                 rideActive: running || fullscreen)
+    }
+
+    private func prepareAutomaticFreeStart() {
+        guard scenePhase != .background else { return }
+        let hasRoute = !points.isEmpty || freeCoordinate != nil || routeReady ||
+            initialRouteURL != nil || initialRouteSnapshot != nil || recordedVideo != nil
+        guard let ticket = startPreparation.beginAutomatic(input: startPreparationInput,
+            freeMode: mode == .free, hasRoute: hasRoute, rideActive: running || fullscreen) else { return }
+        requestStartPosition(for: .start, ticket: ticket)
+    }
+
+    private func cancelStartPreparation() {
+        startPreparation.cancel()
+        startPreparationTask?.cancel(); startPreparationTask = nil
+        startPreparationTimeout?.cancel(); startPreparationTimeout = nil
+        freeStartAwaitingRoad = nil
+        positionPicker.cancel()
+        if mode == .free { routing = false }
+    }
+
+    private func finishStartPreparation(_ ticket: IndoorStartPreparationPolicy.Ticket) {
+        guard preparationIsCurrent(ticket) else { return }
+        startPreparation.finish(ticket)
+        startPreparationTask = nil
+        startPreparationTimeout?.cancel(); startPreparationTimeout = nil
+        freeStartAwaitingRoad = nil
+        routing = false
+    }
+
+    private func requestStartPosition(for field: AddressField,
+                                      ticket: IndoorStartPreparationPolicy.Ticket) {
         routeQueryDebounce?.cancel()
         addressFocus = nil
+        routeError = false
+        message = "Aktuelle GPS-Position wird gesucht …"
         positionPicker.request { result in
+            guard preparationIsCurrent(ticket) else { return }
             switch result {
             case .success(let coordinate):
                 invalidateRoute()
@@ -1163,10 +1321,50 @@ struct IndoorWorldView: View {
                     destinationQuery = currentPositionLabel
                     endSearch.clear()
                 }
+                // Updating the selected coordinate intentionally changes the
+                // editor snapshot. Start a new owner for its route calculation.
+                if startPreparationInput.canCalculate { prepareStartRoute() }
+                else {
+                    cancelStartPreparation()
+                    message = field == .start
+                        ? "Standort gesetzt. Gib das Ziel ein."
+                        : "Standort als Ziel gesetzt. Gib den Start ein."
+                }
             case .failure(let error):
+                finishStartPreparation(ticket)
                 routeError = true
                 message = error.localizedDescription
             }
+        }
+    }
+
+    private func prepareStartRoute() {
+        guard mode == .free, !running, !fullscreen,
+              startPreparationInput.canCalculate else { return }
+        cancelStartPreparation()
+        guard let ticket = startPreparation.begin(input: startPreparationInput,
+            freeMode: true, rideActive: false) else { return }
+        let startCoordinate = selectedStartCoordinate
+        let endCoordinate = selectedEndCoordinate
+        let startCompletion = selectedStart
+        let endCompletion = selectedEnd
+        invalidateRoute()
+        routing = true
+        message = "Streckenstart wird vorbereitet …"
+        startPreparationTimeout = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+            guard preparationIsCurrent(ticket) else { return }
+            startPreparationTask?.cancel()
+            stopLocalRoadTasks()
+            finishStartPreparation(ticket)
+            routeReady = false
+            routeError = true
+            message = "Streckenstart konnte noch nicht vorbereitet werden. Bitte erneut versuchen."
+        }
+        startPreparationTask = Task { @MainActor in
+            await findStart(ticket: ticket, startCoordinate: startCoordinate,
+                            endCoordinate: endCoordinate,
+                            startCompletion: startCompletion, endCompletion: endCompletion)
         }
     }
 
@@ -1182,6 +1380,7 @@ struct IndoorWorldView: View {
     @discardableResult
     private func splitRouteQuery(_ value: String) -> Bool {
         guard let parts = routeQueryParts(value) else { return false }
+        cancelStartPreparation()
         routeQueryDebounce?.cancel()
         routeQueryDebounce = nil
         addressFocus = nil
@@ -1206,6 +1405,9 @@ struct IndoorWorldView: View {
         routeGrade = nil
         routeReady = false
         traveledRoadHistory = []
+        originalGuidedPath = []
+        originalProgressIndex = 0
+        detourHistory = []
         points = []
         flightRoute = nil
         freeCoordinate = nil
@@ -1218,7 +1420,7 @@ struct IndoorWorldView: View {
     private var routePreview: some View {
         VStack(alignment: .leading, spacing: 8) {
             Map(position: $previewCamera, interactionModes: [.pan, .zoom]) {
-                if mode != .free || guided { MapPolyline(coordinates: points).stroke(.blue, lineWidth: 5) }
+                if points.count > 1 { MapPolyline(coordinates: points).stroke(.blue, lineWidth: 5) }
                 if let start = points.first ?? freeCoordinate { Marker("Start", systemImage: "circle.fill", coordinate: start).tint(.green) }
                 if let finish = activeRideDestination { Marker("Ziel", systemImage: "flag.checkered", coordinate: finish).tint(.orange) }
             }.frame(height: 245).clipShape(RoundedRectangle(cornerRadius: 16))
@@ -1248,10 +1450,10 @@ struct IndoorWorldView: View {
             }
             if demo && sample.powerWatts != nil {
                 Button("Sensordaten verwenden") {
-                    demo = false
+                    requestIndoorDemo(false)
                     lastPowerSample = .distantPast
-                    // A mixed simulated session is not recorded as genuine training.
                 }.font(.caption2).buttonStyle(.plain)
+                    .foregroundStyle(proAccess.hasPro ? Color.primary : Color.green.opacity(0.55))
             }
             if showHUDGrade {
                 Text("Steigung · \(IndoorHUDPolicy.grade(routeGrade))" +
@@ -1651,7 +1853,12 @@ struct IndoorWorldView: View {
             }
             if (!covered || roadNetworkError != nil) && roadNetworkTask == nil {
                 Button {
-                    refreshRoadNetwork(at: position, allowBeforeStart: true, retry: true)
+                    if mode == .free, !guided, !fullscreen, !running, !routeReady,
+                       startPreparationInput.canCalculate {
+                        prepareStartRoute()
+                    } else {
+                        refreshRoadNetwork(at: position, allowBeforeStart: true, retry: true)
+                    }
                 } label: {
                     Label("Erneut laden", systemImage: "arrow.clockwise")
                         .frame(minHeight: 24)
@@ -1844,11 +2051,13 @@ struct IndoorWorldView: View {
                 adoptRoadNetwork(network, at: actual)
                 roadNetworkError = nil
                 roadNetworkFailures = 0
+                failUnpreparedFreeStart("Kein bestätigter befahrbarer Straßenstart im Umkreis gefunden. Wähle einen anderen Start oder versuche es erneut.")
             } catch {
                 guard !Task.isCancelled, roadNetworkGeneration == generation else { return }
                 roadNetworkFailures += 1
                 roadNetworkError = OSMDownloadFailure.reason(error)
                 refreshMinimapRoads(at: riderPosition ?? current ?? p, force: true)
+                failUnpreparedFreeStart("Straßenstart konnte nicht geladen werden: " + (roadNetworkError ?? error.localizedDescription))
             }
         }
     }
@@ -1868,7 +2077,28 @@ struct IndoorWorldView: View {
             if roadRecoveryPending {
                 if placeOnInitialRoad(at: live, allowRecovery: true) { roadRecoveryPending = false }
             } else if !placeOnInitialRoad(at: live) { tryPendingRoadTurn(at: live) }
+        } else {
+            prepareFreeStartRoadIfReady()
         }
+    }
+
+    private func prepareFreeStartRoadIfReady() {
+        guard let ticket = freeStartAwaitingRoad, preparationIsCurrent(ticket),
+              !guided, let origin = freeCoordinate,
+              placeOnInitialRoad(at: origin, allowSetup: true) else { return }
+        routeReady = true
+        routeError = false
+        fitPreview()
+        finishStartPreparation(ticket)
+        message = "Streckenstart bereit. Du kannst jetzt deine freie Fahrt starten."
+    }
+
+    private func failUnpreparedFreeStart(_ reason: String) {
+        guard let ticket = freeStartAwaitingRoad, preparationIsCurrent(ticket) else { return }
+        finishStartPreparation(ticket)
+        routeReady = false
+        routeError = true
+        message = reason
     }
 
     private var hasRideDestination: Bool { mode == .route || guided }
@@ -2825,6 +3055,7 @@ struct IndoorWorldView: View {
     }
 
     private func beginRoadTrainerControl() {
+        guard !demo, proAccess.allows(indoorProFeature) else { return }
         guard roadTrainerRideIssue == nil, let gear = gearControl else { return }
         let relativeMode = sensors.roadTrainerUsesSimulation || sensors.roadTrainerUsesResistance
         let simulation = relativeMode ? currentRoadTrainerSimulation() : nil
@@ -2849,6 +3080,10 @@ struct IndoorWorldView: View {
 
     private func consumeRoadTrainerStartIntent() {
         guard roadTrainerStartIntent.isPending else { return }
+        guard !demo, proAccess.allows(indoorProFeature) else {
+            roadTrainerStartIntent.cancel()
+            return
+        }
         guard roadTrainerSession == nil, sensors.roadTrainerSession == nil else {
             roadTrainerStartIntent.cancel()
             return
@@ -2862,6 +3097,10 @@ struct IndoorWorldView: View {
     }
 
     private func requestRoadTrainerControl() {
+        guard proAccess.allows(indoorProFeature) else {
+            showingProHint = true
+            return
+        }
         guard fullscreen, running, !demo, scenePhase == .active,
               roadTrainerSession == nil, sensors.roadTrainerSession == nil else { return }
         roadTrainerStartIntent.request(selectedTrainer: sensors.trainerDeviceID)
@@ -3150,6 +3389,12 @@ struct IndoorWorldView: View {
     }
 
     private func toggleRidePlayback() {
+        if !running {
+            let requestedRealRide = !demo
+            reconcileIndoorAccess()
+            if requestedRealRide && demo { showingProHint = true; return }
+            if !demo { beginRealLibraryTrainingIfNeeded() }
+        }
         if !running, mode == .video, let course = realVideoCourse,
            !IndoorVideoMotionPolicy.canResumeRealVideo(current: accumulated, courseEnd: course.distanceMeters) {
             return
@@ -3606,44 +3851,63 @@ struct IndoorWorldView: View {
     private func searchCoordinate(_ text: String, completion: MKLocalSearchCompletion?) async throws -> CLLocationCoordinate2D {
         let request = completion.map { MKLocalSearch.Request(completion: $0) } ?? MKLocalSearch.Request()
         if completion == nil { request.naturalLanguageQuery = text }
-        let result = try await MKLocalSearch(request: request).start()
+        let search = MKLocalSearch(request: request)
+        let result = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await search.start()
+        } onCancel: {
+            Task { @MainActor in search.cancel() }
+        }
+        try Task.checkCancellation()
         guard let coordinate = result.mapItems.first?.placemark.coordinate else { throw URLError(.resourceUnavailable) }
         return coordinate
     }
-    private func findStart() async {
-        guard !routing else { return }
-        invalidateRoute()
-        routing = true
+    @MainActor
+    private func findStart(ticket: IndoorStartPreparationPolicy.Ticket,
+                           startCoordinate: CLLocationCoordinate2D?,
+                           endCoordinate: CLLocationCoordinate2D?,
+                           startCompletion: MKLocalSearchCompletion?,
+                           endCompletion: MKLocalSearchCompletion?) async {
+        guard preparationIsCurrent(ticket), !Task.isCancelled else { return }
         message = "Startadresse wird gesucht …"
-        defer { routing = false }
+        defer {
+            if preparationIsCurrent(ticket) {
+                routing = false
+                startPreparationTask = nil
+            }
+        }
         do {
             let p: CLLocationCoordinate2D
-            if let selectedStartCoordinate { p = selectedStartCoordinate }
-            else { p = try await searchCoordinate(query, completion: selectedStart) }
-            if !guided {
+            if let startCoordinate { p = startCoordinate }
+            else { p = try await searchCoordinate(ticket.input.start, completion: startCompletion) }
+            guard preparationIsCurrent(ticket), !Task.isCancelled else { return }
+            if !ticket.input.guided {
                 points = []; routeDistances = []; index = 0; carry = 0; accumulated = 0
                 riddenHUD = []; traveledLine = []; freeCoordinate = p; riderPosition = p
                 cameraHeading = nil; cameraAngularVelocity = 0; cameraLastUpdate = nil; smoothedCameraCenter = nil; flightCamera = nil
-                pendingTurn = nil; guidedDestination = nil; routeReady = true
+                pendingTurn = nil; guidedDestination = nil; routeReady = false
+                freeStartAwaitingRoad = ticket
                 previewCamera = .region(MKCoordinateRegion(center: p, latitudinalMeters: 250, longitudinalMeters: 250))
                 updateCamera(p)
+                message = "Befahrbarer Streckenstart wird berechnet …"
                 refreshRoadNetwork(at: p, allowBeforeStart: true)
-                message = "Startpunkt gefunden. Prüfe die Karte und starte deine freie Fahrt."
                 return
             }
             message = "Zieladresse wird gesucht …"
             let target: CLLocationCoordinate2D
-            if let selectedEndCoordinate { target = selectedEndCoordinate }
-            else { target = try await searchCoordinate(destinationQuery, completion: selectedEnd) }
+            if let endCoordinate { target = endCoordinate }
+            else { target = try await searchCoordinate(ticket.input.destination, completion: endCompletion) }
+            guard preparationIsCurrent(ticket), !Task.isCancelled else { return }
             guard CLLocation(latitude: p.latitude, longitude: p.longitude).distance(
                 from: CLLocation(latitude: target.latitude, longitude: target.longitude)) >= 5 else {
                 throw NSError(domain: "BikeXercise.Route", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: "Start und Ziel liegen am selben Ort."
                 ])
             }
-            guidedDestination = target
             message = "OSM-Fahrradroute wird berechnet …"
             let route = try await osmCyclingPath(from: p, to: target)
+            guard preparationIsCurrent(ticket), !Task.isCancelled else { return }
+            guidedDestination = target
             originalGuidedPath = route; originalProgressIndex = 0; detourHistory = []
             points = route; index = 0; carry = 0; riddenHUD = []; accumulated = 0; cameraHeading = nil; cameraAngularVelocity = 0; cameraLastUpdate = nil; smoothedCameraCenter = nil; flightCamera = nil; resetRoutePanoramas(base: 0)
             freeCoordinate = route.first; pendingTurn = nil; blinkDirection = 0
@@ -3653,8 +3917,15 @@ struct IndoorWorldView: View {
             fitPreview()
             routeReady = true
             refreshRoadNetwork(at: route[0], allowBeforeStart: true)
+            finishStartPreparation(ticket)
             message = "Route berechnet. Du kannst jetzt losfahren."
-        } catch { points = []; flightRoute = nil; freeCoordinate = nil; riderPosition = nil; routeReady = false; routeError = true; message = "Route nicht verfügbar: " + error.localizedDescription }
+        } catch {
+            guard preparationIsCurrent(ticket), !Task.isCancelled else { return }
+            finishStartPreparation(ticket)
+            points = []; flightRoute = nil; freeCoordinate = nil; riderPosition = nil
+            routeReady = false; routeError = true
+            message = "Route nicht verfügbar: " + error.localizedDescription
+        }
     }
     private func fitPreview() {
         guard points.count > 1 else { return }
@@ -3951,8 +4222,11 @@ struct IndoorWorldView: View {
     }
 
     @discardableResult
-    private func placeOnInitialRoad(at p: CLLocationCoordinate2D, allowRecovery: Bool = false) -> Bool {
-        guard fullscreen, mode == .free, !guided, !activeRoundabout,
+    private func placeOnInitialRoad(at p: CLLocationCoordinate2D, allowRecovery: Bool = false,
+                                    allowSetup: Bool = false) -> Bool {
+        let preparing = allowSetup && !running && !fullscreen &&
+            freeStartAwaitingRoad.map { preparationIsCurrent($0) } == true
+        guard fullscreen || preparing, mode == .free, !guided, !activeRoundabout,
               waitingRoundaboutID == nil,
               (allowRecovery || (points.count < 2 && accumulated < 1)),
               let network = localRoadNetwork,
@@ -3993,7 +4267,7 @@ struct IndoorWorldView: View {
         rebuildFlightRouteGeometry()
         resetRoutePanoramas(base: accumulated)
         updateCamera(start)
-        requestPanorama(start)
+        if fullscreen { requestPanorama(start) }
         refreshMinimapRoads(at: start, force: true)
         message = ""
         return true
@@ -4158,6 +4432,10 @@ struct IndoorWorldView: View {
 
     @State private var carry = 0.0
     private func advance(now: Date) {
+        if !demo && !proAccess.allows(indoorProFeature) {
+            reconcileIndoorAccess()
+            return
+        }
         let uptime = ProcessInfo.processInfo.systemUptime
         let dt = IndoorResumePolicy.simulationStep(elapsed: uptime - (lastTickUptime ?? uptime))
         lastTickUptime = uptime

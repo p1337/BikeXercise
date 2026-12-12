@@ -356,6 +356,7 @@ private func workoutDuration(_ seconds: Int) -> String {
 struct IndoorWorkoutSessionView: View {
     let plan: IndoorWorkoutPlan
     @ObservedObject var sensors: SensorHub
+    @ObservedObject private var proAccess = ProAccessStore.shared
     @AppStorage("cyclingFTPWatts") private var ftpWatts = 200
     @State private var session: IndoorWorkoutSession
     @State private var historyRecorder = LibraryTrainingRecorder()
@@ -366,6 +367,7 @@ struct IndoorWorkoutSessionView: View {
     @State private var workoutAuthorization: WorkoutTrainerAuthorization?
     @State private var workoutWasOwner = false
     @State private var showingStopConfirmation = false
+    @State private var showingProHint = false
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -424,6 +426,11 @@ struct IndoorWorkoutSessionView: View {
             }
 
             Section("Steuerung") {
+                HStack {
+                    Text("Indoor-Training")
+                    Spacer()
+                    ProFeatureBadge(feature: .workouts)
+                }
                 Stepper("FTP: \(ftpWatts) W", value: $ftpWatts, in: 50...600, step: 5)
                     .disabled(snapshot.phase == .running)
                 controls(for: snapshot.phase)
@@ -461,6 +468,11 @@ struct IndoorWorkoutSessionView: View {
         }
         .onReceive(timer) { date in
             now = date
+            if !proAccess.allows(.workouts), session.phase == .running || session.phase == .paused {
+                stopWorkout()
+                showingProHint = true
+                return
+            }
             _ = session.advance(to: date)
             applyTargetIfPossible()
             do {
@@ -472,7 +484,18 @@ struct IndoorWorkoutSessionView: View {
             } catch { historyError = error.localizedDescription }
             if session.phase == .finished { stopOwnedTrainer() }
         }
+        .onChange(of: proAccess.hasPro) { _, hasPro in
+            guard !hasPro, session.phase == .running || session.phase == .paused else { return }
+            stopWorkout()
+            showingProHint = true
+        }
         .onChange(of: ftpWatts) { _, _ in applyTargetIfPossible() }
+        .popover(isPresented: $showingProHint) {
+            Text("Diese Funktion ist nur für Pro.")
+                .font(.callout)
+                .padding()
+                .presentationCompactAdaptation(.popover)
+        }
         .confirmationDialog("Training wirklich beenden?", isPresented: $showingStopConfirmation) {
             Button("Training beenden", role: .destructive) { stopWorkout() }
             Button("Weiterfahren", role: .cancel) {}
@@ -484,17 +507,13 @@ struct IndoorWorkoutSessionView: View {
         switch phase {
         case .idle:
             Button {
-                now = Date()
-                session.start(at: now)
-                historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
-                beginWorkoutControl()
-                applyTargetIfPossible()
+                startWorkout()
             } label: {
                 Label("Training starten", systemImage: "play.fill")
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(RideGlassButtonStyle())
-            .tint(.orange)
+            .tint(proAccess.hasPro ? .orange : .green.opacity(0.45))
         case .running:
             HStack {
                 workoutButton("Pause", icon: "pause.fill") {
@@ -502,6 +521,7 @@ struct IndoorWorkoutSessionView: View {
                     stopOwnedTrainer()
                 }
                 workoutButton("Weiter", icon: "forward.end.fill") {
+                    guard requireWorkoutAccess() else { return }
                     session.skip(at: Date())
                     if session.phase == .finished { stopOwnedTrainer() }
                     else { applyTargetIfPossible() }
@@ -512,8 +532,12 @@ struct IndoorWorkoutSessionView: View {
             }
         case .paused:
             HStack {
-                workoutButton("Fortsetzen", icon: "play.fill") { session.resume(at: Date()) }
+                workoutButton("Fortsetzen", icon: "play.fill") {
+                    guard requireWorkoutAccess() else { return }
+                    session.resume(at: Date())
+                }
                 workoutButton("Weiter", icon: "forward.end.fill") {
+                    guard requireWorkoutAccess() else { return }
                     session.skip(at: Date())
                     if session.phase == .finished { stopOwnedTrainer() }
                 }
@@ -523,19 +547,33 @@ struct IndoorWorkoutSessionView: View {
             }
         case .stopped, .finished:
             Button {
+                guard requireWorkoutAccess() else { return }
                 session = IndoorWorkoutSession(plan: plan)
-                now = Date()
-                session.start(at: now)
-                historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
-                beginWorkoutControl()
-                applyTargetIfPossible()
+                startWorkout()
             } label: {
                 Label("Training erneut starten", systemImage: "arrow.counterclockwise")
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(RideGlassButtonStyle())
-            .tint(.orange)
+            .tint(proAccess.hasPro ? .orange : .green.opacity(0.45))
         }
+    }
+
+    private func requireWorkoutAccess() -> Bool {
+        guard proAccess.allows(.workouts) else {
+            showingProHint = true
+            return false
+        }
+        return true
+    }
+
+    private func startWorkout() {
+        guard requireWorkoutAccess() else { return }
+        now = Date()
+        session.start(at: now)
+        historyRecorder.begin(routeID: nil, title: plan.name, mode: "Trainingsplan", now: now)
+        beginWorkoutControl()
+        applyTargetIfPossible()
     }
 
     private func workoutButton(
@@ -573,6 +611,7 @@ struct IndoorWorkoutSessionView: View {
     }
 
     private var trainerTransferStatus: String {
+        guard proAccess.hasPro else { return "Diese Funktion ist nur für Pro. Indoor-Demo bleibt verfügbar." }
         guard session.currentStep?.ftpPercent != nil else {
             return "Dieser Schritt verändert den Trainerwiderstand nicht."
         }
@@ -599,6 +638,10 @@ struct IndoorWorkoutSessionView: View {
     }
 
     private func beginWorkoutControl() {
+        guard proAccess.allows(.workouts) else {
+            stopOwnedTrainer()
+            return
+        }
         workoutID = UUID()
         workoutWasOwner = false
         workoutAuthorization = sensors.trainerOrdinaryControlsReady ? sensors.currentWorkoutTrainerAuthorization : nil
@@ -608,6 +651,10 @@ struct IndoorWorkoutSessionView: View {
     private func applyTargetIfPossible() {
         guard session.phase == .running, workoutMayControl,
               let step = session.currentStep else { return }
+        guard proAccess.allows(.workouts) else {
+            stopWorkout()
+            return
+        }
         guard let authorization = workoutAuthorization,
               authorization == sensors.currentWorkoutTrainerAuthorization else {
             stopOwnedTrainer()

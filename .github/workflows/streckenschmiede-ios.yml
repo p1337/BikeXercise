@@ -64,6 +64,14 @@ jobs:
         run: python3 Streckenschmiede/scripts/test_sensor_hub_ftms.py . --swiftc "$(xcrun --find swiftc)"
       - name: Test actual Click callbacks and reconnect input lifecycle
         run: python3 Streckenschmiede/scripts/test_sensor_hub_click.py . --swiftc "$(xcrun --find swiftc)"
+      - name: Test Free Pro trial persistence and real Indoor access
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/BetaAccess.swift Streckenschmiede/Sources/BetaChannelEvidencePolicy.swift Streckenschmiede/Sources/ProAccessPolicy.swift Streckenschmiede/Sources/ProAccessStore.swift Streckenschmiede/Tests/ProAccessSelfTest.swift -o "$RUNNER_TEMP/pro-access-tests"
+          "$RUNNER_TEMP/pro-access-tests"
+      - name: Test automatic GPS route preparation and stale request rejection
+        run: |
+          xcrun swiftc Streckenschmiede/Sources/IndoorStartPreparationPolicy.swift Streckenschmiede/Sources/CurrentPositionRequestPolicy.swift Streckenschmiede/Tests/IndoorStartPreparationSelfTest.swift -o "$RUNNER_TEMP/indoor-start-tests"
+          "$RUNNER_TEMP/indoor-start-tests"
       - name: Test persistent forgotten devices and explicit trainer selection
         run: |
           xcrun swiftc Streckenschmiede/Sources/SensorForgetPolicy.swift Streckenschmiede/Tests/SensorForgetPolicySelfTest.swift -o "$RUNNER_TEMP/sensor-forget-tests"

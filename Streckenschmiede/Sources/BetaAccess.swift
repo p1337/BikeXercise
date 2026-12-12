@@ -1,7 +1,9 @@
 import Foundation
 
-// BX-015 draft. The caller must pass the signed, CI-verified distribution marker.
-// This is not a purchase, device identity, or independently verified receipt.
+// Verified-channel beta opt-in, also retained for the existing channel tests.
+// ProAccessStore combines it with the regular trial and the explicit Free choice.
+// The caller passes the signed, CI-verified distribution marker; this is not
+// a purchase, device identity, or independently verified receipt.
 enum BetaAccessState: String, Equatable {
     case demo, eligibleDemo, betaPremium
 

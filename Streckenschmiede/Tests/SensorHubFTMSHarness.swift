@@ -103,6 +103,9 @@ private final class FixtureInvalidationSubject {
 }
 
 private final class SensorHubFTMSHarness {
+    // The verified entitlement provider is a boundary input, like radio I/O.
+    // Gate/stop decisions below are copied verbatim from SensorHub.
+    var trainerProAccessProvider: () -> Bool = { true }
     var trainerDeviceID: UUID?
     var trainerHasControl = false
     var trainerIsRunning = false
@@ -264,6 +267,88 @@ extension SensorHubFTMSHarness {
         guard condition() else {
             FileHandle.standardError.write(Data("SensorHubFTMSHarness FAILED after \(assertions) assertions: \(message)\n".utf8))
             exit(1)
+        }
+    }
+
+    static func proAccessEnforcedAtActualCommandBoundary() {
+        let free = SensorHubFTMSHarness()
+        free.trainerProAccessProvider = { false }
+        expect(!free.beginRoadTrainerControl(session: UUID()), "Free cannot reserve a road session")
+        free.sendTrainerCommand(.requestControl)
+        free.setTrainerPower(200)
+        free.setTrainerGrade(3)
+        free.sendTrainerCommand(.setResistance(1))
+        expect(free.device.writes.isEmpty, "Free emits no control, start or load command")
+        expect(free.roadTrainer == nil && free.workoutTrainerOwnership.session == nil,
+               "Free creates no hidden road or workout ownership")
+
+        // Revocation while Request Control is pending must serialize STOP
+        // after that acknowledgement, never advance to Start or load.
+        for indicationFirst in [false, true] {
+            let pending = SensorHubFTMSHarness()
+            expect(pending.beginRoadTrainerControl(session: UUID()), "Pro begins an explicit road handshake")
+            pending.trainerProAccessProvider = { false }
+            pending.revokeProTrainerAccess()
+            expect(pending.trainerStopGate.state == .waitingForPrevious,
+                   "expiry queues stop behind the current procedure")
+            expect(pending.opcodes == [0x00], "expiry never sends concurrent control traffic")
+            pending.acknowledge(.requestControl, indicationFirst: indicationFirst)
+            expect(pending.opcodes == [0x00, 0x08], "late control acknowledgement dispatches only stop")
+            pending.acknowledge(.stop, indicationFirst: indicationFirst)
+            expect(pending.roadTrainer == nil && pending.trainerStopGate.state == .confirmed,
+                   "expired session ends through the confirmed existing stop path")
+            let before = pending.opcodes
+            expect(!pending.beginRoadTrainerControl(session: UUID()), "expired access cannot reconnect a road session")
+            pending.sendTrainerCommand(.startOrResume)
+            expect(pending.opcodes == before, "direct Start remains blocked after expiry")
+        }
+
+        let manual = SensorHubFTMSHarness()
+        manual.trainerHasControl = true
+        manual.trainerIsRunning = true
+        manual.trainerProAccessProvider = { false }
+        manual.setTrainerPower(200)
+        expect(manual.opcodes == [0x08] && manual.trainerPendingCommand == .stop,
+               "manual load after expiry requests safe stop instead of power")
+        manual.acknowledge(.stop, indicationFirst: false)
+        expect(manual.trainerStopGate.state == .confirmed, "stop acknowledgement works without Pro")
+
+        let observed = SensorHubFTMSHarness()
+        observed.trainerIsRunning = true
+        observed.trainerProAccessProvider = { false }
+        observed.revokeProTrainerAccess()
+        expect(observed.device.writes.isEmpty && observed.trainerStopGate.state == .idle,
+               "a sensor merely observing another app's workout does not issue stop")
+
+        let workout = SensorHubFTMSHarness(simulation: false)
+        workout.trainerHasControl = true
+        workout.trainerIsRunning = true
+        let authorization = workout.currentWorkoutTrainerAuthorization!
+        workout.trainerProAccessProvider = { false }
+        expect(!workout.requestWorkoutPower(session: UUID(), authorization: authorization, step: 0, requested: 250),
+               "Free cannot acquire a workout target through the direct adapter")
+        expect(workout.workoutTrainerOwnership.session == nil && !workout.opcodes.contains(0x05),
+               "denied workout emits no power and records no ownership")
+
+        // Do not call revoke explicitly: a late ACK itself must refresh access
+        // before it can activate the next handshake phase or running session.
+        for stage in 0...2 {
+            for indicationFirst in [false, true] {
+                let late = SensorHubFTMSHarness()
+                expect(late.beginRoadTrainerControl(session: UUID()), "late ACK fixture starts while Pro is valid")
+                if stage >= 1 { late.acknowledge(.requestControl, indicationFirst: false) }
+                if stage >= 2 { late.acknowledge(.startOrResume, indicationFirst: false) }
+                let pending = late.trainerPendingCommand!
+                let before = late.opcodes
+                late.trainerProAccessProvider = { false }
+                late.acknowledge(pending, indicationFirst: indicationFirst)
+                expect(late.opcodes == before + [0x08], "expired setup ACK only dispatches the serialized stop")
+                expect(!late.roadTrainerActive && late.trainerPendingCommand == .stop,
+                       "expired final prime ACK cannot activate a real road session")
+                late.acknowledge(.stop, indicationFirst: !indicationFirst)
+                expect(late.trainerStopGate.state == .confirmed && late.roadTrainer == nil,
+                       "late ACK expiry drains completely with no hidden continuation")
+            }
         }
     }
     var device: CBPeripheral { peripherals[trainerDeviceID!]! }
@@ -1205,6 +1290,122 @@ extension SensorHubFTMSHarness {
         expect(hub.handleSensorMetadataRead(hub.device, characteristic: staleMetadata, error: nil), "stale metadata object ignored")
         expect(hub.trainerCapabilities.resistance, "stale metadata cannot replace decoded current capabilities")
     }
+    static func modelLimitsUseActualWireAndOwnership() throws {
+        let offsetPower = FTMSValueRange(minimum: 52, maximum: 1000, increment: 13)
+        for indicationFirst in [false, true] {
+            let manual = SensorHubFTMSHarness()
+            let id = manual.trainerDeviceID!
+            manual.trainerHasControl = true
+            manual.ftmsPowerRanges[id] = offsetPower
+            manual.trainerPowerRange = offsetPower
+            let allowed = manual.trainerPowerControlRange!
+            expect(allowed == FTMSValueRange(minimum: 52, maximum: 598, increment: 13),
+                   "D100 UI range keeps the advertised 52+n*13 grid below 600 W")
+            let displayTarget = try TrainerTargetLimitPolicy.target(900, range: allowed)
+            manual.setTrainerPower(Int(displayTarget))
+            expect(manual.device.writes == [Data([0x05, 0x56, 0x02])] &&
+                   manual.trainerPendingCommand == .setPower(598),
+                   "displayed manual target, actual wire and pending ACK target are all 598 W")
+            expect(manual.trainerTargetPower == nil, "normalized target is not confirmed before both ACKs")
+            manual.acknowledge(.setPower(598), indicationFirst: indicationFirst)
+            expect(manual.trainerTargetPower == Int(displayTarget), "manual confirmation equals the shown wire-grid target")
+            manual.setTrainerPower(900)
+            expect(manual.trainerPendingCommand == .setPower(598),
+                   "common transport also limits a direct manual API request outside the UI range")
+            manual.acknowledge(.setPower(598), indicationFirst: !indicationFirst)
+
+            let workout = SensorHubFTMSHarness()
+            let workoutID = workout.trainerDeviceID!
+            workout.trainerHasControl = true
+            workout.trainerIsRunning = true
+            workout.ftmsPowerRanges[workoutID] = offsetPower
+            workout.trainerPowerRange = offsetPower
+            let session = UUID()
+            let authorization = workout.currentWorkoutTrainerAuthorization!
+            expect(workout.requestWorkoutPower(session: session, authorization: authorization, step: 0, requested: 900),
+                   "workout accepts its normalized legal target")
+            expect(workout.workoutTrainerOwnership.pending?.target.watts == 598 &&
+                   workout.workoutTrainerOwnership.pending?.token == workout.trainerPendingToken &&
+                   workout.trainerPendingCommand == .setPower(598),
+                   "workout ownership is bound to the exact normalized outgoing command")
+            workout.acknowledge(.setPower(598), indicationFirst: indicationFirst)
+            expect(workout.workoutTrainerOwnership.confirmed?.watts == 598 && workout.trainerTargetPower == 598,
+                   "workout confirmation and trainer target agree after either ACK order")
+            let count = workout.device.writes.count
+            expect(!workout.requestWorkoutPower(session: session, authorization: authorization, step: 0, requested: 999) &&
+                   workout.device.writes.count == count,
+                   "the same bounded workout step is not resent for a different over-limit request")
+        }
+
+        let inclination = SensorHubFTMSHarness(simulation: false)
+        let inclineID = inclination.trainerDeviceID!
+        inclination.trainerHasControl = true
+        inclination.trainerCapabilities.inclination = true
+        inclination.ftmsCapabilities[inclineID] = inclination.trainerCapabilities
+        let coarse = FTMSValueRange(minimum: 0, maximum: 12, increment: 4)
+        inclination.ftmsInclinationRanges[inclineID] = coarse
+        inclination.trainerInclinationRange = coarse
+        expect(inclination.trainerGradeControlRange == FTMSValueRange(minimum: 0, maximum: 4, increment: 4),
+               "D100 inclination UI ends at the last legal step, not at an invented 6% grid point")
+        inclination.setTrainerGrade(6)
+        expect(inclination.device.writes == [Data([0x03, 0x28, 0x00])] &&
+               inclination.trainerPendingCommand == .setInclination(4),
+               "6% on a 4% grid cannot quantize upward to an illegal 8% D100 command")
+        inclination.acknowledge(.setInclination(4), indicationFirst: true)
+        expect(inclination.trainerTargetGrade == 4, "inclination ACK confirms 4%, not the original 6% request")
+
+        let simulation = SensorHubFTMSHarness()
+        simulation.trainerHasControl = true
+        expect(simulation.trainerGradeControlRange == FTMSValueRange(minimum: 0, maximum: 6, increment: 0.5),
+               "D100 simulation UI exposes only 0...6%")
+        simulation.setTrainerGrade(8)
+        expect(simulation.trainerPendingCommand == .setSimulationGrade(6), "manual SIM request respects 6% limit")
+        simulation.acknowledge(.setSimulationGrade(6), indicationFirst: false)
+        simulation.setTrainerGrade(-5)
+        expect(simulation.trainerPendingCommand == .setSimulationGrade(0), "negative D100 SIM request becomes neutral grade")
+        simulation.acknowledge(.setSimulationGrade(0), indicationFirst: true)
+
+        let negativeOrigin = SensorHubFTMSHarness()
+        negativeOrigin.trainerHasControl = true
+        negativeOrigin.ftmsPowerRanges[negativeOrigin.trainerDeviceID!] =
+            FTMSValueRange(minimum: -49, maximum: 1000, increment: 13)
+        expect(negativeOrigin.trainerPowerControlRange == FTMSValueRange(minimum: 3, maximum: 588, increment: 13),
+               "clipping a negative origin advances whole steps instead of shifting the device grid to zero")
+        negativeOrigin.setTrainerPower(0)
+        expect(negativeOrigin.trainerPendingCommand == .setPower(3), "lowest nonnegative actual power step remains 3 W")
+
+        let impossible = SensorHubFTMSHarness()
+        impossible.trainerHasControl = true
+        impossible.trainerIsRunning = true
+        impossible.ftmsPowerRanges[impossible.trainerDeviceID!] =
+            FTMSValueRange(minimum: 601, maximum: 1000, increment: 1)
+        expect(impossible.trainerPowerControlRange == nil, "no invented range when all advertised targets exceed 600 W")
+        impossible.setTrainerPower(700)
+        expect(impossible.device.writes.isEmpty && impossible.trainerPendingToken == nil,
+               "no common-transport write outside the model/device intersection")
+        expect(!impossible.requestWorkoutPower(session: UUID(), authorization: impossible.currentWorkoutTrainerAuthorization!,
+                                              step: 0, requested: 700) && impossible.workoutTrainerOwnership.session == nil,
+               "an impossible workout target never acquires ownership")
+
+        let generic = SensorHubFTMSHarness()
+        generic.records[generic.trainerDeviceID!]?.model = "Generic FTMS trainer"
+        generic.trainerHasControl = true
+        expect(generic.trainerPowerControlRange?.maximum == 1000 &&
+               generic.trainerGradeControlRange == FTMSValueRange(minimum: -10, maximum: 15, increment: 0.5),
+               "unknown model retains the existing generic power and simulation bounds")
+        generic.setTrainerPower(900)
+        expect(generic.trainerPendingCommand == .setPower(900), "unknown trainer is not assigned the D100 power ceiling")
+        generic.acknowledge(.setPower(900), indicationFirst: false)
+        generic.setTrainerGrade(-5)
+        expect(generic.trainerPendingCommand == .setSimulationGrade(-5), "generic simulation retains its existing signed range")
+
+        let stopped = SensorHubFTMSHarness()
+        stopped.trainerHasControl = true
+        stopped.trainerStopGate.requireManualStop()
+        stopped.setTrainerPower(900)
+        expect(stopped.device.writes.isEmpty && stopped.trainerStopGate.state == .manualRequired,
+               "model normalization cannot bypass the existing manual-stop gate")
+    }
 }
 
 @main
@@ -1233,6 +1434,8 @@ private enum SensorHubFTMSHarnessMain {
         SensorHubFTMSHarness.positiveERGFloorCoastingStopsWithoutInvalidZero()
         SensorHubFTMSHarness.capabilityFallbackHonorsPositiveERGFloor()
         SensorHubFTMSHarness.bootstrapRecoveryAndBoundaries()
+        try SensorHubFTMSHarness.modelLimitsUseActualWireAndOwnership()
+        SensorHubFTMSHarness.proAccessEnforcedAtActualCommandBoundary()
         print("SensorHubFTMSHarness: \(SensorHubFTMSHarness.assertions) assertions passed against extracted production adapter methods")
     }
 }

@@ -33,6 +33,7 @@ struct StreckenschmiedeApp: App {
                     }
                 }
                 .task {
+                    ProAccessStore.shared.refresh()
                     guard showsLaunchMark else { return }
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     showsLaunchMark = false
@@ -1146,7 +1147,7 @@ struct MainView: View {
             .background(.black)
             .onAppear {
                 rideScreenIsVisible = true
-                _ = BetaAccess(verifiedAdHocChannel: BetaChannelEvidencePolicy.verifiedCurrentBuild)
+                ProAccessStore.shared.refresh()
                 applyDisplayAwakePolicy(rideScreenIsVisible: true)
             }
             .onDisappear {
@@ -3512,12 +3513,19 @@ private struct SensorValue: View {
 
 private struct TrainerControlPanel: View {
     @ObservedObject var sensors: SensorHub
+    @ObservedObject private var proAccess = ProAccessStore.shared
+    @State private var showingProHint = false
     @State private var resistanceTarget = 0.0
     @State private var powerTarget = 150.0
     @State private var gradeTarget = 0.0
 
     var body: some View {
         Section("Trainer / FTMS-Steuerung") {
+            HStack {
+                Text("Trainersteuerung")
+                Spacer()
+                ProFeatureBadge(feature: .indoorTraining)
+            }
             if sensors.trainerStopGate.state == .manualRequired {
                 Text("Stopp des bisherigen Trainers nicht bestätigt. Trainer manuell sicher anhalten. Bluetooth ersetzt keinen physischen Stopp.")
                     .font(.caption)
@@ -3551,13 +3559,13 @@ private struct TrainerControlPanel: View {
                     if sensors.trainerCommandInFlight { ProgressView() }
                 }
 
-                Button("Steuerung anfordern") { sensors.requestTrainerControl() }
+                Button("Steuerung anfordern") { performProAction { sensors.requestTrainerControl() } }
                     .buttonStyle(RideGlassButtonStyle())
-                    .tint(.orange)
+                    .tint(proAccess.hasPro ? .orange : .green.opacity(0.45))
                     .disabled(!sensors.trainerCanRequestControl)
 
                 HStack(spacing: 12) {
-                    Button(sensors.trainerIsRunning ? "Läuft" : "Start") { sensors.startTrainer() }
+                    Button(sensors.trainerIsRunning ? "Läuft" : "Start") { performProAction { sensors.startTrainer() } }
                         .buttonStyle(RideGlassButtonStyle())
                         .tint(.green)
                         .disabled(!sensors.trainerCanStart || sensors.trainerIsRunning)
@@ -3583,7 +3591,7 @@ private struct TrainerControlPanel: View {
                 }
 
                 if sensors.trainerCapabilities.power,
-                   let range = sensors.trainerPowerRange {
+                   let range = sensors.trainerPowerControlRange {
                     targetControl(
                         title: "ERG-Leistung",
                         value: powerTarget,
@@ -3605,7 +3613,7 @@ private struct TrainerControlPanel: View {
                     )
                 }
 
-                Text("Jeder Wert wird gegen den vom Trainer gemeldeten Bereich geprüft und erst nach FTMS-Bestätigung übernommen.")
+                Text("Zielwerte beachten den gemeldeten Bereich und bekannte Modellgrenzen. Bestätigt wird der tatsächlich gesendete Wert.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -3613,8 +3621,22 @@ private struct TrainerControlPanel: View {
         .onAppear(perform: synchronizeTargets)
         .onChange(of: sensors.trainerDeviceID) { _, _ in synchronizeTargets() }
         .onChange(of: sensors.trainerResistanceRange) { _, _ in synchronizeTargets() }
-        .onChange(of: sensors.trainerPowerRange) { _, _ in synchronizeTargets() }
-        .onChange(of: sensors.trainerInclinationRange) { _, _ in synchronizeTargets() }
+        .onChange(of: sensors.trainerPowerControlRange) { _, _ in synchronizeTargets() }
+        .onChange(of: sensors.trainerGradeControlRange) { _, _ in synchronizeTargets() }
+        .popover(isPresented: $showingProHint) {
+            Text("Diese Funktion ist nur für Pro.")
+                .font(.callout)
+                .padding()
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func performProAction(_ action: () -> Void) {
+        guard proAccess.allows(.indoorTraining) else {
+            showingProHint = true
+            return
+        }
+        action()
     }
 
     private var controlsReady: Bool {
@@ -3622,15 +3644,7 @@ private struct TrainerControlPanel: View {
     }
 
     private var safeGradeRange: FTMSValueRange? {
-        if sensors.trainerCapabilities.indoorBikeSimulation {
-            return FTMSValueRange(minimum: -10, maximum: 15, increment: 0.5)
-        }
-        guard sensors.trainerCapabilities.inclination,
-              let range = sensors.trainerInclinationRange else { return nil }
-        let minimum = max(-10, range.minimum)
-        let maximum = min(15, range.maximum)
-        guard minimum <= maximum else { return nil }
-        return FTMSValueRange(minimum: minimum, maximum: maximum, increment: max(0.1, range.increment))
+        sensors.trainerGradeControlRange
     }
 
     @ViewBuilder
@@ -3654,9 +3668,9 @@ private struct TrainerControlPanel: View {
                     .buttonStyle(RideGlassButtonStyle())
                 Button(action: increment) { Image(systemName: "plus").frame(minWidth: 42, minHeight: 42) }
                     .buttonStyle(RideGlassButtonStyle())
-                Button("Übernehmen", action: apply)
+                Button("Übernehmen") { performProAction(apply) }
                     .buttonStyle(RideGlassButtonStyle())
-                    .tint(.orange)
+                    .tint(proAccess.hasPro ? .orange : .green.opacity(0.45))
                     .frame(minHeight: 52)
                     .disabled(!controlsReady)
             }
@@ -3665,21 +3679,22 @@ private struct TrainerControlPanel: View {
     }
 
     private func adjusted(_ value: Double, range: FTMSValueRange, direction: Double) -> Double {
-        let step = max(range.increment, range.increment == 0 ? 1 : range.increment)
-        return min(max(value + direction * step, range.minimum), range.maximum)
+        let current = (try? TrainerTargetLimitPolicy.target(value, range: range)) ?? range.minimum
+        let step = range.increment > 0 ? range.increment : 1
+        return (try? TrainerTargetLimitPolicy.target(current + direction * step, range: range)) ?? current
     }
 
     private func synchronizeTargets() {
         if let range = sensors.trainerResistanceRange {
             let candidate = sensors.trainerTargetResistance ?? sensors.resistanceLevel ?? max(0, range.minimum)
-            resistanceTarget = min(max(candidate, range.minimum), range.maximum)
+            resistanceTarget = (try? TrainerTargetLimitPolicy.target(candidate, range: range)) ?? range.minimum
         }
-        if let range = sensors.trainerPowerRange {
+        if let range = sensors.trainerPowerControlRange {
             let candidate = Double(sensors.trainerTargetPower ?? sensors.powerWatts ?? 150)
-            powerTarget = min(max(candidate, range.minimum), range.maximum)
+            powerTarget = (try? TrainerTargetLimitPolicy.target(candidate, range: range)) ?? range.minimum
         }
         if let range = safeGradeRange {
-            gradeTarget = min(max(sensors.trainerTargetGrade ?? 0, range.minimum), range.maximum)
+            gradeTarget = (try? TrainerTargetLimitPolicy.target(sensors.trainerTargetGrade ?? 0, range: range)) ?? range.minimum
         }
     }
 }
@@ -3805,11 +3820,7 @@ private func formatDuration(_ seconds: Int) -> String {
 }
 
 struct SettingsView: View {
-    @AppStorage(BetaAccessState.optInKey) private var betaOptIn = false
-    private var betaAccountState: BetaAccessState {
-        BetaAccessState.resolve(verifiedAdHocChannel: BetaChannelEvidencePolicy.verifiedCurrentBuild,
-                                optedIn: betaOptIn)
-    }
+    @ObservedObject private var proAccess = ProAccessStore.shared
     @ObservedObject var ride: RideTracker
     @ObservedObject var bikeProfiles: BikeProfileManager
     @ObservedObject var sensors: SensorHub
@@ -3866,14 +3877,14 @@ struct SettingsView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Pro Account").font(.headline)
-                            Text(betaAccountState.accountStatus)
+                            Text(proAccess.accountStatus)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } icon: {
-                        Image(systemName: betaAccountState == .betaPremium ? "checkmark.circle.fill" : "star.circle")
+                        Image(systemName: proAccess.hasPro ? "checkmark.circle.fill" : "star.circle")
                             .font(.title3)
-                            .foregroundStyle(betaAccountState == .betaPremium ? Color.green : Color.orange)
+                            .foregroundStyle(proAccess.hasPro ? Color.green : Color.green.opacity(0.45))
                             .frame(width: 28)
                     }
                     .padding(.vertical, 4)

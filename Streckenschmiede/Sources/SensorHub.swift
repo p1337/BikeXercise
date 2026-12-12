@@ -307,6 +307,15 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var reconnectTimer: DispatchSourceTimer?
     private var heartRateExpiryTimer: DispatchSourceTimer?
     private var healthVitalsSubscription: AnyCancellable?
+    private var proAccessSubscription: AnyCancellable?
+    // BLE and trainer decisions are serialized on the main queue. Read the
+    // current entitlement at the command boundary, never a cached menu flag.
+    private let trainerProAccessProvider: () -> Bool = {
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated {
+            ProAccessStore.shared.allows(.indoorTraining)
+        }
+    }
     private var foregroundActive = true
     private var nextAutoAttempt: [UUID: Date] = [:]
     private var publishPending = false
@@ -725,6 +734,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             queue: .main,
             options: [CBCentralManagerOptionRestoreIdentifierKey: "de.p1337.Streckenschmiede.SensorHub"]
         )
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let access = ProAccessStore.shared
+            self.proAccessSubscription = access.$state.map(\.hasPro).removeDuplicates().sink { [weak self] allowed in
+                // Use the delivered state: @Published emits before storing it.
+                if !allowed { self?.revokeProTrainerAccess() }
+            }
+        }
     }
 
     func preferredSourceID(for metric: SensorMetricKind) -> UUID? {
@@ -1263,6 +1280,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     func requestTrainerControl() { sendTrainerCommand(.requestControl) }
     func startTrainer() {
+        guard requireTrainerProAccess() else { return }
         guard trainerCanStart else { return }
         if trainerStopGate.state == .confirmed {
             guard trainerStopGate.beginNewSession(explicit: true, connected: trainerTransportReady, noPending: !trainerCommandInFlight) else { return }
@@ -1274,14 +1292,31 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         else { sendTrainerCommand(.pause) }
     }
 
+    var trainerPowerControlRange: FTMSValueRange? {
+        guard let id = trainerDeviceID else { return nil }
+        return TrainerTargetLimitPolicy.powerRange(ftmsPowerRanges[id],
+            isD100: RoadTrainerModelEvidence.isD100(records[id]?.model))
+    }
+
+    var trainerGradeControlRange: FTMSValueRange? {
+        guard let id = trainerDeviceID else { return nil }
+        let isD100 = RoadTrainerModelEvidence.isD100(records[id]?.model)
+        if trainerCapabilities.indoorBikeSimulation {
+            return TrainerTargetLimitPolicy.simulationRange(isD100: isD100)
+        }
+        guard trainerCapabilities.inclination else { return nil }
+        return TrainerTargetLimitPolicy.inclinationRange(ftmsInclinationRanges[id], isD100: isD100)
+    }
+
     @discardableResult
     func requestWorkoutPower(session: UUID, authorization: WorkoutTrainerAuthorization, step: Int, requested: Int) -> Bool {
+        guard requireTrainerProAccess() else { return false }
         guard authorization == currentWorkoutTrainerAuthorization,
               authorization.permits(trainer: trainerDeviceID, generation: trainerAuthorizationGeneration, ready: trainerTransportReady),
               let id = trainerDeviceID, trainerHasControl,
               trainerIsRunning, trainerCapabilities.power, !trainerCommandInFlight,
               trainerStopGate.permitsOrdinaryCommands,
-              let range = ftmsPowerRanges[id] else { return false }
+              let range = trainerPowerControlRange else { return false }
         let bounded = min(max(Double(requested), range.minimum), range.maximum)
         guard let quantized = try? range.quantized(bounded),
               quantized.isFinite, quantized >= Double(Int16.min), quantized <= Double(Int16.max) else { return false }
@@ -1362,11 +1397,6 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     func setTrainerPower(_ watts: Int) { sendTrainerCommand(.setPower(watts)) }
 
     func setTrainerGrade(_ percent: Double) {
-        if let id = trainerDeviceID, RoadTrainerModelEvidence.isD100(records[id]?.model),
-           !(0...6).contains(percent) {
-            trainerControlStatus = "D100: manuelle Steigung nur von 0 bis 6 %; keine aktive Talfahrt"
-            return
-        }
         if trainerCapabilities.indoorBikeSimulation {
             sendTrainerCommand(.setSimulationGrade(percent))
         } else {
@@ -1503,6 +1533,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     /// changing a gear must never acquire control or start the brake.
     @discardableResult
     func beginRoadTrainerControl(session: UUID, confirmedD100: Bool = false) -> Bool {
+        guard requireTrainerProAccess() else { return false }
         if let issue = roadTrainerIssue(explicitlyConfirmedD100: confirmedD100) {
             roadTrainerStatus = issue
             return false
@@ -1618,6 +1649,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     private func pollRoadTrainer() {
         guard let road = roadTrainer, road.phase != .stopping else { return }
+        guard requireTrainerProAccess() else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard foregroundActive, trainerDeviceID == road.trainer, trainerTransportReady,
               workoutTrainerOwnership.session == road.session,
@@ -2731,7 +2763,32 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
     }
 
+    private func requireTrainerProAccess() -> Bool {
+        guard trainerProAccessProvider() else {
+            revokeProTrainerAccess()
+            return false
+        }
+        return true
+    }
+
+    private func revokeProTrainerAccess() {
+        // A connected sensor alone is not our running trainer session. Never
+        // stop another app's workout merely because its status was observed.
+        let ownsControl = trainerHasControl || trainerPendingCommand != nil ||
+            roadTrainer != nil || workoutTrainerOwnership.session != nil
+        if ownsControl {
+            // Existing serialized Stop/ACK/recovery rules remain authoritative.
+            // In particular, a late Start ACK may only lead to the queued Stop.
+            emergencyStopTrainer()
+        } else if trainerStopGate.permitsOrdinaryCommands {
+            trainerControlStatus = "Diese Funktion ist nur für Pro. Indoor-Demo bleibt verfügbar."
+        }
+    }
+
     private func sendTrainerCommand(_ command: FTMSControlCommand, priorityStop: Bool = false, workoutSession: UUID? = nil) {
+        if command != .stop && command != .pause {
+            guard requireTrainerProAccess() else { return }
+        }
         if let id = trainerDeviceID, forgetPolicy.isForgotten(id),
            !(priorityStop && command == .stop) { return }
         if let owner = workoutTrainerOwnership.session, !priorityStop, workoutSession != owner { return }
@@ -2755,6 +2812,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return
         }
         do {
+            let isD100 = RoadTrainerModelEvidence.isD100(records[id]?.model)
+            let command = try TrainerTargetLimitPolicy.normalized(command, isD100: isD100,
+                powerRange: ftmsPowerRanges[id], inclinationRange: ftmsInclinationRanges[id])
             let payload = try FTMSControlCodec.encode(
                 command,
                 capabilities: ftmsCapabilities[id] ?? FTMSTargetCapabilities(),
@@ -2763,7 +2823,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 powerRange: ftmsPowerRanges[id]
             )
             // The ACK must confirm the actual quantized wire target.
-            trainerPendingCommand = try FTMSControlCodec.wireCommand(command, payload: payload)
+            let wireCommand = try FTMSControlCodec.wireCommand(command, payload: payload)
+            try TrainerTargetLimitPolicy.validateWire(wireCommand, isD100: isD100)
+            trainerPendingCommand = wireCommand
             let token = UUID()
             trainerPendingToken = token
             trainerWriteConfirmed = false
@@ -2779,6 +2841,8 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             trainerCommandTimeout = timeout
             peripheral.writeValue(payload, for: controlPoint, type: .withResponse)
             DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
+        } catch TrainerTargetLimitPolicy.Failure.noPermittedTarget {
+            trainerControlStatus = "Der gemeldete Wertebereich enthält kein Ziel innerhalb der D100-Grenzen"
         } catch FTMSControlError.unsupported {
             trainerControlStatus = "Diese Funktion meldet der Trainer nicht als unterstützt"
         } catch FTMSControlError.rangeUnavailable {
@@ -2800,6 +2864,13 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             recordTrainerProtocol(String(format: "Antwort 0x%02X passt nicht zu 0x%02X", response.requestOpcode, command.opcode))
             trainerControlStatus = "Unerwartete FTMS-Antwort – warte auf den laufenden Befehl"
             return
+        }
+        // Expiry can occur between the write and its indication, before the
+        // timer has fired. Mark terminal intent while the procedure is still
+        // pending, then drain this acknowledgement through the normal STOP
+        // path. Returning here would strand the in-flight command.
+        if command != .stop && command != .pause {
+            _ = requireTrainerProAccess()
         }
         guard trainerWriteConfirmed else {
             trainerDeferredResponse = response
