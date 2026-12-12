@@ -65,3 +65,31 @@ Der direkte Chat führt das erste Integrationspaket. Stündliche Läufe lesen di
 ## Abnahmekriterien und Abschluss
 
 Gezielte automatisierte Regressionen müssen echte Produktionspfade oder deren unverändert verwendete Policy abdecken. Native iOS-Kompilierung, Signatur und erreichbarer Download werden vor „veröffentlicht“ geprüft. Reale Trainerwirkung, iPhone-GPS-/UI-Bedienung und Health-Berechtigungen benötigen Robert bzw. entsprechende Hardware. Vollständige offene Liste: [ABNAHME_OFFEN.md](ABNAHME_OFFEN.md). Keine Abnahme wird durch Zeitdruck, CI oder Schweigen geschlossen.
+
+## Aufnahme der nächsten vollständigen Funktionspakete – vor Implementierung
+
+Robert hat während des heutigen Laufs nochmals ausdrücklich verlangt, alle neuen Änderungen und die bisherige TODO abzuarbeiten und den Release zu planen. Die Quellprüfung findet drei große noch fehlende produktive Verbindungen, die nicht als bloße Geräteabnahme bezeichnet werden dürfen. Diese Arbeit wird parallel zur Prüfung des ersten Pakets begonnen; zuerst benutzbare End-to-End-Funktionen, keine weiteren isolierten Entwürfe ohne Verbraucher.
+
+### BX-003/BX-021 – Bibliothek, Varianten und Streckenübersicht
+
+Bestehender Auftrag enthält ausdrücklich manuelles Zusammenführen/Trennen, spätere Zuordnung, konservative Variantenbündelung und optionale Weltkarte. Aktuell fehlen transaktionale Mehrfachzuordnung und ihre Oberfläche, dauerhafte Konsolidierung vorhandener automatischer Gruppen und die gemeinsame Karte. Geplant: nichtdestruktive Gruppenverwaltung mit gespeicherter manueller Herkunft; bewusst getrennte Fahrten bleiben bei späterer automatischer Indexierung getrennt. Danach konservative richtungs-/abdeckungsbezogene Variantenprüfung und begrenzte lokale Weltkartendarstellung mit Auswahl konkreter Fahrten. Originaldateien, Einzel-IDs, Video- und Trainingsbezüge bleiben erhalten. Separate datensparsame GPX-Streckenkopie aus erlaubten Koordinaten/Höhen/Segmentgrenzen; Originalexport bleibt getrennt.
+
+Zuständigkeit Agent trainer_review: UnifiedRideLibrary.swift, UnifiedRideStore.swift nur Mitgliedschafts-/Bibliotheksbereiche, neue Bibliotheks-/Karten-/Exportdateien und gezielte Tests. Keine Änderung an Health-Checkpointtabellen oder IndoorWorld. Vor Änderungen dieselben Abfragen für alte Mitgliedschaften, absichtliche Trennung, Rollback/Neustart, Umleitung/Gegenrichtung/Parallelweg und unveränderte Originale testen. Vorhandene BX-003/BX-021-Abnahmen bleiben offen.
+
+### BX-020 – sichtbarer Original- und Bestzeit-Ghost
+
+Der atomare Snapshot der konkret ausgewählten historischen Fahrt ist bereits integriert; produktiver Ghost-Kern, Referenzauswahl und Karten-/Abstandsverbraucher fehlen. Geplant: aus tatsächlichen Zeit-/Distanzreihen der ausgewählten Originalfahrt und gültiger vergleichbarer Bestfahrt eine Referenz erstellen. Gleiche Richtung, vollständige Start-/Zielabdeckung und gleiche Vergleichszeitbasis verlangen; Gegenrichtung, kürzere Variante, fehlende Zeiten, Segmentlücken und unklare Pausen nicht als Bestzeit nutzen. Original und Bestzeit gleichzeitig unterscheiden; identische Referenz als „Original · Bestzeit“ zusammenfassen. Kein aus Gesamtdauer erfundenes Bewegungsprofil. Gemeinsamer Zustandskern für Pause, Fortsetzen, Neustart und Referenzende; sichtbare Marker und Live-Differenzen in tatsächlich angeschlossenen Nachfahransichten. Fehlende Referenzen verständlich anzeigen, Nachfahrt bleibt möglich.
+
+Zuständigkeit Agent build_status: neue Ghost-Policy/Referenz-/Darstellungsdateien und Tests; IndoorWorldView erst nach Roots Freigabe der Pro-Integration. Outdoor-Aufrufstelle im großen Hauptview mit Root abstimmen; keine konkurrierende Änderung an RideTracker/Health. Bestehende BX-020/T01 bleibt maßgeblich; neu publizierten echten Umfang und offene Unterfälle genau nennen.
+
+### BX-004 – tatsächlicher automatischer Health-Export
+
+Vorhandene Reconciliation-, SQLite-Checkpoint- und Coordinator-Kerne haben bislang keinen produktiven Health-Schreibadapter/Caller. Geplant: echte HealthKit-Adapter für vorhandene eindeutige Exportkennung, verifizierbare Workout-/Route-Reconciliation und idempotente Wiederholung; positiv gespeicherte Herkunft einer tatsächlich als Outdoor-Radfahrt gestarteten Sitzung plus vorhandener vollständiger Rohgeschwindigkeitsnachweis, strikt unter 70 km/h. Unklare Alt-/Demo-/Auto-/Testfahrten nicht nachträglich als echte Radfahrt klassifizieren. Bestehende Fahrten/Checkpoints und importierte Health-Originale erhalten. Schreibautorisierung über iOS und verständliche Einstellung; keine Schreibfreigabe aus leerer Leseliste ableiten. Fehlgeschlagene Workout-/Routenstufen getrennt fortsetzen. Scheduler bei Abschluss und im Vordergrund; keine garantierte Hintergrundzustellung ohne tatsächlich passendes signiertes Entitlement. NSHealthUpdateUsageDescription ergänzen. Keine Änderung am Signierungsprofil.
+
+Zuständigkeit Agent click_review nach Abschluss des Pro-Reviews: HealthExport-Adapter/Scheduler und eigene neue Tests; Herkunfts-/Finalisierungsanschluss mit Root abstimmen. UnifiedRideStore-Mitgliedschaftscode bleibt beim Bibliotheksagenten. Vor Veröffentlichung echte native Health-API-Kompilierung und gezielte Reconciliation-/Deduplizierungstests; reale Health-Schreibfreigabe und Sichtkontrolle auf Roberts iPhone bleiben erforderlich. BX-004/T01/T06/T07 und vorhandene weitere Fälle bleiben offen.
+
+### BX-014 – unabhängige Release-Vorbereitung
+
+Root inventarisiert tatsächlich genutzte Required-Reason-APIs und ergänzt ein entsprechend begrenztes Privacy-Manifest samt Bundleprüfung. Kein ungeprüfter No-Collection-/Datenschutznachweis. Öffentliche Datenschutzerklärung, verifizierter Verantwortlicher/Kontakt, StoreKit-Produkte, verifizierter Store-Trial, App-Store-Verteilung und Einreichung bleiben konkrete separate Voraussetzungen des kommerziellen Releases. Der heutige bestehende Ad-hoc-Kanal wird unverändert für die Geräteprüfung verwendet.
+
+Diese Pakete sind vor Beginn dokumentiert. Bei Konflikten mit dem ersten Paket oder laufender CI zuerst den letzten gemeinsamen Head abgleichen. Nicht abgenommene Funktionen bleiben offen, auch wenn Code und Build fertig sind.
