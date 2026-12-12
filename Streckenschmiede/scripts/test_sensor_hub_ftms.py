@@ -83,6 +83,9 @@ def main() -> None:
         "private func invalidateIndoorClickInputs(",
         "private func sendTrainerCommand(", "private func handleTrainerResponse(",
         "private func requireTrainerProAccess(", "private func revokeProTrainerAccess(",
+        "private func restorePersistedTrainerRecovery(", "private func recordTrainerRecovery(",
+        "private func persistTrainerBeforeMotion(", "private func clearPersistedTrainerRecovery(",
+        "var trainerCanAcknowledgeManualStop:", "func acknowledgeManualTrainerStop(",
         "private func handleTrainerStatus(", "private func publishTrainerMetadata(", "private func publishConfirmedTrainerTargets(",
         "private func failTrainerCommand(", "private func clearTrainerProcedure(",
         "private func loseTrainerControl(",
@@ -122,7 +125,7 @@ def main() -> None:
             sdk_args = ["-sdk", sdk]
         command = [args.swiftc, *sdk_args, "-swift-version", "5",
                    str(sources / "FTMSControl.swift"), str(sources / "RoadTrainerPowerRamp.swift"),
-                   str(sources / "TrainerTargetLimitPolicy.swift"),
+                   str(sources / "TrainerTargetLimitPolicy.swift"), str(sources / "TrainerRecoveryJournal.swift"),
                    str(sources / "RoadTrainerSimulation.swift"), str(sources / "ClickBridgeCore.swift"),
                    str(sources / "SensorForgetPolicy.swift"), str(sources / "SensorSourceSelection.swift"),
                    str(sources / "RoadTrainerCompatibility.swift"),

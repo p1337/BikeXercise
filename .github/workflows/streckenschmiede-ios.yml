@@ -28,6 +28,8 @@ jobs:
       contents: read
       pages: read
     runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 90
     environment: apple-signing
     steps:
@@ -51,15 +53,32 @@ jobs:
       - name: Resolve live GitHub Pages URL
         id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - name: Use selected Xcode
-        run: xcodebuild -version
+      - name: Verify release Xcode and iOS SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 - <<'PYSDK'
+          import subprocess
+          version = subprocess.check_output(["xcodebuild", "-version"], text=True).splitlines()[0].split()[1]
+          sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True).strip()
+          if int(version.split(".")[0]) < 26 or int(sdk.split(".")[0]) < 26:
+              raise SystemExit("Release requires Xcode 26+ and the iOS 26+ SDK")
+          print("Verified toolchain:", version, "iOS SDK:", sdk)
+          PYSDK
       - name: Validate Swift syntax
         run: xcrun swiftc -frontend -parse Streckenschmiede/Sources/*.swift
       - name: Compile native app sources before regression suite
         run: |
           xcrun --sdk iphoneos swiftc -emit-sil -whole-module-optimization -parse-as-library -swift-version 5 -D HEALTHKIT_ENABLED -module-name BikeXercise -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Streckenschmiede/Sources/*.swift -o /dev/null
+      - name: Compile native app without optional HealthKit integration
+        run: |
+          xcrun --sdk iphoneos swiftc -emit-sil -whole-module-optimization -parse-as-library -swift-version 5 -module-name BikeXercise -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Streckenschmiede/Sources/*.swift -o /dev/null
       - name: Test actual SensorHub FTMS initialization and command sequences
         run: python3 Streckenschmiede/scripts/test_sensor_hub_ftms.py . --swiftc "$(xcrun --find swiftc)"
+      - name: Test durable original-trainer recovery across process restarts
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/TrainerRecoveryJournal.swift Streckenschmiede/Tests/TrainerRecoveryJournalSelfTest.swift -o "$RUNNER_TEMP/trainer-recovery-tests"
+          "$RUNNER_TEMP/trainer-recovery-tests"
       - name: Test actual Click callbacks and reconnect input lifecycle
         run: python3 Streckenschmiede/scripts/test_sensor_hub_click.py . --swiftc "$(xcrun --find swiftc)"
       - name: Test Free Pro trial persistence and real Indoor access
@@ -88,11 +107,11 @@ jobs:
           "$RUNNER_TEMP/health-speed-tests"
           xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Tests/HealthSpeedCoverageSelfTest.swift -o "$RUNNER_TEMP/health-speed-coverage-tests"
           "$RUNNER_TEMP/health-speed-coverage-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthSpeedPersistenceSelfTest.swift -o "$RUNNER_TEMP/health-speed-persistence-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthSpeedPersistenceSelfTest.swift -o "$RUNNER_TEMP/health-speed-persistence-tests"
           "$RUNNER_TEMP/health-speed-persistence-tests"
           xcrun swiftc Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Tests/HealthRidePauseTimelineTest.swift -o "$RUNNER_TEMP/health-pause-timeline-tests"
           "$RUNNER_TEMP/health-pause-timeline-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthPausePersistenceSelfTest.swift -o "$RUNNER_TEMP/health-pause-persistence-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/HealthPausePersistenceSelfTest.swift -o "$RUNNER_TEMP/health-pause-persistence-tests"
           "$RUNNER_TEMP/health-pause-persistence-tests"
       - name: Test Health export reconciliation and durable SQLite claims
         run: |
@@ -100,6 +119,10 @@ jobs:
           "$RUNNER_TEMP/health-export-reconciliation-tests"
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Sources/HealthExportCheckpointTable.swift Streckenschmiede/Tests/HealthExportCheckpointTableSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/health-export-checkpoint-tests"
           "$RUNNER_TEMP/health-export-checkpoint-tests"
+      - name: Test real outdoor export payload original provenance and recovery
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalGPXFingerprint.swift Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalArchiveWriteGate.swift Streckenschmiede/Sources/HealthExportPayload.swift Streckenschmiede/Sources/HealthExportArchiveBridge.swift Streckenschmiede/Sources/HealthExportRetryPolicy.swift Streckenschmiede/Tests/HealthExportPayloadSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/health-export-payload-tests"
+          "$RUNNER_TEMP/health-export-payload-tests"
       - name: Test durable Health export coordinator
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthExportReconciliation.swift Streckenschmiede/Sources/HealthExportCheckpointTable.swift Streckenschmiede/Sources/HealthExportCoordinator.swift Streckenschmiede/Tests/HealthExportCoordinatorSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/health-export-coordinator-tests"
@@ -107,12 +130,12 @@ jobs:
       - name: Test original ride archive storage and read-only inventory
         run: |
           for test in HealthOriginalNativeCoreSelfTest HealthOriginalInventoryDBSelfTest HealthOriginalPendingIntentIntegritySelfTest BackupFingerprintSelfTest HealthOriginalArchiveLifecycleSelfTest; do
-            xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalGPXFingerprint.swift Streckenschmiede/Sources/HealthOriginalRemovalRecovery.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalInventoryDB.swift Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Sources/UnifiedRideDBAccessGate.swift Streckenschmiede/Sources/HealthOriginalArchiveLifecycle.swift Streckenschmiede/Sources/HealthOriginalArchiveWriteGate.swift "Streckenschmiede/Tests/$test.swift" -lsqlite3 -o "$RUNNER_TEMP/$test"
+            xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/HealthRideOriginalSamplesCore.swift Streckenschmiede/Sources/HealthOriginalRemovalIdentity.swift Streckenschmiede/Sources/HealthOriginalGPXFingerprint.swift Streckenschmiede/Sources/HealthOriginalRemovalRecovery.swift Streckenschmiede/Sources/HealthOriginalSamplesChunkTable.swift Streckenschmiede/Sources/HealthOriginalInventoryDB.swift Streckenschmiede/Sources/UnifiedRideDBStoragePathPolicy.swift Streckenschmiede/Sources/UnifiedRideDBAccessGate.swift Streckenschmiede/Sources/HealthOriginalArchiveLifecycle.swift Streckenschmiede/Sources/HealthOriginalArchiveWriteGate.swift "Streckenschmiede/Tests/$test.swift" -lsqlite3 -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done
-          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveInventorySelfTest.swift -o "$RUNNER_TEMP/ride-archive-inventory-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveInventorySelfTest.swift -o "$RUNNER_TEMP/ride-archive-inventory-tests"
           "$RUNNER_TEMP/ride-archive-inventory-tests"
-          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveHardlinkSelfTest.swift -o "$RUNNER_TEMP/ride-archive-hardlink-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift -swift-version 5 Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveHardlinkSelfTest.swift -o "$RUNNER_TEMP/ride-archive-hardlink-tests"
           "$RUNNER_TEMP/ride-archive-hardlink-tests"
       - name: Test isolated native original archive owner candidate
         run: bash Streckenschmiede/scripts/test_archive_owner.sh "$GITHUB_WORKSPACE"
@@ -171,57 +194,57 @@ jobs:
           "$RUNNER_TEMP/indoor-road-tests"
       - name: Test ride session state and recovery
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Tests/RideSessionEngineSelfTest.swift -o "$RUNNER_TEMP/ride-session-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Tests/RideSessionEngineSelfTest.swift -o "$RUNNER_TEMP/ride-session-tests"
           "$RUNNER_TEMP/ride-session-tests"
           xcrun swiftc Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Tests/RideSessionOwnershipEvidenceSelfTest.swift -o "$RUNNER_TEMP/ride-session-owner-tests"
           "$RUNNER_TEMP/ride-session-owner-tests"
           xcrun swiftc Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Tests/DurableRideSnapshotVerificationSelfTest.swift -o "$RUNNER_TEMP/durable-ride-snapshot-tests"
           "$RUNNER_TEMP/durable-ride-snapshot-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideResetUnindexedFilePolicy.swift Streckenschmiede/Tests/RideResetUnindexedFilePolicySelfTest.swift -o "$RUNNER_TEMP/ride-reset-identity-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideResetUnindexedFilePolicy.swift Streckenschmiede/Tests/RideResetUnindexedFilePolicySelfTest.swift -o "$RUNNER_TEMP/ride-reset-identity-tests"
           "$RUNNER_TEMP/ride-reset-identity-tests"
       - name: Test ride sensor recording and GPX persistence
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/ride-sensor-recording-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/ride-sensor-recording-tests"
           "$RUNNER_TEMP/ride-sensor-recording-tests"
       - name: Test robust GPS grade estimation
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideGradeEstimator.swift Streckenschmiede/Tests/RideGradeEstimatorSelfTest.swift -o "$RUNNER_TEMP/ride-grade-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/RideGradeEstimator.swift Streckenschmiede/Tests/RideGradeEstimatorSelfTest.swift -o "$RUNNER_TEMP/ride-grade-tests"
           "$RUNNER_TEMP/ride-grade-tests"
       - name: Test robust GPX 1.0 and 1.1 import and export
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Tests/GPXCodecSelfTest.swift -o "$RUNNER_TEMP/gpx-codec-tests"
           "$RUNNER_TEMP/gpx-codec-tests"
       - name: Test TCX CSV and FIT ride export
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         env:
           FIT_FIXTURE_PATH: ${{ runner.temp }}/bikexercise-reference.fit
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideFileExport.swift Streckenschmiede/Tests/RideFileExportSelfTest.swift -o "$RUNNER_TEMP/ride-file-export-tests"
           "$RUNNER_TEMP/ride-file-export-tests"
       - name: Validate FIT with official Garmin decoder
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           set -euo pipefail
           FIT_SDK_DIR=$(mktemp -d "$RUNNER_TEMP/garmin-fit-sdk.XXXXXX")
           npm install --prefix "$FIT_SDK_DIR" --no-save --ignore-scripts @garmin/fitsdk@21.217.0
           node Streckenschmiede/scripts/validate_fit.mjs "file://$FIT_SDK_DIR/node_modules/@garmin/fitsdk/src/index.js" "$RUNNER_TEMP/bikexercise-reference.fit"
       - name: Test GPX TCX CSV and FIT route import
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         env:
           FIT_FIXTURE_PATH: ${{ runner.temp }}/bikexercise-reference.fit
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideFileExport.swift Streckenschmiede/Sources/RideFileImport.swift Streckenschmiede/Tests/RideFileImportSelfTest.swift -o "$RUNNER_TEMP/ride-file-import-tests"
           "$RUNNER_TEMP/ride-file-import-tests"
       - name: Test ride detail chart series and segment boundaries
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideDetailSeries.swift Streckenschmiede/Tests/RideDetailSeriesSelfTest.swift -o "$RUNNER_TEMP/ride-detail-series-tests"
           "$RUNNER_TEMP/ride-detail-series-tests"
       - name: Test local audio library filtering and ordering
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/LocalAudioLibraryCore.swift Streckenschmiede/Tests/LocalAudioLibraryCoreSelfTest.swift -o "$RUNNER_TEMP/local-audio-library-tests"
           "$RUNNER_TEMP/local-audio-library-tests"
@@ -244,22 +267,22 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/OutdoorRecordingPolicy.swift Streckenschmiede/Tests/OutdoorRecordingPolicySelfTest.swift -o "$RUNNER_TEMP/outdoor-recording-policy-tests"
           "$RUNNER_TEMP/outdoor-recording-policy-tests"
       - name: Test automatic daily ride rollover
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/DailyRidePolicy.swift Streckenschmiede/Tests/DailyRidePolicySelfTest.swift -o "$RUNNER_TEMP/daily-ride-tests"
           "$RUNNER_TEMP/daily-ride-tests"
       - name: Test persistent ride history and separate same-day rides
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveSelfTest.swift -o "$RUNNER_TEMP/ride-archive-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/RideArchiveSelfTest.swift -o "$RUNNER_TEMP/ride-archive-tests"
           "$RUNNER_TEMP/ride-archive-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/ArchiveRetentionSelfTest.swift -o "$RUNNER_TEMP/archive-retention-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Tests/ArchiveRetentionSelfTest.swift -o "$RUNNER_TEMP/archive-retention-tests"
           "$RUNNER_TEMP/archive-retention-tests"
           xcrun swiftc Streckenschmiede/Sources/RideHistoryDeletionPolicy.swift Streckenschmiede/Tests/RideHistoryDeletionPolicySelfTest.swift -o "$RUNNER_TEMP/history-ownership-tests"
           "$RUNNER_TEMP/history-ownership-tests"
       - name: Test ride statistics, periods, buckets and records
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideStatisticsCore.swift Streckenschmiede/Tests/RideStatisticsCoreSelfTest.swift -o "$RUNNER_TEMP/ride-statistics-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideArchive.swift Streckenschmiede/Sources/RideStatisticsCore.swift Streckenschmiede/Tests/RideStatisticsCoreSelfTest.swift -o "$RUNNER_TEMP/ride-statistics-tests"
           "$RUNNER_TEMP/ride-statistics-tests"
       - name: Test persistent bike profiles and wheel sizing
         run: |
@@ -294,22 +317,22 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Tests/RiderProfileSizeSelfTest.swift -o "$RUNNER_TEMP/RiderProfileSizeSelfTest"
           "$RUNNER_TEMP/RiderProfileSizeSelfTest"
       - name: Test preferred sensor sources and automatic fallback
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/SensorSourceSelection.swift Streckenschmiede/Tests/SensorSourceSelectionSelfTest.swift -o "$RUNNER_TEMP/sensor-source-tests"
           "$RUNNER_TEMP/sensor-source-tests"
       - name: Test structured indoor workout plans and interval timing
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorWorkoutCore.swift Streckenschmiede/Tests/IndoorWorkoutCoreSelfTest.swift -o "$RUNNER_TEMP/indoor-workout-tests"
           "$RUNNER_TEMP/indoor-workout-tests"
       - name: Test persistent custom indoor workout plans
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/IndoorWorkoutCore.swift Streckenschmiede/Sources/IndoorWorkoutPlanStore.swift Streckenschmiede/Tests/IndoorWorkoutPlanStoreSelfTest.swift -o "$RUNNER_TEMP/indoor-workout-store-tests"
           "$RUNNER_TEMP/indoor-workout-store-tests"
       - name: Test foreground and recording location modes
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/LocationModePolicy.swift Streckenschmiede/Tests/LocationModePolicySelfTest.swift -o "$RUNNER_TEMP/location-mode-tests"
           "$RUNNER_TEMP/location-mode-tests"
@@ -317,12 +340,28 @@ jobs:
         run: |
           xcrun swiftc Streckenschmiede/Sources/MapCameraPolicy.swift Streckenschmiede/Tests/MapCameraPolicySelfTest.swift -o "$RUNNER_TEMP/map-camera-tests"
           "$RUNNER_TEMP/map-camera-tests"
+      - name: Test atomic manual route merge split and index provenance
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/LibraryRouteMembership.swift Streckenschmiede/Sources/LibraryRouteMembershipTable.swift Streckenschmiede/Tests/LibraryRouteMembershipSelfTest.swift -lsqlite3 -o "$RUNNER_TEMP/library-membership-tests"
+          "$RUNNER_TEMP/library-membership-tests"
+      - name: Test conservative route variants and protected manual groups
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/LibraryRouteMembership.swift Streckenschmiede/Sources/LibraryRouteVariantMatcher.swift Streckenschmiede/Sources/LibraryRouteConsolidation.swift Streckenschmiede/Tests/LibraryRouteVariantSelfTest.swift -o "$RUNNER_TEMP/library-route-variant-tests"
+          "$RUNNER_TEMP/library-route-variant-tests"
+      - name: Test minimal route copies and unchanged original data
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/LibraryRouteGeometry.swift Streckenschmiede/Sources/LibraryRouteVariantMatcher.swift Streckenschmiede/Sources/LibraryRouteShareExport.swift Streckenschmiede/Tests/LibraryRouteShareSelfTest.swift -o "$RUNNER_TEMP/library-route-share-tests"
+          "$RUNNER_TEMP/library-route-share-tests"
+      - name: Test world map bounds clusters and original segment gaps
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/LibraryRouteGeometry.swift Streckenschmiede/Sources/LibraryRouteVariantMatcher.swift Streckenschmiede/Sources/LibraryWorldMapGeometry.swift Streckenschmiede/Tests/LibraryWorldMapSelfTest.swift -o "$RUNNER_TEMP/library-world-map-tests"
+          "$RUNNER_TEMP/library-world-map-tests"
       - name: Test stable library display and indoor metric provenance
         run: |
           xcrun swiftc Streckenschmiede/Sources/LibraryRouteDisplayPolicy.swift Streckenschmiede/Sources/IndoorHUDPolicy.swift Streckenschmiede/Tests/LibraryAndIndoorHUDPolicySelfTest.swift -o "$RUNNER_TEMP/library-indoor-hud-tests"
           "$RUNNER_TEMP/library-indoor-hud-tests"
       - name: Test configurable cockpit layouts
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/CockpitConfiguration.swift Streckenschmiede/Tests/CockpitConfigurationSelfTest.swift -o "$RUNNER_TEMP/cockpit-configuration-tests"
           "$RUNNER_TEMP/cockpit-configuration-tests"
@@ -331,12 +370,12 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/RideDisplayAwakePolicy.swift Streckenschmiede/Tests/RideDisplayAwakePolicySelfTest.swift -o "$RUNNER_TEMP/ride-display-awake-tests"
           "$RUNNER_TEMP/ride-display-awake-tests"
       - name: Test safe map tile URL templates
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/TileURLTemplate.swift Streckenschmiede/Tests/TileURLTemplateSelfTest.swift -o "$RUNNER_TEMP/tile-url-tests"
           "$RUNNER_TEMP/tile-url-tests"
       - name: Test route progress and maneuver guidance
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Tests/NavigationCoreSelfTest.swift -o "$RUNNER_TEMP/navigation-tests"
           "$RUNNER_TEMP/navigation-tests"
@@ -345,17 +384,17 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/RiderProfileInputCore.swift Streckenschmiede/Sources/RiderHealthPrefillCore.swift Streckenschmiede/Sources/RiderHealthPrefillPersistence.swift Streckenschmiede/Sources/BikeProfile.swift Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutingProviderCore.swift Streckenschmiede/Sources/RoadElevationWindow.swift Streckenschmiede/Sources/RoadElevationProviderPolicy.swift Streckenschmiede/Tests/RoutingProviderSelfTest.swift -o "$RUNNER_TEMP/routing-provider-tests"
           "$RUNNER_TEMP/routing-provider-tests"
       - name: Test active route persistence and validation
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RoutePlanStore.swift Streckenschmiede/Tests/RoutePlanStoreSelfTest.swift -o "$RUNNER_TEMP/route-store-tests"
           "$RUNNER_TEMP/route-store-tests"
       - name: Test explicit route start confirmation
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/RouteActivationConfirmation.swift Streckenschmiede/Tests/RouteActivationConfirmationSelfTest.swift -o "$RUNNER_TEMP/route-activation-tests"
           "$RUNNER_TEMP/route-activation-tests"
       - name: Test persistent map markers and validation
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/NavigationCore.swift Streckenschmiede/Sources/MapMarkerStore.swift Streckenschmiede/Tests/MapMarkerStoreSelfTest.swift -o "$RUNNER_TEMP/map-marker-store-tests"
           "$RUNNER_TEMP/map-marker-store-tests"
@@ -375,7 +414,7 @@ jobs:
           "$RUNNER_TEMP/vitals-sensor-source-tests"
           xcrun swiftc Streckenschmiede/Sources/CockpitConfiguration.swift Streckenschmiede/Tests/CockpitConfigurationSelfTest.swift -o "$RUNNER_TEMP/vitals-cockpit-tests"
           "$RUNNER_TEMP/vitals-cockpit-tests"
-          xcrun swiftc Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/vitals-recording-tests"
+          xcrun swiftc Streckenschmiede/Sources/HealthRideActivityOrigin.swift Streckenschmiede/Sources/HealthRideSpeedCapture.swift Streckenschmiede/Sources/HealthRidePauseTimeline.swift Streckenschmiede/Sources/RideSessionOwnershipEvidence.swift Streckenschmiede/Sources/RideSessionEngine.swift Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/RideSensorRecording.swift Streckenschmiede/Tests/RideSensorRecordingSelfTest.swift -o "$RUNNER_TEMP/vitals-recording-tests"
           "$RUNNER_TEMP/vitals-recording-tests"
       - name: Test FTMS trainer control codec and safety limits
         run: |
@@ -420,30 +459,34 @@ jobs:
           xcrun swiftc Streckenschmiede/Sources/IndoorGearKinematics.swift Streckenschmiede/Tests/IndoorGearKinematicsSelfTest.swift -o "$RUNNER_TEMP/indoor-gear-kinematics-tests"
           "$RUNNER_TEMP/indoor-gear-kinematics-tests"
       - name: Test camera sync payload integrity and privacy
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraSyncPayload.swift Streckenschmiede/Sources/CameraSyncCaptureTimeline.swift Streckenschmiede/Tests/CameraSyncPayloadSelfTest.swift -o "$RUNNER_TEMP/camera-sync-payload-tests"
           "$RUNNER_TEMP/camera-sync-payload-tests"
       - name: Test robust camera offset and drift alignment
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraSyncPayload.swift Streckenschmiede/Sources/CameraSyncAlignment.swift Streckenschmiede/Tests/CameraSyncAlignmentSelfTest.swift -o "$RUNNER_TEMP/camera-sync-alignment-tests"
           "$RUNNER_TEMP/camera-sync-alignment-tests"
       - name: Test camera video inspection policy
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraVideoInspectionCore.swift Streckenschmiede/Tests/CameraVideoInspectionSelfTest.swift -o "$RUNNER_TEMP/camera-video-inspection-tests"
           "$RUNNER_TEMP/camera-video-inspection-tests"
       - name: Test bounded camera video QR scan policy
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/CameraSyncPayload.swift Streckenschmiede/Sources/CameraSyncAlignment.swift Streckenschmiede/Sources/CameraVideoQRScanCore.swift Streckenschmiede/Tests/CameraVideoQRScanCoreSelfTest.swift -o "$RUNNER_TEMP/camera-video-qr-scan-tests"
           "$RUNNER_TEMP/camera-video-qr-scan-tests"
       - name: Test persistent ride video links
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         run: |
           xcrun swiftc Streckenschmiede/Sources/RideVideoLink.swift Streckenschmiede/Tests/RideVideoLinkSelfTest.swift -o "$RUNNER_TEMP/ride-video-link-tests"
           "$RUNNER_TEMP/ride-video-link-tests"
+      - name: Test real original and best Ghost reference playback
+        run: |
+          xcrun swiftc -swift-version 5 Streckenschmiede/Sources/GPXCodec.swift Streckenschmiede/Sources/GhostReference.swift Streckenschmiede/Sources/GhostGPXAdapter.swift Streckenschmiede/Sources/GhostLiveComparison.swift Streckenschmiede/Sources/GhostTrainingCapture.swift Streckenschmiede/Tests/GhostReplaySelfTest.swift -o "$RUNNER_TEMP/ghost-replay-tests"
+          "$RUNNER_TEMP/ghost-replay-tests"
       - name: Test exact selected history replay identity
         run: |
           xcrun swiftc -swift-version 5 Streckenschmiede/Sources/SelectedRideReplaySource.swift Streckenschmiede/Tests/SelectedRideReplaySourceSelfTest.swift -o "$RUNNER_TEMP/selected-replay-tests"
@@ -464,7 +507,7 @@ jobs:
         working-directory: Streckenschmiede
         run: xcodegen generate
       - name: Build and capture iPhone simulator UI
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         working-directory: Streckenschmiede
         run: |
           set -euo pipefail
@@ -490,7 +533,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ui"
           xcrun simctl io "$DEVICE_ID" screenshot "$RUNNER_TEMP/ui/outdoor.png"
       - name: Upload iPhone UI screenshot
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:
@@ -499,13 +542,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Compile iPhone app without signing
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         working-directory: Streckenschmiede
         run: |
           set -o pipefail
           xcodebuild -project BikeXercise.xcodeproj -scheme BikeXercise -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/unsigned" CODE_SIGNING_ALLOWED=NO build
       - name: Upload compiled app for diagnostics
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_validation) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-validation]')) }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:
@@ -713,6 +756,11 @@ jobs:
           info = plistlib.loads((Path(os.environ["APP_PATH"]) / "Info.plist").read_bytes())
           marker = verify_export_marker(profile, signed, info, os.environ["BETA_CHANNEL"])
           print("Verified signed beta channel marker:", marker)
+          manifest = plistlib.loads((Path(os.environ["APP_PATH"]) / "PrivacyInfo.xcprivacy").read_bytes())
+          expected_manifest = plistlib.loads(Path("Streckenschmiede/PrivacyInfo.xcprivacy").read_bytes())
+          if manifest != expected_manifest:
+              raise ValueError("Exported app privacy manifest differs from the reviewed source")
+          print("Verified required-reason API manifest in the signed exported app.")
           print("Verified Apple Distribution signature, embedded OTA profile, Wi-Fi and HealthKit entitlements.")
           PY
           mkdir -p "$RUNNER_TEMP/site"

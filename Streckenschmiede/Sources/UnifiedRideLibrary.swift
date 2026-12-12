@@ -15,7 +15,7 @@ struct UnifiedRideLibrary: View {
     @ObservedObject var sensors: SensorHub
     let activeRoute: RideRoutePlan?
     @State private var records: [LibraryRideRecord] = []
-    @State private var memberships: [String: String] = [:]
+    @State private var membershipSnapshot = LibraryRouteMembershipSnapshot.empty
     @State private var trainings: [LibraryTrainingSession] = []
     @State private var indexing = false
     @State private var reindexRequested = false
@@ -23,6 +23,7 @@ struct UnifiedRideLibrary: View {
     @State private var message = ""
     @State private var importing = false
     @State private var pendingDelete: UnifiedRideItem?
+    @State private var editingRide: LibraryRouteRideSummary?
     @State private var loaded = false
     #if HEALTHKIT_ENABLED
     @ObservedObject private var health = HealthRouteLibrary.shared
@@ -41,6 +42,36 @@ struct UnifiedRideLibrary: View {
         }
         return (local + records.map { UnifiedRideItem(record: $0) })
             .sorted { $0.record.date == $1.record.date ? $0.id < $1.id : $0.record.date > $1.record.date }
+    }
+
+    private var memberships: [String: String] { membershipSnapshot.memberships }
+
+    private var rideSummaries: [LibraryRouteRideSummary] {
+        allItems.map { LibraryRouteRideSummary(id: $0.id, title: $0.record.title,
+            date: $0.record.date, hasRoute: $0.record.hasRoute) }
+    }
+
+    private var worldMapSources: [LibraryWorldMapSource] {
+        allItems.filter { $0.record.hasRoute }.map { item in
+            LibraryWorldMapSource(id: item.id, title: item.record.title,
+                sourceLabel: item.record.source, date: item.record.date,
+                distance: item.record.distance, localRideID: item.entry?.rideID,
+                localURL: item.entry.flatMap { ride.historyGPXURL(for: $0) })
+        }
+    }
+
+    @ViewBuilder private func mapDetail(_ selectedID: String) -> some View {
+        if let item = allItems.first(where: { $0.id == selectedID }) {
+            ScrollView {
+                UnifiedRideCard(ride: ride, sensors: sensors, item: item,
+                    related: allItems.filter { groupID($0.id) == groupID(item.id) },
+                    trainings: history(item), onDelete: nil, onManage: nil)
+                    .padding(12)
+            }.navigationTitle("Ausgewählte Fahrt").navigationBarTitleDisplayMode(.inline)
+        } else {
+            ContentUnavailableView("Fahrt nicht verfügbar", systemImage: "map",
+                description: Text("Die ausgewählte Fahrt ist nicht mehr in der Bibliothek vorhanden."))
+        }
     }
 
     private func groupID(_ id: String) -> String { memberships[id] ?? id }
@@ -103,7 +134,8 @@ struct UnifiedRideLibrary: View {
                     let item = group.representative
                     UnifiedRideCard(ride: ride, sensors: sensors, item: item,
                         related: group.members, trainings: history(item),
-                        onDelete: { pendingDelete = item })
+                        onDelete: { pendingDelete = item },
+                        onManage: { id in editingRide = rideSummaries.first { $0.id == id } })
                 }
                 if !standaloneTraining.isEmpty {
                     Text("Training ohne gespeicherte Route").font(.headline)
@@ -123,6 +155,12 @@ struct UnifiedRideLibrary: View {
         .navigationTitle("Aufgezeichnete Fahrten")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    LibraryWorldMapView(sources: worldMapSources, memberships: memberships) { mapDetail($0) }
+                } label: { Image(systemName: "map") }
+                .accessibilityLabel("Fahrtenweltkarte öffnen")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink { RideStatisticsView(ride: ride) } label: {
                     Image(systemName: "chart.bar.xaxis")
@@ -195,6 +233,12 @@ struct UnifiedRideLibrary: View {
 
     var body: some View {
         libraryUpdates
+        .sheet(item: $editingRide) { selected in
+            LibraryRouteGroupEditor(selectedRideID: selected.id, rides: rideSummaries,
+                snapshot: membershipSnapshot) { updated in
+                    if updated.revision >= membershipSnapshot.revision { membershipSnapshot = updated }
+                }
+        }
         .confirmationDialog("Fahrt lokal löschen?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             presenting: pendingDelete) { item in
@@ -216,7 +260,7 @@ struct UnifiedRideLibrary: View {
     private func reloadStored() {
         do {
             records = try UnifiedRideStore.records()
-            memberships = try UnifiedRideStore.routeMemberships()
+            membershipSnapshot = try UnifiedRideStore.routeMembershipSnapshot()
             trainings = try UnifiedRideStore.trainingSessions()
         }
         catch { message = error.localizedDescription }
@@ -247,47 +291,33 @@ struct UnifiedRideLibrary: View {
     }
 
     private func indexRoutePass() async {
-        let candidates = allItems.filter { $0.record.hasRoute }
+        let changingRideID: UUID? = ride.active || ride.recoveryAvailable || ride.hasArchiveAwaitingSave ? ride.rideID : nil
+        let candidates = allItems.filter { $0.record.hasRoute && ($0.entry == nil || $0.entry?.rideID != changingRideID) }
             .sorted { $0.record.date == $1.record.date ? $0.id < $1.id : $0.record.date < $1.record.date }
             .map { item in
-                (id: item.id, url: item.entry.flatMap { ride.historyGPXURL(for: $0) })
+                (id: item.id, localRideID: item.entry?.rideID, url: item.entry.flatMap { ride.historyGPXURL(for: $0) })
             }
         do {
-            let result = try await Task.detached(priority: .utility) {
-                var links = try UnifiedRideStore.routeMemberships()
-                var representatives: [String: LibraryRouteMatcher.Shape] = [:]
-                var shapes: [(id: String, shape: LibraryRouteMatcher.Shape)] = []
+            let worker = Task.detached(priority: .utility) {
+                var shapes: [LibraryRouteConsolidation.Candidate] = []
                 for candidate in candidates {
-                    if Task.isCancelled { break }
-                    let data: Data?
-                    if let url = candidate.url { data = try? Data(contentsOf: url) }
-                    else { data = try? UnifiedRideStore.routeData(id: candidate.id) }
-                    guard let data, let doc = try? GPXCodec.parse(data: data),
-                        let shape = LibraryRouteMatcher.shape(doc.primaryRoutePoints.map {
-                            CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
-                        }) else { continue }
-                    shapes.append((candidate.id, shape))
+                    try Task.checkCancellation()
+                    guard let source = SelectedRideReplaySource(recordID: candidate.id, localRideID: candidate.localRideID),
+                        let snapshot = try? LibraryRouteSourceLoader.snapshot(source: source, localURL: candidate.url),
+                        let shape = LibraryRouteVariantMatcher.shape(segments: LibraryRouteGeometry.coordinates(in: snapshot.document)) else { continue }
+                    shapes.append(LibraryRouteConsolidation.Candidate(id: candidate.id, shape: shape))
                 }
-                // Seed all durable groups first: an imported older ride must
-                // also be able to match a group created by a newer ride.
-                for candidate in shapes {
-                    guard let group = links[candidate.id] else { continue }
-                    if representatives[group] == nil || candidate.id == group {
-                        representatives[group] = candidate.shape
-                    }
+                for attempt in 0..<2 {
+                    try Task.checkCancellation()
+                    let current = try UnifiedRideStore.routeMembershipSnapshot()
+                    let assignments = try LibraryRouteConsolidation.assignments(candidates: shapes, snapshot: current)
+                    do { return try UnifiedRideStore.applyAutomaticRouteAssignments(assignments, expected: current) }
+                    catch LibraryRouteMembershipError.changed where attempt == 0 { continue }
                 }
-                for candidate in shapes where links[candidate.id] == nil {
-                    if Task.isCancelled { break }
-                    let matches = representatives.filter { LibraryRouteMatcher.matches($0.value, candidate.shape) }.map(\.key)
-                    // Ambiguous matches are left separate, never merged blindly.
-                    let group = matches.count == 1 ? matches[0] : candidate.id
-                    try UnifiedRideStore.assignRoute(rideID: candidate.id, routeID: group)
-                    links[candidate.id] = group
-                    if representatives[group] == nil { representatives[group] = candidate.shape }
-                }
-                return links
-            }.value
-            if !Task.isCancelled { memberships = result }
+                throw LibraryRouteMembershipError.changed
+            }
+            let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+            if !Task.isCancelled, result.revision >= membershipSnapshot.revision { membershipSnapshot = result }
         } catch { if !Task.isCancelled { message = "Streckenzuordnung: " + error.localizedDescription } }
     }
 
@@ -320,15 +350,18 @@ struct UnifiedRideLibrary: View {
 private struct UnifiedRideCard: View {
     @ObservedObject var ride: RideTracker
     @ObservedObject var sensors: SensorHub
+    @ObservedObject private var proAccess = ProAccessStore.shared
     let item: UnifiedRideItem
     let related: [UnifiedRideItem]
     let trainings: [LibraryTrainingSession]
-    let onDelete: () -> Void
+    let onDelete: (() -> Void)?
+    let onManage: ((String) -> Void)?
     @State private var showHistory = false
     @State private var coordinates: [CLLocationCoordinate2D] = []
     @State private var fileURL: URL?
     @State private var routeMessage: String?
     @State private var routeLoaded = false
+    @State private var sharingRoute: LibraryRouteShareRequest?
     private var r: LibraryRideRecord { item.record }
     private var average: Double? {
         guard let distance = r.distance, let duration = r.duration, duration > 0 else { return nil }
@@ -348,8 +381,16 @@ private struct UnifiedRideCard: View {
                         .accessibilityLabel("Video vorhanden")
                 }
                 Menu {
-                    if let fileURL { ShareLink(item: fileURL) { Label("GPX teilen", systemImage: "square.and.arrow.up") } }
-                    Button(role: .destructive, action: onDelete) { Label("Lokal löschen", systemImage: "trash") }
+                    if r.hasRoute {
+                        Button { shareRoute(item) } label: { Label("Nur Strecke teilen …", systemImage: "map") }
+                    }
+                    if let fileURL {
+                        ShareLink(item: fileURL) { Label("Fahrt sichern (Original-GPX)", systemImage: "square.and.arrow.up") }
+                    }
+                    if let onManage {
+                        Button { onManage(item.id) } label: { Label("Strecke verwalten", systemImage: "rectangle.3.group") }
+                    }
+                    if let onDelete { Button(role: .destructive, action: onDelete) { Label("Lokal löschen", systemImage: "trash") } }
                 } label: { Image(systemName: "ellipsis.circle").foregroundStyle(.orange) }
                 .accessibilityLabel("Fahrtaktionen")
             }
@@ -371,6 +412,11 @@ private struct UnifiedRideCard: View {
                                 .font(.subheadline.bold()).environment(\.locale, Locale(identifier: "de_DE"))
                             Text(other.record.source + " · " + number(other.record.distance.map { $0 / 1000 }, "%.1f km") + " · " + duration(other.record.duration))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if let onManage {
+                                Button { onManage(other.id) } label: {
+                                    Label("Streckenzuordnung ändern", systemImage: "rectangle.3.group")
+                                }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
+                            }
                             if let entry = other.entry {
                                 NavigationLink { RideDetailView(ride: ride, entry: entry) } label: {
                                     Label("Fahrtdaten und Diagramme", systemImage: "chart.xyaxis.line")
@@ -378,21 +424,53 @@ private struct UnifiedRideCard: View {
                             }
                             if other.record.hasRoute,
                                let source = SelectedRideReplaySource(recordID: other.id, localRideID: other.entry?.rideID) {
+                                Button { shareRoute(other) } label: {
+                                    Label("Nur diese Strecke teilen …", systemImage: "square.and.arrow.up")
+                                }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
+                                HStack {
+                                    NavigationLink {
+                                        SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
+                                    } label: { Label("Strecke nachfahren", systemImage: "play.circle") }
+                                    .buttonStyle(.plain).foregroundStyle(proAccess.hasPro ? Color.orange : Color.green.opacity(0.6))
+                                    ProFeatureBadge(feature: .routeReplay)
+                                }.font(.caption)
                                 NavigationLink {
-                                    SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
+                                    GhostOutdoorReplayView(ride: ride, sensors: sensors, source: source)
                                 } label: {
-                                    Label("Strecke nachfahren", systemImage: "play.circle")
+                                    Label("Draußen nachfahren", systemImage: "bicycle")
                                 }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
                             }
                             ForEach(other.clips) { clip in
-                                NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: other.id) } label: {
-                                    Label(clip.fileName, systemImage: "video.fill").lineLimit(1)
-                                }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
+                                HStack {
+                                    NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: other.id) } label: {
+                                        Label(clip.fileName, systemImage: "video.fill").lineLimit(1)
+                                    }.buttonStyle(.plain).foregroundStyle(proAccess.hasPro ? Color.orange : Color.green.opacity(0.6))
+                                    ProFeatureBadge(feature: .realVideo)
+                                }.font(.caption)
                             }
                         }
                         Divider()
                     }
-                    ForEach(trainings) { training in TrainingHistoryRow(training: training) }
+                    ForEach(trainings) { training in
+                        VStack(alignment: .leading, spacing: 5) {
+                            TrainingHistoryRow(training: training)
+                            if let routeID = training.routeID,
+                               let original = related.first(where: { $0.id == routeID && $0.record.hasRoute }),
+                               let source = SelectedRideReplaySource(recordID: original.id, localRideID: original.entry?.rideID) {
+                                HStack {
+                                    NavigationLink {
+                                        SelectedRideReplayView(ride: ride, sensors: sensors, source: source, originalTraining: training)
+                                    } label: {
+                                        Label("Dieses Training nachfahren", systemImage: "play.circle")
+                                    }.buttonStyle(.plain).foregroundStyle(proAccess.hasPro ? Color.orange : Color.green.opacity(0.6))
+                                    ProFeatureBadge(feature: .routeReplay)
+                                }.font(.caption)
+                            } else if training.routeID != nil {
+                                Text("Die ursprüngliche Strecke dieses Trainings ist nicht verfügbar.")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
             }
             HStack(alignment: .top, spacing: 10) {
@@ -438,23 +516,41 @@ private struct UnifiedRideCard: View {
             }
             if r.hasRoute,
                let source = SelectedRideReplaySource(recordID: item.id, localRideID: item.entry?.rideID) {
+                HStack {
+                    NavigationLink {
+                        SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
+                    } label: {
+                        Label("Strecke nachfahren", systemImage: "play.circle").frame(maxWidth: .infinity, minHeight: 42)
+                    }.buttonStyle(.plain).foregroundStyle(proAccess.hasPro ? Color.orange : Color.green.opacity(0.6))
+                    ProFeatureBadge(feature: .routeReplay)
+                }
                 NavigationLink {
-                    SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
+                    GhostOutdoorReplayView(ride: ride, sensors: sensors, source: source)
                 } label: {
-                    Label("Strecke nachfahren", systemImage: "play.circle").frame(maxWidth: .infinity, minHeight: 42)
+                    Label("Draußen nachfahren", systemImage: "bicycle").frame(maxWidth: .infinity, minHeight: 42)
                 }.buttonStyle(.plain).foregroundStyle(.orange)
             }
             ForEach(Array(item.clips.enumerated()), id: \.element.id) { index, clip in
-                NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: item.id) } label: {
-                    Label(item.clips.count == 1 ? "Video nachfahren" : "Videoabschnitt \(index + 1)", systemImage: "video.fill")
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                }.buttonStyle(.plain).foregroundStyle(.orange)
+                HStack {
+                    NavigationLink { IndoorWorldView(mode: .video, sensors: sensors, recordedVideo: clip, libraryRouteID: item.id) } label: {
+                        Label(item.clips.count == 1 ? "Video nachfahren" : "Videoabschnitt \(index + 1)", systemImage: "video.fill")
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                    }.buttonStyle(.plain).foregroundStyle(proAccess.hasPro ? Color.orange : Color.green.opacity(0.6))
+                    ProFeatureBadge(feature: .realVideo)
+                }
             }
         }
         .padding(12)
         .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 24))
         .modifier(RideClearGlass(shape: RoundedRectangle(cornerRadius: 24)))
         .task(id: item.id + String(r.hasRoute)) { await loadRoute() }
+        .sheet(item: $sharingRoute) { request in LibraryRouteShareView(request: request) }
+    }
+
+    private func shareRoute(_ selected: UnifiedRideItem) {
+        guard let source = SelectedRideReplaySource(recordID: selected.id, localRideID: selected.entry?.rideID) else { return }
+        sharingRoute = LibraryRouteShareRequest(source: source,
+            localURL: selected.entry.flatMap { ride.historyGPXURL(for: $0) })
     }
 
     private func metric(_ symbol: String, _ title: String, _ value: String) -> some View {
@@ -516,6 +612,7 @@ private struct SelectedRideReplayView: View {
     @ObservedObject var ride: RideTracker
     @ObservedObject var sensors: SensorHub
     let source: SelectedRideReplaySource
+    var originalTraining: LibraryTrainingSession? = nil
     @State private var resolvedSnapshot: SelectedRideReplaySnapshot?
     @State private var unavailableSource: SelectedRideReplaySource?
     @State private var loadGeneration = UUID()
@@ -524,8 +621,9 @@ private struct SelectedRideReplayView: View {
         Group {
             if let snapshot = resolvedSnapshot, snapshot.source == source {
                 IndoorWorldView(mode: .route, sensors: sensors,
-                                initialRouteSnapshot: snapshot, libraryRouteID: snapshot.source.recordID)
-                    .id(snapshot.source.recordID + ":" + snapshot.revisionSHA256)
+                                initialRouteSnapshot: snapshot, originalTraining: originalTraining,
+                                libraryRouteID: snapshot.source.recordID)
+                    .id(snapshot.source.recordID + ":" + snapshot.revisionSHA256 + ":" + (originalTraining?.id.uuidString ?? "route"))
             } else if unavailableSource == source {
                 ContentUnavailableView("Strecke nicht verfügbar", systemImage: "map",
                     description: Text("Die ausgewählte Fahrt hat keine lesbare GPS-Strecke."))

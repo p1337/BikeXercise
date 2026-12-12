@@ -60,6 +60,7 @@ struct RasterRideMap: UIViewRepresentable {
     let onRouteLineMove: (CLLocationCoordinate2D, Int) -> Void
     let onRouteMarkerMove: (UUID, CLLocationCoordinate2D) -> Void
     @Binding var followsPosition: Bool
+    var ghostMarkers: [GhostMapMarker] = []
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -107,6 +108,7 @@ struct RasterRideMap: UIViewRepresentable {
         context.coordinator.updatePolylines(on: mapView)
         context.coordinator.updatePosition(on: mapView)
         context.coordinator.updateSavedMarkers(on: mapView)
+        context.coordinator.ghostRenderer.update(ghostMarkers, on: mapView)
         context.coordinator.applyCameraIfNeeded(on: mapView)
         context.coordinator.applyManualZoomIfNeeded(on: mapView)
     }
@@ -118,6 +120,7 @@ struct RasterRideMap: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: RasterRideMap
+        let ghostRenderer = GhostMapRenderer()
         var compassTopConstraint: NSLayoutConstraint?
         private var installedProviderID: String?
         private var tileOverlay: PolicyTileOverlay?
@@ -735,6 +738,7 @@ struct RasterRideMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let ghost = ghostRenderer.view(for: annotation, on: mapView) { return ghost }
             if annotation is RouteDragAnnotation {
                 let identifier = "route-drag-preview"
                 let view = mapView.dequeueReusableAnnotationView(
@@ -841,6 +845,7 @@ struct RasterRideMap: UIViewRepresentable {
         }
 
         private func updatePositionRotation(on mapView: MKMapView, view: MKAnnotationView? = nil) {
+            ghostRenderer.rotate(on: mapView)
             guard let annotation = positionAnnotation,
                   let annotationView = view ?? mapView.view(for: annotation),
                   let arrow = annotationView.viewWithTag(77) else { return }

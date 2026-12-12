@@ -12,6 +12,8 @@ targets:
         buildPhase: resources
       - path: CHANGELOG.md
         buildPhase: resources
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     info:
       path: Info.plist
       properties:
@@ -21,11 +23,12 @@ targets:
         BikeXerciseBetaChannel: "$(BIKEXERCISE_BETA_CHANNEL)"
         NSLocationWhenInUseUsageDescription: "GPS-Fahrten aufzeichnen und auf der Fahrradkarte navigieren"
         NSLocationAlwaysAndWhenInUseUsageDescription: "Eine gestartete Fahrradfahrt auch bei gesperrtem Display weiter aufzeichnen"
-        NSMotionUsageDescription: "Erkennt Fahrrad- und Autofahrten für den optionalen intelligenten Kartenzoom"
+        NSMotionUsageDescription: "Erkennt Fahrrad- und Autofahrten für den optionalen intelligenten Kartenzoom und schließt erkannte Autofahrten vom freiwilligen Health-Radfahrtexport aus"
         NSBluetoothAlwaysUsageDescription: "Fahrradtrainer, Sensoren, Zwift Click und kompatible DJI Actioncams verbinden"
         NSLocalNetworkUsageDescription: "Lokales Kamerabild einer Actioncam über WLAN empfangen und auf dem iPhone aufzeichnen"
         NSCameraUsageDescription: "Ein Foto deines Fahrrads für dein lokales Fahrradprofil aufnehmen"
         NSHealthShareUsageDescription: "Freigegebene Herzfrequenz und Blutsauerstoff von Ring, Apple Watch und anderen Health-Quellen mit Messzeit anzeigen; Radfahrten und GPS-Routen importieren sowie Körpermaße, Ruhepuls, Rad-FTP und Geburtsdatum für dein Fahrerprofil übernehmen"
+        NSHealthUpdateUsageDescription: "Nach deiner Freigabe abgeschlossene, ausdrücklich gestartete Outdoor-Radfahrten unter 70 km/h mit tatsächlicher Distanz, Fahrtzeit, GPS-Route und freigegebenen eigenen Sensormessungen in Apple Health sichern"
         NSAppleMusicUsageDescription: "Apple Music nur nach deiner Freigabe im Outdoor-Cockpit anzeigen und steuern"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

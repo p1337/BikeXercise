@@ -61,6 +61,16 @@ import COpenSSL
         check(secondPoints.map(\.latitude) == firstPoints.map(\.latitude), "same geometry")
         check(secondPoints[1].timestamp!.timeIntervalSince(secondPoints[0].timestamp!) == 120, "new timestamps")
         check(first.document.primaryRoutePoints == firstPoints, "previous snapshot remains immutable")
+        let importedBytes = Data("another supported source format".utf8)
+        let imported = try SelectedRideReplaySnapshot(source: source, data: importedBytes, decode: { bytes in
+            check(bytes == importedBytes, "format decoder receives the exact original bytes")
+            return first.document
+        }, fingerprint: { bytes in
+            check(bytes == importedBytes, "format hash receives the same original byte block")
+            return digest(bytes)
+        })
+        check(imported.document == first.document && imported.revisionSHA256 == digest(importedBytes),
+              "custom format decoder preserves one immutable source revision")
         let alternate = try SelectedRideReplaySnapshot.load(source: other, url: url, fingerprint: digest)
         check(alternate.source != second.source && alternate.revisionSHA256 == second.revisionSHA256, "identity distinct from bytes")
         let timeless = try SelectedRideReplaySnapshot(source: source, data: bytes(1, timed: false), fingerprint: digest)

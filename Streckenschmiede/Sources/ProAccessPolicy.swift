@@ -94,6 +94,13 @@ struct ProTrialRecord: Codable, Equatable {
 }
 
 enum ProAccessPolicy {
+    /// Full imported-route/video replay remains Pro even when its motion is
+    /// simulated. Free can run only the freely explored Indoor demo. Callers
+    /// refresh the observable access store before each start/resume or tick.
+    static func canRunIndoor(freeRide: Bool, demo: Bool, state: ProAccessState) -> Bool {
+        state.hasPro || (freeRide && demo)
+    }
+
     static func usesIndoorDemo(requestedDemo: Bool, state: ProAccessState,
                                trainerConnected: Bool) -> Bool {
         guard state.hasPro else { return true }

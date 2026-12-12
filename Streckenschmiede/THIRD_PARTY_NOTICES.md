@@ -1,8 +1,8 @@
-# Streckenschmiede – Drittanbieterhinweise
+# BikeXercise – Drittanbieterhinweise
 
 ## Garmin FIT JavaScript SDK – nur CI-Prüfwerkzeug
 
-Streckenschmiedes FIT-Encoder ist eine eigenständige Implementierung des
+Der FIT-Encoder von BikeXercise ist eine eigenständige Implementierung des
 öffentlich dokumentierten FIT-Dateiprotokolls. Der Release-Workflow installiert
 Garmins offizielles JavaScript SDK in Version 21.217.0 ausschließlich temporär,
 um die erzeugte Referenzdatei unabhängig zu dekodieren und ihre Integrität zu
@@ -17,7 +17,7 @@ enthalten. Projekt und Lizenz:
 
 Der Click-V2-Protokollkern basiert auf der im selben Repository vorhandenen
 ClickBridge-Arbeit aus `origin/codex/clickbridge-ios` und wurde für die
-Streckenschmiede-Modulgrenzen angepasst.
+BikeXercise-Modulgrenzen angepasst.
 
 MIT License
 
@@ -45,7 +45,7 @@ SOFTWARE.
 
 Protokollfakten und zwei Capture-Vektoren werden aus TrainerHUD, Commit
 `fd57f0eb1dd2e15a734e0e976ff6eb7fcb7e3df0`, referenziert. Der robuste
-Wire-Parser, Zustandsautomat und die Anpassung an Streckenschmiede sind keine
+Wire-Parser, Zustandsautomat und die Anpassung an BikeXercise sind keine
 Kopie fremder proprietärer Implementierungen. BikeControl-Code und
 swiftcontrol-GPL-Code sind nicht enthalten.
 

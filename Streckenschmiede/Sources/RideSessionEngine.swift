@@ -27,6 +27,13 @@ struct RideSample: Codable, Equatable {
     let speedAccuracyMetersPerSecond: Double?
     let courseAccuracyDegrees: Double?
     let isSimulatedBySoftware: Bool?
+    // Original sensor timing/provenance for future Health writes. A GPS fix
+    // must not re-date a previously received measurement or echo Health data.
+    let heartRateIsDirectBluetooth: Bool?
+    let heartRateMeasuredStart: Date?
+    let heartRateMeasuredEnd: Date?
+    let cadenceMeasuredAt: Date?
+    let powerMeasuredAt: Date?
 
     init(
         latitude: Double,
@@ -43,7 +50,12 @@ struct RideSample: Codable, Equatable {
         temperatureCelsius: Double? = nil,
         speedAccuracyMetersPerSecond: Double? = nil,
         courseAccuracyDegrees: Double? = nil,
-        isSimulatedBySoftware: Bool? = nil
+        isSimulatedBySoftware: Bool? = nil,
+        heartRateIsDirectBluetooth: Bool? = nil,
+        heartRateMeasuredStart: Date? = nil,
+        heartRateMeasuredEnd: Date? = nil,
+        cadenceMeasuredAt: Date? = nil,
+        powerMeasuredAt: Date? = nil
     ) {
         self.latitude = latitude
         self.longitude = longitude
@@ -60,6 +72,11 @@ struct RideSample: Codable, Equatable {
         self.speedAccuracyMetersPerSecond = speedAccuracyMetersPerSecond
         self.courseAccuracyDegrees = courseAccuracyDegrees
         self.isSimulatedBySoftware = isSimulatedBySoftware
+        self.heartRateIsDirectBluetooth = heartRateIsDirectBluetooth
+        self.heartRateMeasuredStart = heartRateMeasuredStart
+        self.heartRateMeasuredEnd = heartRateMeasuredEnd
+        self.cadenceMeasuredAt = cadenceMeasuredAt
+        self.powerMeasuredAt = powerMeasuredAt
     }
 }
 
@@ -88,6 +105,8 @@ struct RideSessionSnapshot: Codable, Equatable {
     var healthSpeedEvidence: HealthRideSpeedCapture? = nil
     // Legacy snapshots intentionally retain unknown pause provenance.
     var healthPauseTimeline: HealthRidePauseTimeline? = nil
+    // Missing means unknown, including legacy and automatic day recordings.
+    var healthActivityOrigin: HealthRideActivityOrigin? = nil
 }
 
 /// Gate periodic persistence by monotonic attempt time, not successful writes.
@@ -164,7 +183,8 @@ final class RideSessionEngine {
     }
 
     @discardableResult
-    func start(now: Date = Date()) -> RideSessionSnapshot? {
+    func start(now: Date = Date(), outdoorCycling: Bool = false,
+               physicalDevice: Bool = true) -> RideSessionSnapshot? {
         if let snapshot, hasPendingArchive { return snapshot }
         if let snapshot {
             // A completed empty session is the same explicit discard case
@@ -187,9 +207,10 @@ final class RideSessionEngine {
             lastPersistenceUnderlyingError = error as NSError
             return nil
         }
+        let newRideID = UUID()
         let newSnapshot = RideSessionSnapshot(
             schemaVersion: 1,
-            rideID: UUID(),
+            rideID: newRideID,
             phase: .recording,
             startedAt: now,
             stateChangedAt: now,
@@ -203,7 +224,9 @@ final class RideSessionEngine {
             descentMeters: 0,
             samples: [],
             healthSpeedEvidence: HealthRideSpeedCapture(),
-            healthPauseTimeline: HealthRidePauseTimeline(startedAt: now)
+            healthPauseTimeline: HealthRidePauseTimeline(startedAt: now),
+            healthActivityOrigin: outdoorCycling
+                ? .explicitCycling(rideID: newRideID, startedAt: now, physicalDevice: physicalDevice) : nil
         )
         snapshot = newSnapshot
         persist(force: true, now: now)
@@ -229,7 +252,10 @@ final class RideSessionEngine {
 
     func resume(now: Date = Date()) {
         guard phase == .paused || phase == .recoveryRequired else { return }
-        if phase == .recoveryRequired { snapshot?.healthPauseTimeline?.markUnknownInterruption() }
+        if phase == .recoveryRequired {
+            snapshot?.healthPauseTimeline?.markUnknownInterruption()
+            snapshot?.healthActivityOrigin?.exclude(.unknownInterruption)
+        }
         else { snapshot?.healthPauseTimeline?.resume(at: now) }
         snapshot?.healthSpeedEvidence?.beginRecordingInterval()
         advanceCurrentPhase(to: now)
@@ -264,6 +290,7 @@ final class RideSessionEngine {
                                timestamp: Date, receivedAt: Date, includeBoundaryFix: Bool = false) {
         guard phase == .recording, let intervalStart = snapshot?.stateChangedAt,
               let startedAt = snapshot?.startedAt, timestamp >= startedAt else { return }
+        if softwareSimulated == true { snapshot?.healthActivityOrigin?.exclude(.softwareSimulation) }
         snapshot?.healthSpeedEvidence?.observe(
             speedMetersPerSecond: speedMetersPerSecond,
             speedAccuracyMetersPerSecond: speedAccuracyMetersPerSecond,
@@ -277,6 +304,13 @@ final class RideSessionEngine {
     func markHealthSpeedCoverageGap() {
         guard phase == .recording else { return }
         snapshot?.healthSpeedEvidence?.markCoverageGap()
+    }
+
+    func excludeHealthActivity(_ reason: HealthRideActivityOrigin.Exclusion, now: Date = Date()) {
+        guard phase == .recording || phase == .paused,
+              let origin = snapshot?.healthActivityOrigin, !origin.exclusions.contains(reason) else { return }
+        snapshot?.healthActivityOrigin?.exclude(reason)
+        persist(force: true, now: now)
     }
 
     // Persist rejected-only batches too, after existing GPX updates, without

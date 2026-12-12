@@ -205,6 +205,30 @@ struct ProAccessSelfTest {
             check(!access.hasPro && secure.writes == 0, "invalid clock sample cannot create an entitlement")
         }
 
+        for freeRide in [false, true] {
+            for demo in [false, true] {
+                check(ProAccessPolicy.canRunIndoor(freeRide: freeRide, demo: demo, state: .free)
+                    == (freeRide && demo),
+                    "Free permits only free Indoor Demo; simulated imported routes remain gated")
+                for state in [ProAccessState.trial(endsAt: .distantFuture), .betaPro] {
+                    check(ProAccessPolicy.canRunIndoor(freeRide: freeRide, demo: demo, state: state),
+                          "valid Pro can run free, GPX and video Indoor modes")
+                }
+            }
+        }
+        do {
+            let preferences = defaults(), secure = MemoryTrialKeychain(), clock = TrialClock()
+            let access = store(preferences, secure, clock)
+            check(ProAccessPolicy.canRunIndoor(freeRide: false, demo: true, state: access.state),
+                  "active trial can begin a simulated full route")
+            clock.advance(ProTrialRecord.duration)
+            access.refresh()
+            check(!ProAccessPolicy.canRunIndoor(freeRide: false, demo: true, state: access.state),
+                  "expiry also stops full replay when Demo was already selected")
+            check(ProAccessPolicy.canRunIndoor(freeRide: true, demo: true, state: access.state),
+                  "free Indoor Demo remains usable after trial expiry")
+        }
+
         for requestedDemo in [false, true] {
             for connected in [false, true] {
                 check(ProAccessPolicy.usesIndoorDemo(requestedDemo: requestedDemo,

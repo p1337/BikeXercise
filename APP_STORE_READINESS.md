@@ -1,6 +1,6 @@
 # BikeXercise – App-Store-Freigabecheck
 
-Stand 08.12.2026; keine Einreichung und keine Zusage einer Zulassung. Maßgeblich sind die zum Einreichungszeitpunkt geltenden Apple-Richtlinien. Bestehende Ad-hoc-OTA-Verteilung bleibt separat.
+Stand 12.12.2026; keine Einreichung und keine Zusage einer Zulassung. Maßgeblich sind die zum Einreichungszeitpunkt geltenden Apple-Richtlinien. Bestehende Ad-hoc-OTA-Verteilung bleibt separat.
 
 ## Mindestumfang der ersten öffentlichen Version
 
@@ -24,7 +24,13 @@ Apple schreibt keine Mindestanzahl von Features vor. Empfohlener eigener MVP: fu
 
 ## Festgestellter Stand
 
-Native iOS-App und Ad-hoc-Workflow vorhanden; project.yml target iOS 17.0, iPhone, Purpose Strings für wesentliche Funktionen. Kein PrivacyInfo.xcprivacy im geprüften Git-Baum. Keine geprüfte öffentliche Datenschutzerklärung/Support-Seite im Git-Baum gefunden. App Store Connect, tatsächlicher Rechteinhaber und vollständige Datenflüsse nicht abschließend verifiziert. Aktuelle GPL-Datei muss vor einer proprietären Veröffentlichung geprüft werden. Keine kostenpflichtige Aktion durchgeführt.
+Native iOS-App und Ad-hoc-Workflow vorhanden; project.yml target iOS 17.0, iPhone, Purpose Strings für wesentliche Funktionen. Das integrierte Paket vom 12.12. enthält ein quellbezogenes PrivacyInfo.xcprivacy mit vier Required-Reason-API-Kategorien, eine XcodeGen-Ressourcenzuordnung und einen Release-Gate, der das Manifest aus der tatsächlich signierten/exportierten App mit der Quelle vergleicht. [API-Inventar](Streckenschmiede/PRIVACY_API_INVENTORY.md). Der Quellstand allein bestätigt noch kein erfolgreiches Archiv.
+
+Build 453/454 verwenden nachgewiesen Xcode 16.4; das folgende Gesamtpaket wählt Xcode 26.3 auf dem bestehenden macos-15-intel-Runner und prüft Xcode-/SDK-Untergrenzen vor der Kompilierung. Beide HealthKit-Kompilierungsvarianten, die vollständigen gezielten Regressionen, Simulatorlauf, Signierung und Bundleprüfung werden ausgeführt. Ergebnisse werden erst nach tatsächlichem Abschluss ergänzt. Bundle-ID, Provisioning und bisheriger Ad-hoc-Kanal werden nicht umgestellt.
+
+Die heutigen Bibliotheks-/Ghost-/Health-Funktionen und Free/Pro-Grenzen werden im Gesamtpaket integriert. StoreKit-2-Verifikation, Wiederherstellung und klar konfigurierte Produktarten sind als nächstes Paket in Arbeit; echte Produktkennungen und Verkauf bleiben ohne tatsächliche Store-Einrichtung deaktiviert. Der lokale Ad-hoc-Testzeitraum ist kein Nachweis eines einmaligen öffentlichen Store-Trials pro Person.
+
+Die kostenlose Register-Vorrecherche und das aktuelle Asset-Inventar sind in [IP_AND_LICENSES.md](IP_AND_LICENSES.md) dokumentiert. Keine geprüfte öffentliche Datenschutzerklärung/Support-Seite gefunden. App Store Connect, tatsächlicher Rechteinhaber, kommerzielle Providerbedingungen und vollständige Datenflüsse sind nicht abschließend verifiziert. Die GPL-Datei bleibt unverändert. Keine kostenpflichtige Aktion oder öffentliche Store-Einreichung durchgeführt.
 
 ## Offizielle Quellen
 

@@ -50,6 +50,7 @@ struct LiveRideMap: View {
     let onLongPress: (CLLocationCoordinate2D) -> Void
     let onRouteLineMove: (CLLocationCoordinate2D, Int) -> Void
     let onRouteMarkerMove: (UUID, CLLocationCoordinate2D) -> Void
+    var ghostMarkers: [GhostMapMarker] = []
 
     @AppStorage("rideMapZoomMeters") private var rideMapZoomMeters = 1_500.0
     @AppStorage("rideMapAutoZoom") private var rideMapAutoZoom = true
@@ -249,7 +250,8 @@ struct LiveRideMap: View {
                 onLongPress: onLongPress,
                 onRouteLineMove: onRouteLineMove,
                 onRouteMarkerMove: onRouteMarkerMove,
-                followsPosition: $followsPosition
+                followsPosition: $followsPosition,
+                ghostMarkers: ghostMarkers
             )
         case .cycleOSM:
             RasterRideMap(
@@ -275,7 +277,8 @@ struct LiveRideMap: View {
                 onLongPress: onLongPress,
                 onRouteLineMove: onRouteLineMove,
                 onRouteMarkerMove: onRouteMarkerMove,
-                followsPosition: $followsPosition
+                followsPosition: $followsPosition,
+                ghostMarkers: ghostMarkers
             )
         case .openCycleMap:
             if let openCycleMapKey = RideMapLayer.openCycleMapKey {
@@ -302,7 +305,8 @@ struct LiveRideMap: View {
                     onLongPress: onLongPress,
                     onRouteLineMove: onRouteLineMove,
                     onRouteMarkerMove: onRouteMarkerMove,
-                    followsPosition: $followsPosition
+                    followsPosition: $followsPosition,
+                ghostMarkers: ghostMarkers
                 )
             } else {
                 appleMap
@@ -336,7 +340,8 @@ struct LiveRideMap: View {
             onLongPress: onLongPress,
             onRouteLineMove: onRouteLineMove,
             onRouteMarkerMove: onRouteMarkerMove,
-            followsPosition: $followsPosition
+            followsPosition: $followsPosition,
+                ghostMarkers: ghostMarkers
         )
     }
 

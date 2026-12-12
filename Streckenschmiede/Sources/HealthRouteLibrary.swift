@@ -225,6 +225,11 @@ final class HealthRouteLibrary: ObservableObject {
         return try RideArchiveStore.load().first { $0.rideID == rideID && $0.finalizedAt != nil }
     }
 
+    func replayLibraryID(for workout: HKWorkout) throws -> String {
+        if let original = try ownArchive(for: workout) { return "local-" + original.rideID.uuidString }
+        return "health-" + workout.uuid.uuidString
+    }
+
     private func originalPlaybackURL(_ entry: RideArchiveEntry) throws -> URL {
         guard let url = RideArchiveStore.gpxURL(for: entry),
               let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
@@ -344,6 +349,7 @@ struct HealthRouteLibraryView: View {
     @ObservedObject var sensors: SensorHub
     @ObservedObject private var library = HealthRouteLibrary.shared
     @State private var selectedURL: URL?
+    @State private var selectedLibraryID: String?
     @State private var importing = false
     @State private var errorMessage = ""
     @State private var showRide = false
@@ -367,10 +373,15 @@ struct HealthRouteLibraryView: View {
             Section("Radfahrten") {
                 ForEach(library.workouts, id: \.uuid) { workout in
                     Button {
-                        importing = true; errorMessage = ""; selectedURL = nil
+                        importing = true; errorMessage = ""; selectedURL = nil; selectedLibraryID = nil
                         Task {
                             defer { importing = false }
-                            do { selectedURL = try await library.load(workout); showRide = true }
+                            do {
+                                let url = try await library.load(workout)
+                                selectedLibraryID = try library.replayLibraryID(for: workout)
+                                selectedURL = url
+                                showRide = true
+                            }
                             catch { errorMessage = error.localizedDescription }
                         }
                     } label: {
@@ -387,7 +398,8 @@ struct HealthRouteLibraryView: View {
         .task { await library.refresh() }
         .navigationTitle("Apple Health")
         .navigationDestination(isPresented: $showRide) {
-            if let selectedURL { IndoorWorldView(mode: .route, sensors: sensors, initialRouteURL: selectedURL) }
+            if let selectedURL { IndoorWorldView(mode: .route, sensors: sensors, initialRouteURL: selectedURL,
+                                                libraryRouteID: selectedLibraryID) }
         }
     }
 }

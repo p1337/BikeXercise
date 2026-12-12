@@ -1,6 +1,6 @@
 # BikeXercise – Schutzrechte, Herkunft und Lizenzstatus
 
-Stand: 08.12.2026. Kostenfreie Dokumentation, keine Schutzrechtsanmeldung und kein Rechtsgutachten.
+Stand: 12.12.2026. Kostenfreie Dokumentation, keine Schutzrechtsanmeldung und kein Rechtsgutachten.
 
 ## Beweissicherung (bestehende öffentliche Entwicklung)
 
@@ -32,6 +32,37 @@ Die [LICENSE](LICENSE) des Repositorys enthält GNU GPL v3. Sie wird nicht entfe
 **11.12.2026 – Click-/FTMS-Folgekorrektur:** Die bisherigen TrainerHUD-Hinweise wurden um den primären Korrekturbeleg für FF05-Lebenszeichen (Commit `450c17a022b97e83a1066a343598e317ae33eafb`) ergänzt. Eigenständige Parser-/Statuskorrektur und Regressionen; keine neue Laufzeitbibliothek, kein übernommener Authentifizierungsclient oder Firmwarebestandteil. Die zwiftboard-Recherche zum zeitlich begrenzten linken Unlock blieb lesend; keine Zwift-Anmeldung, Tokenverwendung oder Serveranfrage durch diesen Patch.
 
 Vor proprietärer Lizenzierung, kommerzieller App-Store-Freigabe oder Einschränkung von Weitergaberechten: vollständige Komponenten- und Asset-Liste, Herkunft und Lizenz je Komponente, tatsächliche Rechteinhaber, GPL-Pflichten (einschließlich Corresponding Source und weiterer Vertriebsbedingungen), Drittanbieterbedingungen und Verträglichkeit mit Apple-Vertrieb prüfen. Eine Lizenzänderung wirkt nicht rückwirkend auf bereits eingeräumte Rechte. Kommerzieller Vertrieb an sich ist unter GPL nicht verboten.
+
+## Ergänzung 12.12.2026: tatsächlich ausgeführte Vorrecherche
+
+Die kostenlosen Live-Abfragen wurden am 12.12.2026 im direkten Entwicklungslauf ausgeführt. Es handelt sich um eng begrenzte Registerabfragen, nicht um eine rechtliche Freigabe des Namens. Nicht eingetragene Kennzeichen, ähnliche Schreibweisen, Logoähnlichkeit, Waren-/Dienstleistungsähnlichkeit und aktuelle tatsächliche Benutzung sind damit nicht abschließend geprüft.
+
+| Register | Tatsächliche Abfrage und Umfang | Beobachtetes Ergebnis |
+|---|---|---|
+| [DPMAregister](https://register.dpma.de/DPMAregister/marke/basis) | Markenbezeichnung `bike?xercis?`, DE/EM/IR einbezogen, keine Klassen-/Statusbeschränkung; Platzhalter entsprechend der eingeblendeten Registerhilfe | „Die Datenbankabfrage lieferte keine Treffer.“ |
+| [USPTO Trademark Search](https://tmsearch.uspto.gov/search/search-results) | Wordmark `BikeXercise`, Live und Dead, kein Klassenfilter | Nach abgeschlossenem Laden „No results found“. |
+| [EUIPO/TMview](https://www.tmdn.org/tmview/welcome) | Live-Abfrage konnte nicht begonnen werden | Browsernavigation mit `net::ERR_HTTP2_PROTOCOL_ERROR` fehlgeschlagen; kein Trefferergebnis und keine Aussage über den Bestand. |
+| [WIPO Global Brand Database](https://branddb.wipo.int/en/similarname/brand/IT502000900812490) | Brand name `BikeXercise`, Strategie „Embedded“, keine weiteren Filter; Suchchip und abgeschlossene Ergebniszahl geprüft | Ein Treffer: `BIKEXERCISE`, UIBM Italien, Anmeldung 2000900812490 vom 05.01.2000, Registrierung 0000942161 vom 28.10.2004, in WIPO angezeigter Status „Registered“, Klassen 25, 28, 41. |
+
+**Konkreter Prüfbedarf vor Verkauf unter diesem Namen:** Der italienische Treffer nennt MARONGIU NAZZARENO als Inhaber und umfasst laut angezeigtem Waren-/Dienstleistungsverzeichnis Bekleidung, Sport-/Gymnastikartikel sowie Bildungs-, Unterhaltungs- und Sportaktivitäten. Der aktuelle nationale Rechtsstand einschließlich Verlängerungen, Benutzung und sachlich/territorialem Schutzumfang ist damit noch nicht unabhängig beim UIBM bestätigt. Der WIPO-Datensatz selbst enthält einen Vollständigkeits-/Richtigkeitsvorbehalt. Ein identischer Registername ist ein konkreter Kollisionshinweis, keine automatisch feststehende Verletzung. Keine pauschale Aussage „Name frei“; bestehende Entwicklung und beauftragte Beta-Prüfung laufen weiter.
+
+DPMA weist ausdrücklich darauf hin, dass eine Recherche nach identischen Bestandteilen keine vollständige Ähnlichkeitsrecherche ersetzt und weitere Register zu prüfen sind: [DPMA-Recherchehinweise](https://www.dpma.de/recherchieren/schutzrechte-recherchieren/marken-recherchieren). Weder die negativen Einzelabfragen noch ein Git-Commit begründen eine Registrierung oder Exklusivität. BX-013 bleibt für Ähnlichkeit, reale Benutzung und Rechtekette offen; die ausdrücklich zurückgestellte Anmeldung BX-011 wird nicht aktiviert.
+
+## Ergänzung 12.12.2026: Komponenten- und Asset-Nachweise
+
+Das [Asset-Inventar](Streckenschmiede/ASSET_INVENTORY_2026-12-12.csv) erfasst sämtliche sechs aktuell eingecheckten PNG-/SVG-App-Assets mit Größe, SHA-256, Git-Blob, erstem nachvollziehbarem Git-Commit und letztem Inhaltscommit. Die vollständige Branchhistorie wurde vor Ermittlung der Erstcommits nachgeladen; eine Shallow-Grenze wird nicht als Entstehungsnachweis verwendet. Diese Daten sichern den vorhandenen Bestand. Rechte an Bildvorlagen, menschliche Entwurfsbeiträge und etwaige externe Ursprungslizenzen bleiben gesondert nachzuweisen.
+
+| Bestandteil | Im Projekt nachgewiesene Herkunft / Verwendung | Weiterhin zu beachten |
+|---|---|---|
+| Eigener Swift-Appcode einschließlich heutiger Health-, Ghost-, Bibliotheks- und Trainerkorrekturen | Bestehendes Repository und konkrete Git-Diffs; keine neue Laufzeitbibliothek für die heutigen Pakete | Bestehende Repository-Lizenz und menschliche Beiträge bleiben relevant. |
+| ClickBridge / TrainerHUD | Bestehende Dateien und MIT-Hinweise einschließlich referenzierter Revisionen in THIRD_PARTY_NOTICES | Vollständige MIT-Texte unverändert erhalten. |
+| Garmin FIT JavaScript SDK | Version 21.217.0 nur für unabhängige CI-Dekodierung | Keine App-Laufzeitabhängigkeit; SDK-Lizenz für den tatsächlichen CI-Einsatz beachten. |
+| DJI-Interoperabilität | Bereits dokumentierte Protokollreferenzen; kein mitgeliefertes Firmware-/App-Paket | Referenzhinweise und tatsächliche Gerätegrenzen erhalten. |
+| Apple Frameworks und System-SQLite | Native Plattform-APIs; XcodeGen erfasst die bestehenden Sources | Apple-Vertriebsbedingungen sowie tatsächlich gebündelte Bestandteile separat prüfen. |
+| Apple Maps, OSM-/Routing-/Höhendienste | Externe Karten-/Netzdaten, keine eigene Rechtebehauptung | Attribution, Providerbedingungen, kommerzielle Nutzung und Datenschutz anhand tatsächlicher Endpunkte prüfen. |
+| PNG-/SVG-Assets | Sechs Dateien mit überprüfbaren Hashes im verlinkten Inventar | Git-Herkunft ist kein vollständiger Nutzungsrechte-Nachweis. |
+
+Die GPL-Datei wurde nicht geändert. Es wurde keine ausschließende proprietäre Lizenz, rechtliche Freigabe oder Schutzrechtsregistrierung erzeugt. Die abschließende kommerzielle Rechtekette bleibt ein konkret offener Releasepunkt.
 
 ### Kostenfreie Maßnahmen jetzt
 

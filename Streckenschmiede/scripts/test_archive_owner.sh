@@ -5,7 +5,7 @@ repo=$(cd "${1:?provide exact repository checkout}" && pwd)
 [[ $(uname -s) == Darwin ]] || { echo 'Apple SDK required'; exit 2; }
 src="$repo/Streckenschmiede/Sources"
 c="$repo/Streckenschmiede/Tests/ArchiveOwnerCandidate"
-[[ $(git hash-object "$src/UnifiedRideStore.swift") == c0413adc89e000bd7955cdd0b4cfec4d9bb9ca63 ]] || { echo 'UnifiedRideStore base changed; review isolation patch'; exit 2; }
+[[ $(git hash-object "$src/UnifiedRideStore.swift") == f9e1073e5eaff5a51ca6dfabd9c4700844de0f62 ]] || { echo 'UnifiedRideStore base changed; review isolation patch'; exit 2; }
 b=$(mktemp -d); trap 'rm -rf "$b"' EXIT
 # Only redirect the database root and omit the iOS file-protection attribute.
 # All SQL and serialization methods are copied from the verified actual source.
@@ -38,11 +38,13 @@ s=s.replace(a,z,1)
 Path(sys.argv[2]).write_text(s)
 PY
 xcrun swiftc -swift-version 5 \
-    "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
+    "$src/HealthRideActivityOrigin.swift" "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
     "$src/RideSessionOwnershipEvidence.swift" "$src/RideSessionEngine.swift" \
     "$src/HealthRideOriginalSamplesCore.swift" "$src/HealthOriginalSamplesChunkTable.swift" \
     "$src/UnifiedRideDBStoragePathPolicy.swift" "$src/HealthOriginalRemovalIdentity.swift" \
     "$src/HealthOriginalGPXFingerprint.swift" "$src/HealthOriginalRemovalRecovery.swift" \
+    "$src/LibraryRouteMembership.swift" "$src/LibraryRouteMembershipTable.swift" \
+    "$src/GhostReference.swift" "$src/GhostTrainingCapture.swift" \
     "$src/LibraryTrainingHistory.swift" "$src/HealthExportCheckpointTable.swift" \
     "$src/HealthExportReconciliation.swift" "$src/UnifiedRideDBAccessGate.swift" \
     "$src/HealthOriginalInventoryDB.swift" "$src/ArchiveRetryStorageFailurePolicy.swift" \
@@ -62,7 +64,7 @@ xcrun swiftc -swift-version 5 "$src/RideSessionOwnershipEvidence.swift" \
 # Actual session + production GPX encoder/decoder; worker candidates remain
 # in the isolated test target. No HealthKit or production storage.
 xcrun swiftc -swift-version 5 \
-    "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
+    "$src/HealthRideActivityOrigin.swift" "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
     "$src/RideSessionOwnershipEvidence.swift" "$src/RideSessionEngine.swift" \
     "$src/HealthRideOriginalSamplesCore.swift" "$src/RideArchive.swift" \
     "$src/GPXCodec.swift" "$src/RideSensorRecording.swift" \
@@ -73,11 +75,13 @@ xcrun swiftc -swift-version 5 \
 # Join the native GPX encoder and the isolated real SQLite worker in one
 # exercise. Still no production storage, device data or HealthKit.
 xcrun swiftc -swift-version 5 -D BX_NATIVE_ARCHIVE_WORKER \
-    "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
+    "$src/HealthRideActivityOrigin.swift" "$src/HealthRideSpeedCapture.swift" "$src/HealthRidePauseTimeline.swift" \
     "$src/RideSessionOwnershipEvidence.swift" "$src/RideSessionEngine.swift" \
     "$src/HealthRideOriginalSamplesCore.swift" "$src/HealthOriginalSamplesChunkTable.swift" \
     "$src/UnifiedRideDBStoragePathPolicy.swift" "$src/HealthOriginalRemovalIdentity.swift" \
     "$src/HealthOriginalGPXFingerprint.swift" "$src/HealthOriginalRemovalRecovery.swift" \
+    "$src/LibraryRouteMembership.swift" "$src/LibraryRouteMembershipTable.swift" \
+    "$src/GhostReference.swift" "$src/GhostTrainingCapture.swift" \
     "$src/LibraryTrainingHistory.swift" "$src/HealthExportCheckpointTable.swift" \
     "$src/HealthExportReconciliation.swift" "$src/UnifiedRideDBAccessGate.swift" \
     "$src/HealthOriginalInventoryDB.swift" "$src/ArchiveRetryStorageFailurePolicy.swift" \

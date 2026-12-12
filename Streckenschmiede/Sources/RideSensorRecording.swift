@@ -5,6 +5,11 @@ struct RideSensorSnapshot: Equatable {
     var cadenceRpm: Int?
     var powerWatts: Int?
     var temperatureCelsius: Double?
+    var heartRateIsDirectBluetooth: Bool? = nil
+    var heartRateMeasuredStart: Date? = nil
+    var heartRateMeasuredEnd: Date? = nil
+    var cadenceMeasuredAt: Date? = nil
+    var powerMeasuredAt: Date? = nil
 
     static let empty = RideSensorSnapshot(
         heartRateBpm: nil,

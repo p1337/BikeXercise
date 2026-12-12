@@ -68,6 +68,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     @Published private(set) var trainerStopGate = TrainerStopGate()
     @Published private(set) var trainerQuarantinedIDs: Set<UUID> = []
     @Published private(set) var trainerRecovery = TrainerRecoveryGate()
+    private var trainerRecoveryJournal = TrainerRecoveryJournal(storage: FileTrainerRecoveryStorage())
     @Published private(set) var trainerProtocolDiagnostics: [String] = []
     private var trainerProtocolSequence = 0
     @Published private(set) var workoutTrainerOwnership = WorkoutTrainerOwnership()
@@ -168,7 +169,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var applyingBikeConfiguration = false
     var onBikeConfigurationChanged: ((UUID, BikeSensorConfiguration) -> Void)?
 
-    var canSwitchBikeProfile: Bool { !trainerIsRunning && !trainerCommandInFlight && trainerRecovery.owner == nil && workoutTrainerOwnership.session == nil }
+    var canSwitchBikeProfile: Bool { !trainerIsRunning && !trainerCommandInFlight && trainerRecovery.owner == nil && trainerRecoveryJournal.incident == nil && !trainerRecoveryJournal.storageUnavailable && workoutTrainerOwnership.session == nil }
 
     func isConnectionRequested(_ id: UUID) -> Bool {
         desiredConnections.contains(id) && !forgetPolicy.isForgotten(id)
@@ -234,7 +235,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         for id in config.deviceIDs where forgetPolicy.isForgotten(id) { config.remove(id) }
         guard nextID != activeBikeProfileID || config != appliedBikeConfiguration else { return }
         guard trainerRecovery.owner == nil, workoutTrainerOwnership.session == nil else { return }
-        guard nextID == activeBikeProfileID || canSwitchBikeProfile else { return }
+        // Initial profile bindings are restored before the pending-stop latch;
+        // this permits reconnecting that same trainer without granting control.
+        guard manager == nil || nextID == activeBikeProfileID || canSwitchBikeProfile else { return }
 
         invalidateIndoorClickInputs()
         applyingBikeConfiguration = true
@@ -729,6 +732,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if let library = try? BikeProfileStore.load(), let profile = library.activeProfile {
             applyBikeProfile(profile)
         }
+        restorePersistedTrainerRecovery()
         manager = CBCentralManager(
             delegate: self,
             queue: .main,
@@ -827,7 +831,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     func recordingSnapshot(at timestamp: Date) -> RideSensorSnapshot {
         let heartRate = resolvedHeartRate(at: timestamp)
-        return RideSensorSnapshotPolicy.snapshot(
+        var snapshot = RideSensorSnapshotPolicy.snapshot(
             at: timestamp,
             heartRateBpm: heartRate.map { Int($0.value.rounded()) },
             heartRateUpdatedAt: heartRate?.endDate,
@@ -838,6 +842,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             temperatureCelsius: temperatureCelsius,
             temperatureUpdatedAt: temperatureUpdatedAt
         )
+        if snapshot.heartRateBpm != nil, let heartRate {
+            snapshot.heartRateIsDirectBluetooth = heartRate.transport == .bluetooth
+            snapshot.heartRateMeasuredStart = heartRate.startDate
+            snapshot.heartRateMeasuredEnd = heartRate.endDate
+        }
+        if snapshot.cadenceRpm != nil { snapshot.cadenceMeasuredAt = cadenceUpdatedAt }
+        if snapshot.powerWatts != nil { snapshot.powerMeasuredAt = powerUpdatedAt }
+        return snapshot
     }
 
     func assignClick(_ id: UUID, to side: ClickControllerSide) {
@@ -1093,7 +1105,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         if trainerStopGate.state == .manualRequired {
             // Remove pairing intent even when the trainer did not acknowledge.
             // Keep the unresolved physical-stop/recovery owner; no success is invented.
-            trainerRecovery.record(id)
+            recordTrainerRecovery(id)
             finishForgettingDevice(id)
             return
         }
@@ -1224,6 +1236,10 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func selectTrainer(_ id: UUID, explicit: Bool = true) {
+        if let pending = trainerRecoveryJournal.incident, pending.trainerID != id {
+            trainerControlStatus = "Stopp des bisherigen Trainers ist noch offen – zuerst dieses Gerät sicher beenden"
+            return
+        }
         guard !forgetPolicy.isForgotten(id),
               explicit || !forgetPolicy.requiresExplicitTrainerSelection else { return }
         if let owner = workoutTrainerOwnership.trainer,
@@ -1333,7 +1349,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         guard let id = workoutTrainerOwnership.requestTerminalStop(session: session) else { return }
         guard trainerDeviceID == id else {
             workoutTrainerOwnership.transportLost(trainer: id)
-            trainerRecovery.record(id)
+            recordTrainerRecovery(id)
             trainerStopGate.requireManualStop()
             applyTrainerStopAction(.adviseManualStop)
             return
@@ -1366,6 +1382,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     func acknowledgeManualTrainerStop() {
         guard trainerCanAcknowledgeManualStop, let id = trainerDeviceID,
+              clearPersistedTrainerRecovery(matching: id),
               trainerStopGate.acknowledgeManualStop(explicit: true, transportReady: true),
               trainerRecovery.acknowledge(id, transportReady: true) else { return }
         _ = workoutTrainerOwnership.release(trainer: id, stopConfirmed: true)
@@ -1389,7 +1406,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         case .none: break
         case .sendStop: sendTrainerCommand(.stop, priorityStop: true)
         case .adviseManualStop:
-            if let id = trainerDeviceID { trainerRecovery.record(id) }
+            if let id = trainerDeviceID { recordTrainerRecovery(id) }
             trainerControlStatus = "Stopp nicht bestätigt – Trainer manuell sicher anhalten"
         }
     }
@@ -2763,6 +2780,44 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
     }
 
+    private func restorePersistedTrainerRecovery() {
+        if let incident = trainerRecoveryJournal.incident {
+            trainerRecovery.record(incident.trainerID)
+            trainerStopGate.requireManualStop()
+            trainerHasControl = false
+            trainerIsRunning = false
+            trainerControlStatus = "Vorherige Trainersitzung ohne bestätigten Stopp – ursprünglichen Trainer manuell anhalten und verbinden"
+        } else if trainerRecoveryJournal.storageUnavailable {
+            trainerControlStatus = "Trainer-Sicherungszustand nicht lesbar – neue Steuerung bleibt gesperrt"
+        }
+    }
+
+    private func recordTrainerRecovery(_ id: UUID) {
+        trainerRecovery.record(id)
+        do { try trainerRecoveryJournal.arm(trainerID: id, command: "Stopp unbestätigt") }
+        catch { recordTrainerProtocol("Trainer-Recovery konnte nicht dauerhaft gespeichert werden") }
+    }
+
+    private func persistTrainerBeforeMotion(_ id: UUID, command: String) -> Bool {
+        do { try trainerRecoveryJournal.arm(trainerID: id, command: command); return true }
+        catch {
+            trainerRecovery.record(id)
+            trainerStopGate.requireManualStop()
+            trainerControlStatus = "Trainer-Sicherungszustand konnte nicht gespeichert werden – kein neuer Start/Lastbefehl"
+            return false
+        }
+    }
+
+    private func clearPersistedTrainerRecovery(matching id: UUID) -> Bool {
+        do { try trainerRecoveryJournal.clear(matching: id); return true }
+        catch {
+            trainerRecovery.record(id)
+            trainerStopGate.requireManualStop()
+            trainerControlStatus = "Stopp bestätigt, aber Sicherungszustand nicht gespeichert – Bestätigung erneut versuchen"
+            return false
+        }
+    }
+
     private func requireTrainerProAccess() -> Bool {
         guard trainerProAccessProvider() else {
             revokeProTrainerAccess()
@@ -2796,6 +2851,21 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private func sendTrainerCommand(_ command: FTMSControlCommand, priorityStop: Bool = false, workoutSession: UUID? = nil) {
         if command != .stop && command != .pause {
             guard requireTrainerProAccess() else { return }
+            if trainerRecoveryJournal.storageUnavailable {
+                // Protected data may become available after unlocking. An
+                // explicit retry may reload it, but a recovered incident still
+                // restores only the manual-stop latch, never authorization.
+                _ = trainerRecoveryJournal.reload()
+                restorePersistedTrainerRecovery()
+            }
+            guard !trainerRecoveryJournal.storageUnavailable else {
+                trainerControlStatus = "Trainer-Sicherungszustand nicht lesbar – neue Steuerung bleibt gesperrt"
+                return
+            }
+            if let incident = trainerRecoveryJournal.incident, incident.trainerID != trainerDeviceID {
+                trainerControlStatus = "Stopp des bisherigen Trainers ist noch offen"
+                return
+            }
         }
         if let id = trainerDeviceID, forgetPolicy.isForgotten(id),
            !(priorityStop && command == .stop) { return }
@@ -2833,6 +2903,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             // The ACK must confirm the actual quantized wire target.
             let wireCommand = try FTMSControlCodec.wireCommand(command, payload: payload)
             try TrainerTargetLimitPolicy.validateWire(wireCommand, isD100: isD100)
+            if wireCommand != .requestControl && wireCommand != .stop && wireCommand != .pause {
+                guard persistTrainerBeforeMotion(id, command: wireCommand.title) else { return }
+            }
             trainerPendingCommand = wireCommand
             let token = UUID()
             trainerPendingToken = token
@@ -2905,7 +2978,9 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 succeeded: response.result == .success, connected: trainerTransportReady, hasControl: trainerHasControl)
             applyTrainerStopAction(action)
             if trainerStopGate.state == .manualRequired { applyTrainerStopAction(.adviseManualStop) }
-            if command == .stop, response.result == .success, trainerStopGate.state == .confirmed {
+            if command == .stop, response.result == .success, trainerStopGate.state == .confirmed,
+               clearPersistedTrainerRecovery(matching: deviceID) {
+                if trainerRecovery.owner == deviceID { _ = trainerRecovery.acknowledge(deviceID, transportReady: true) }
                 _ = workoutTrainerOwnership.release(trainer: deviceID, stopConfirmed: true)
                 if roadTrainer?.trainer == deviceID {
                     clearRoadTrainerSession(status: "Trainerkopplung beendet · Stopp bestätigt")
@@ -3041,7 +3116,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         }
         if let id = trainerDeviceID {
             workoutTrainerOwnership.transportLost(trainer: id)
-            trainerRecovery.record(id)
+            recordTrainerRecovery(id)
             trainerQuarantinedIDs.insert(id)
         }
         trainerStopGate.requireManualStop()
@@ -3065,6 +3140,7 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         publishConfirmedTrainerTargets(.init())
         trainerAuthorizationGeneration = UUID()
         if trainerCommandInFlight || trainerIsRunning || workoutTrainerOwnership.session != nil ||
+            (trainerRecoveryJournal.incident?.trainerID == trainerDeviceID && trainerDeviceID != nil) ||
             trainerStopGate.state == .waitingForPrevious || trainerStopGate.state == .waitingForStop ||
             trainerStopGate.state == .manualRequired {
             failTrainerCommand(message)

@@ -25,6 +25,7 @@ struct RideArchiveEntry: Codable, Equatable, Identifiable {
     var healthSpeedEvidence: HealthRideSpeedCapture? = nil
     // Exact pause events, optional for old and recovery-interrupted rides.
     var healthPauseTimeline: HealthRidePauseTimeline? = nil
+    var healthActivityOrigin: HealthRideActivityOrigin? = nil
 
     var id: UUID { rideID }
 

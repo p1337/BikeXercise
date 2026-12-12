@@ -80,6 +80,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var hasUnsavedSession = false
     var hasArchiveAwaitingSave: Bool { sessionEngine.snapshot?.phase == .finished }
     private let autoPause = GPSEvidenceAutoPause()
+    private let healthActivityMonitor = HealthRideActivityMonitor()
     private var gradeEstimator = RideGradeEstimator()
     private enum PendingAction { case newRide, explicitNewRide, recoveredRide }
     private var pendingActionAfterAuthorization: PendingAction?
@@ -93,6 +94,8 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     var isRecording: Bool { sessionPhase == .recording }
     var isPaused: Bool { sessionPhase == .paused }
     var isAutoPaused: Bool { isPaused && autoPause.isAutomaticallyPaused }
+    var isDeclaredOutdoorCycling: Bool { sessionEngine.snapshot?.healthActivityOrigin != nil }
+    var healthExportOwnership: RideSessionOwnershipEvidence { sessionEngine.ownershipEvidence() }
     var autoPauseDiagnostic: AutoPauseDiagnostic { autoPause.diagnostic }
     var autoPauseDiagnosticReason: String {
         switch autoPauseDiagnostic.reason {
@@ -264,19 +267,34 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
         case .start:
             setManualStop(false, now: now)
-            beginRecording(now: now)
+            beginRecording(now: now, explicitlyCycling: true)
         default:
             break
         }
     }
 
-    private func beginRecording(now: Date = Date()) {
+    /// An existing automatic day remains its own unknown-activity archive.
+    /// Positive cycling provenance begins only on this new explicit start.
+    func startOutdoorCyclingRide() {
+        if active, !isDeclaredOutdoorCycling {
+            guard finishSession(now: Date()) else { return }
+        }
+        start()
+    }
+
+    private func beginRecording(now: Date = Date(), explicitlyCycling: Bool = false) {
         defer { refreshPersistenceWarning() }
         guard !sessionEngine.hasPendingArchive else {
             status = "Vorherige Fahrt muss zuerst gesichert werden"
             return
         }
-        guard let started = sessionEngine.start(now: now), started.phase == .recording else {
+        #if targetEnvironment(simulator)
+        let physicalDevice = false
+        #else
+        let physicalDevice = true
+        #endif
+        guard let started = sessionEngine.start(now: now, outdoorCycling: explicitlyCycling,
+                                                physicalDevice: physicalDevice), started.phase == .recording else {
             status = "Fahrt konnte nicht gestartet werden: " + (sessionEngine.lastPersistenceError ?? "Sitzungsidentität unklar")
             return
         }
@@ -299,9 +317,15 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         syncFromSession(now: now)
         startElapsedTimer()
         startLocationUpdates()
+        if explicitlyCycling {
+            healthActivityMonitor.start(rideID: started.rideID, since: started.startedAt) { [weak self] id in
+                guard let self, self.sessionEngine.snapshot?.rideID == id else { return }
+                self.sessionEngine.excludeHealthActivity(.automotive)
+            }
+        } else { healthActivityMonitor.stop() }
         status = sessionEngine.lastPersistenceError == nil
-            ? "Tagesaufzeichnung aktiv"
-            : "Tagesaufzeichnung aktiv · Sicherung fehlgeschlagen"
+            ? (explicitlyCycling ? "Outdoor-Radfahrt läuft" : "Tagesaufzeichnung aktiv")
+            : "Aufzeichnung aktiv · Sicherung fehlgeschlagen"
     }
 
     func pause() {
@@ -480,7 +504,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         do {
             let archive = try RideArchiveStore.load()
             if let archivedEntry = archive.first(where: { $0.rideID == rideID }) {
-                rideHistory = try RideArchiveStore.delete(archivedEntry)
+                rideHistory = try HealthExportLocalArchive.delete(archivedEntry, ownership: ownership)
             } else {
                 guard let documents = FileManager.default.urls(
                     for: .documentDirectory, in: .userDomainMask
@@ -505,9 +529,11 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         autoPause.reset()
+        healthActivityMonitor.stop()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         resetDisplayedRideState()
+        try? HealthExportLocalArchive.recoverPending(ownership: sessionEngine.ownershipEvidence())
         start()
         if active {
             status = "Route auf 0 gesetzt · neue Fahrt läuft"
@@ -535,6 +561,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         autoPause.reset()
         guard let completed = sessionEngine.finish(now: now), completed.phase == .finished else { return false }
+        healthActivityMonitor.stop()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         syncFromSession(now: now)
@@ -560,6 +587,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             sessionPhase = .finished
             status = "Tagesfahrt gesichert"
             retryOutcome = .saved
+            Task { @MainActor in HealthExportController.shared.rideFinalized(completed.rideID) }
             return true
         } catch {
             status = "Fahrt konnte nicht archiviert werden; bleibt zur Wiederholung gespeichert: " + error.localizedDescription
@@ -627,7 +655,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         do {
-            rideHistory = try RideArchiveStore.delete(entry)
+            rideHistory = try HealthExportLocalArchive.delete(entry, ownership: ownership)
             if exportURL?.lastPathComponent == entry.gpxFileName {
                 exportURL = nil
             }
@@ -785,7 +813,12 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
                 temperatureCelsius: sensorSnapshot.temperatureCelsius,
                 speedAccuracyMetersPerSecond: point.speedAccuracy.isFinite ? point.speedAccuracy : nil,
                 courseAccuracyDegrees: point.courseAccuracy.isFinite ? point.courseAccuracy : nil,
-                isSimulatedBySoftware: point.sourceInformation?.isSimulatedBySoftware
+                isSimulatedBySoftware: point.sourceInformation?.isSimulatedBySoftware,
+                heartRateIsDirectBluetooth: sensorSnapshot.heartRateIsDirectBluetooth,
+                heartRateMeasuredStart: sensorSnapshot.heartRateMeasuredStart,
+                heartRateMeasuredEnd: sensorSnapshot.heartRateMeasuredEnd,
+                cadenceMeasuredAt: sensorSnapshot.cadenceMeasuredAt,
+                powerMeasuredAt: sensorSnapshot.powerMeasuredAt
             )
             if sessionEngine.append(sample, now: Date()) {
                 gradeEstimator.append(sample)
@@ -906,6 +939,7 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         if snapshot.phase == .finished {
             try sessionEngine.requireDurableFinishedSnapshot(now: now)
         }
+        try HealthExportLocalArchive.requireArchiveWritable(snapshot)
         let gpxData = try RideSampleGPXMapper.encode(samples: snapshot.samples)
         let dateFormatter = DateFormatter()
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
@@ -945,9 +979,11 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             gpxFileName: url.lastPathComponent,
             finalizedAt: snapshot.phase == .finished ? snapshot.endedAt : nil,
             healthSpeedEvidence: snapshot.healthSpeedEvidence,
-            healthPauseTimeline: snapshot.healthPauseTimeline
+            healthPauseTimeline: snapshot.healthPauseTimeline,
+            healthActivityOrigin: snapshot.healthActivityOrigin
         )
         rideHistory = try RideArchiveStore.upsert(entry)
+        try HealthExportLocalArchive.preserveBeforeSessionClear(snapshot)
         return url
     }
 
@@ -1253,7 +1289,11 @@ struct MainView: View {
             ride.useSensorSnapshotProvider { timestamp in
                 sensors.recordingSnapshot(at: timestamp)
             }
+            HealthExportController.shared.useOwnershipProvider { [weak ride] in
+                ride?.healthExportOwnership ?? .unknown
+            }
             ride.setApplicationActive(scenePhase == .active)
+            HealthExportController.shared.setApplicationActive(scenePhase == .active)
             sensors.setHealthForegroundActive(scenePhase == .active)
             prefetchOutdoorOSM()
         }
@@ -1289,6 +1329,7 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             ride.setApplicationActive(phase == .active)
+            HealthExportController.shared.setApplicationActive(phase == .active)
             sensors.setHealthForegroundActive(phase == .active)
             sensors.setForegroundActive(phase == .active || ride.isRecording || ride.isAutoPaused)
             applyDisplayAwakePolicy(applicationIsActive: phase == .active)
@@ -2722,9 +2763,14 @@ private struct RideDashboard: View {
         Menu {
             Button(action: toggleRidePause) {
                 Label(
-                    ride.isRecording ? "Pausieren" : (ride.isPaused || ride.recoveryAvailable ? "Fortsetzen" : "Fahrt starten"),
+                    ride.isRecording ? "Pausieren" : (ride.isPaused || ride.recoveryAvailable ? "Fortsetzen" : "Radfahrt starten"),
                     systemImage: ride.isRecording ? "pause.fill" : "play.fill"
                 )
+            }
+            if ride.active && !ride.isDeclaredOutdoorCycling {
+                Button(action: ride.startOutdoorCyclingRide) {
+                    Label("Radfahrt starten · Tagesaufzeichnung sichern", systemImage: "bicycle")
+                }
             }
             Button {
                 ride.stop()
@@ -3926,6 +3972,11 @@ struct SettingsView: View {
                     subtitle: "Fahrten, Auswertung und Rekorde",
                     systemImage: "chart.bar.xaxis"
                 ) { historySettings }
+                settingsLink(
+                    title: "Apple Health sichern",
+                    subtitle: "Outdoor-Radfahrten automatisch übertragen",
+                    systemImage: "heart.text.square"
+                ) { HealthExportSettingsView() }
                 settingsLink(
                     title: "Strecken & Dateien",
                     subtitle: "Ziele, Wegpunkte, Import, Export und Kamera",

@@ -51,6 +51,7 @@ struct IndoorFlightMap: UIViewRepresentable {
     var landscapeAnchorFraction: CGPoint? = nil
     var resumeRevision: Int = 0
     var streetView = false
+    var ghostMarkers: [GhostMapMarker] = []
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -184,6 +185,7 @@ struct IndoorFlightMap: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: IndoorFlightMap
+        private let ghostRenderer = GhostMapRenderer()
         private weak var surface: Surface?
         private var installedRouteID: UUID?
         private var nativeRouteID: UUID?
@@ -276,6 +278,7 @@ struct IndoorFlightMap: UIViewRepresentable {
             }
             surface.ink.isHidden = parent.streetView
             synchronizeMarker(on: map)
+            ghostRenderer.update(parent.ghostMarkers, on: map)
             if needsReanchor || lastPose == nil || force {
                 updateCamera(on: map, actual: marker.flatMap { annotationPoint($0, on: map) }, force: true)
             }
@@ -670,6 +673,7 @@ struct IndoorFlightMap: UIViewRepresentable {
         }
 
         private func rotateMarker(on map: MKMapView) {
+            ghostRenderer.rotate(on: map)
             guard let marker, let view = map.view(for: marker) else { return }
             let rotation = CGFloat((parent.riderHeading - map.camera.heading) * .pi / 180)
             CATransaction.begin()
@@ -679,6 +683,7 @@ struct IndoorFlightMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let ghost = ghostRenderer.view(for: annotation, on: mapView) { return ghost }
             if annotation is TerrainAnchor {
                 let identifier = "terrain-route-anchor"
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)

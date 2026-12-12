@@ -13,6 +13,7 @@ struct IndoorWorldView: View {
     @Environment(\.scenePhase) private var scenePhase
     var initialRouteURL: URL? = nil
     var initialRouteSnapshot: SelectedRideReplaySnapshot? = nil
+    var originalTraining: LibraryTrainingSession? = nil
     var recordedVideo: RecordedVideoTrainingSelection? = nil
     var libraryRouteID: String? = nil
     @State private var libraryTraining = LibraryTrainingRecorder()
@@ -20,6 +21,8 @@ struct IndoorWorldView: View {
     @State private var trainingDistanceOrigin: Double = 0
     @State private var initialRouteLoaded = false
     @State private var activeReplaySnapshot: SelectedRideReplaySnapshot?
+    @StateObject private var ghost = GhostReplayController()
+    @State private var ghostLoadTask: Task<Void, Never>?
 
     private var activeLibraryRouteID: String? {
         // A newly imported route must not inherit the historical source identity.
@@ -495,6 +498,9 @@ struct IndoorWorldView: View {
                     Button { importer = true } label: { Label("GPX auswählen", systemImage: "doc.badge.plus") }
                     if mode == .video { Button { videoImporter = true } label: { Label("Video auswählen", systemImage: "film") } }
                 }
+                if mode != .free, ghost.snapshot != nil {
+                    GhostComparisonPanel(controller: ghost)
+                }
                 if mode != .video {
                     Picker("Darstellung", selection: $visualMode) {
                         ForEach(VisualMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -509,7 +515,9 @@ struct IndoorWorldView: View {
                     get: { demo }, set: { requestIndoorDemo($0) }
                 ))
                 if !proAccess.hasPro {
-                    Text("Free · Indoor-Demo aktiv. Echte Sensorfahrt und Trainersteuerung sind Pro-Funktionen.")
+                    Text(mode == .free
+                        ? "Free · Freie Indoor-Demo aktiv. Echte Sensorfahrt und Trainersteuerung sind Pro-Funktionen."
+                        : "Free · Diese Indoor-Nachfahrt ist nur für Pro. Die freie Demo findest du unter Freie Fahrt.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if trainerConnectedForRide {
                     Text("Trainer verbunden · Demo aus")
@@ -580,6 +588,11 @@ struct IndoorWorldView: View {
                 Button {
                     let requestedRealRide = !demo
                     reconcileIndoorAccess()
+                    guard ProAccessPolicy.canRunIndoor(freeRide: mode == .free, demo: demo,
+                        state: proAccess.refresh()) else {
+                        showingProHint = true
+                        return
+                    }
                     if requestedRealRide && demo {
                         showingProHint = true
                         return
@@ -592,6 +605,7 @@ struct IndoorWorldView: View {
                         syncRoadElevationGeometry()
                     }
                     if let course = realVideoCourse { prepareRealVideoStart(course) }
+                    ghost.startIndoor(restart: accumulated < 1)
                     let rider = try? RiderProfileStore.load()
                     let bike = try? BikeProfileStore.load()
                     configureGearSelection(bike?.activeProfile?.effectiveGearing ?? .standard)
@@ -605,6 +619,8 @@ struct IndoorWorldView: View {
                     if !demo { beginRealLibraryTrainingIfNeeded() }
                     running = true
                     fullscreen = true
+                    updateGhostComparison()
+                    libraryTraining.recordGhost(ghost.trainingObservation)
                     if !demo {
                         // The explicit ride action also covers initial trainer
                         // selection and late telemetry. Stop/disconnect still
@@ -618,11 +634,16 @@ struct IndoorWorldView: View {
                         } else { requestPanorama(p) }
                     }
                 } label: {
-                    Label(!demo ? "Fahrt mit Trainer starten" : "Demofahrt starten",
+                    Label(replayLocked ? (mode == .video ? "Video nachfahren" : "Strecke nachfahren") :
+                          (!demo ? "Fahrt mit Trainer starten" : "Demofahrt starten"),
                           systemImage: "play.fill")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(replayLocked ? Color.green.opacity(0.55) : Color.primary)
                 }.buttonStyle(RideGlassButtonStyle())
-                    .overlay { RideStartBorderPulse(active: canStartRide && !fullscreen) }
+                    .overlay(alignment: .trailing) {
+                        if replayLocked { ProFeatureBadge(feature: indoorProFeature).padding(.trailing, 10) }
+                    }
+                    .overlay { RideStartBorderPulse(active: canStartRide && !fullscreen && !replayLocked) }
                     .disabled(!canStartRide)
             }
             .frame(width: max(0, viewport.size.width - 32), alignment: .leading)
@@ -681,9 +702,10 @@ struct IndoorWorldView: View {
                 initialRouteLoaded = true
                 activeReplaySnapshot = snapshot
                 installIndoorRoute(snapshot.document)
+                prepareGhost(snapshot)
             } else if let initialRouteURL, !initialRouteLoaded {
                 initialRouteLoaded = true
-                do { try loadIndoorRoute(initialRouteURL) }
+                do { try loadIndoorRoute(initialRouteURL, source: libraryRouteID.flatMap { GhostReplayLoader.source(recordID: $0) }) }
                 catch { message = error.localizedDescription; routeError = true }
             }
             prepareAutomaticFreeStart()
@@ -700,6 +722,7 @@ struct IndoorWorldView: View {
                 showGearFeedback(step)
             }
             advance(now: now)
+            updateGhostComparison(now: now)
             consumeRoadTrainerStartIntent()
             recordLibraryTraining(now: now)
         }
@@ -709,6 +732,7 @@ struct IndoorWorldView: View {
             syncRoadElevationGeometry()
         }
         .onChange(of: scenePhase) { _, phase in
+            updateGhostComparison()
             guard phase == .active else {
                 if phase == .background { cancelStartPreparation() }
                 endRoadTrainerControl("App nicht im Vordergrund")
@@ -767,6 +791,7 @@ struct IndoorWorldView: View {
             }
         }
         .onChange(of: running) { _, active in
+            updateGhostComparison()
             if !active {
                 endRoadTrainerControl("Fahrt pausiert oder beendet")
                 cancelGearInputs()
@@ -789,6 +814,9 @@ struct IndoorWorldView: View {
             cancelStartPreparation()
             routeQueryDebounce?.cancel()
             if !fullscreen {
+                ghostLoadTask?.cancel(); ghostLoadTask = nil
+                ghost.cancelLoading()
+                updateGhostComparison()
                 endRoadTrainerControl("Fahrt verlassen")
                 cancelGearInputs()
                 finishLibraryTraining()
@@ -803,6 +831,8 @@ struct IndoorWorldView: View {
     private var indoorProFeature: ProFeature {
         mode == .video ? .realVideo : (mode == .route ? .routeReplay : .indoorTraining)
     }
+
+    private var replayLocked: Bool { mode != .free && !proAccess.hasPro }
 
     private var trainerConnectedForRide: Bool {
         guard let id = sensors.trainerDeviceID else { return false }
@@ -820,6 +850,9 @@ struct IndoorWorldView: View {
         if !requestedDemo && !state.hasPro { showingProHint = true }
         let resolved = ProAccessPolicy.usesIndoorDemo(requestedDemo: requestedDemo,
             state: state, trainerConnected: trainerConnectedForRide)
+        if !ProAccessPolicy.canRunIndoor(freeRide: mode == .free, demo: resolved, state: state) {
+            showingProHint = true
+        }
         applyIndoorDemo(resolved)
     }
 
@@ -827,6 +860,23 @@ struct IndoorWorldView: View {
         let state = proAccess.refresh()
         let resolved = ProAccessPolicy.usesIndoorDemo(requestedDemo: demo,
             state: state, trainerConnected: trainerConnectedForRide)
+        if !ProAccessPolicy.canRunIndoor(freeRide: mode == .free, demo: resolved, state: state) {
+            if running || libraryTraining.session != nil || roadTrainerStartIntent.isPending || roadTrainerSession != nil {
+                endRoadTrainerControl("Pro-Zugang für Nachfahrt beendet")
+                cancelGearInputs()
+                finishLibraryTraining()
+                running = false
+                player?.pause()
+                powerPhysics.reset()
+                currentPowerWatts = nil
+                lastPowerSample = .distantPast
+                powerHUDWatts = nil
+                showingProHint = true
+                message = "Diese Nachfahrt ist nur für Pro. Die freie Indoor-Demo bleibt verfügbar."
+            }
+            applyIndoorDemo(resolved)
+            return
+        }
         if resolved && !demo {
             showingProHint = true
             message = "Pro-Zugang beendet. Echte Fahrt angehalten; Indoor-Demo bleibt verfügbar."
@@ -855,7 +905,8 @@ struct IndoorWorldView: View {
         trainingDistanceOrigin = accumulated
         trainingLastTick = ProcessInfo.processInfo.systemUptime
         libraryTraining.begin(routeID: activeLibraryRouteID ?? recordedVideo.map { "local-" + $0.entry.rideID.uuidString },
-            title: mode.rawValue, mode: mode == .video ? "Video" : "Indoor")
+            title: mode.rawValue, mode: mode == .video ? "Video" : "Indoor",
+            ghostRoute: accumulated < 1 ? ghost.trainingRoute : nil)
     }
 
     private func recordLibraryTraining(now: Date) {
@@ -869,6 +920,7 @@ struct IndoorWorldView: View {
         }
         do {
             let sample = sensors.recordingSnapshot(at: now)
+            libraryTraining.recordGhost(ghost.trainingObservation)
             try libraryTraining.tick(active: running && !routing,
                 distance: max(0, accumulated - trainingDistanceOrigin), speed: speed,
                 heartRate: sample.heartRateBpm.map(Double.init),
@@ -877,6 +929,8 @@ struct IndoorWorldView: View {
     }
 
     private func finishLibraryTraining() {
+        updateGhostComparison()
+        libraryTraining.recordGhost(ghost.trainingObservation)
         let finished = message == "Ziel erreicht" || message == "Streckenende" ||
             (mode == .video && accumulated >= (realVideoCourse?.distanceMeters ?? .infinity))
         do {
@@ -927,9 +981,10 @@ struct IndoorWorldView: View {
                 throw CameraVideoInspectorError.noVideoTrack
             }
             let start = selection.entry.startedAt
-            let document = try await Task.detached(priority: .utility) {
-                try GPXParser.loadDocument(gpx)
+            let snapshot = try await Task.detached(priority: .utility) {
+                try GhostReplayLoader.fileSnapshot(url: gpx, source: .local(selection.entry.rideID))
             }.value
+            let document = snapshot.document
             installPhysicsElevations(document.primaryRoutePoints)
             let timeline = try await Task.detached(priority: .utility) {
                 try RideVideoPlaybackTimeline.make(from: document, rideStartedAt: start)
@@ -949,6 +1004,8 @@ struct IndoorWorldView: View {
             if points.count > 1 { heading = bearing(points[0], points[1]) }
             player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
             fitPreview()
+            activeReplaySnapshot = snapshot
+            prepareGhost(snapshot)
             message = course.hasGPSGaps ?
                 "Video und GPX verbunden. GPS-Zeitlücken werden näherungsweise interpoliert." :
                 "Video und GPS-Strecke automatisch geladen."
@@ -1085,10 +1142,11 @@ struct IndoorWorldView: View {
         if abs(Double(player.rate)-adjusted) > 0.025 { player.rate = Float(adjusted) }
     }
 
-    private func loadIndoorRoute(_ url: URL) throws {
-        let doc = try RideRouteFileLoader.loadDocument(url)
+    private func loadIndoorRoute(_ url: URL, source: SelectedRideReplaySource? = nil) throws {
+        let snapshot = try GhostReplayLoader.fileSnapshot(url: url, source: source)
         activeReplaySnapshot = nil
-        installIndoorRoute(doc)
+        installIndoorRoute(snapshot.document)
+        prepareGhost(snapshot)
     }
 
     private func installIndoorRoute(_ doc: GPXDocument) {
@@ -1102,6 +1160,35 @@ struct IndoorWorldView: View {
         cameraHeading = nil; cameraAngularVelocity = 0; cameraLastUpdate = nil; smoothedCameraCenter = nil; flightCamera = nil; traveledLine = []; lastLineIndex = -1
         if points.count > 1 { heading = bearing(points[0], points[1]) }
         if let p = current { updateCamera(p); fitPreview(); requestPanorama(p); refreshRoadNetwork(at: p, allowBeforeStart: true) }
+    }
+
+    private func prepareGhost(_ snapshot: SelectedRideReplaySnapshot) {
+        ghostLoadTask?.cancel()
+        let training = initialRouteSnapshot?.source == snapshot.source &&
+            initialRouteSnapshot?.revisionSHA256 == snapshot.revisionSHA256 ? originalTraining : nil
+        ghostLoadTask = Task { @MainActor in
+            await ghost.load(snapshot: snapshot, originalTraining: training)
+            guard !Task.isCancelled else { return }
+            if mode == .video, let course = realVideoCourse {
+                ghost.validateVideoCoverage(start: points.first, end: points.last, distance: course.distanceMeters)
+            }
+        }
+    }
+
+    private func updateGhostComparison(now: Date = Date()) {
+        guard mode != .free else { return }
+        guard ProAccessPolicy.canRunIndoor(freeRide: false, demo: demo, state: proAccess.state) else {
+            ghost.suspendIndoor(reason: "Indoor-Nachfahrt ist nur für Pro.")
+            return
+        }
+        let finished = mode == .video
+            ? accumulated >= (realVideoCourse?.distanceMeters ?? .infinity)
+            : (!running && (message == "Ziel erreicht" || message == "Streckenende"))
+        let videoReady = mode != .video || (player?.currentItem?.status == .readyToPlay &&
+            player?.timeControlStatus != .waitingToPlayAtSpecifiedRate && !videoSeekInFlight)
+        ghost.updateIndoor(coordinate: riderPosition ?? current, heading: heading,
+            running: fullscreen && running && scenePhase == .active && !routing && videoReady,
+            finished: finished, now: now)
     }
     private var addressSetup: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1533,6 +1620,9 @@ struct IndoorWorldView: View {
                                 if !rideProfileMassNote.isEmpty {
                                     Text(rideProfileMassNote).font(.caption2)
                                 }
+                                if mode != .free, ghost.snapshot != nil {
+                                    GhostComparisonPanel(controller: ghost, compact: true)
+                                }
                                 Menu {
                                     Toggle("Distanz", isOn: $showHUDDistance)
                                     Toggle("Leistung", isOn: $showHUDPower)
@@ -1784,7 +1874,8 @@ struct IndoorWorldView: View {
                         controlsTopFraction: flightControlsTopFraction,
                         landscapeAnchorFraction: flightLandscapeAnchorFraction,
                         resumeRevision: cameraResumeRevision,
-                        streetView: flatStreetView)
+                        streetView: flatStreetView,
+                        ghostMarkers: ghost.markers)
             .allowsHitTesting(false)
     }
 
@@ -1964,6 +2055,22 @@ struct IndoorWorldView: View {
             }
             for branch in signalPaths {
                 draw(branch, color: .green.opacity(IndoorTurnDirection.blinkOpacity()), width: 3)
+            }
+            for marker in ghost.markers {
+                let p = screen(CLLocationCoordinate2D(latitude: marker.coordinate.latitude, longitude: marker.coordinate.longitude))
+                var shape = Path()
+                shape.move(to: CGPoint(x: 0, y: -7))
+                shape.addLine(to: CGPoint(x: -5, y: 5))
+                shape.addLine(to: CGPoint(x: 0, y: 2))
+                shape.addLine(to: CGPoint(x: 5, y: 5))
+                shape.closeSubpath()
+                let transform = CGAffineTransform(translationX: p.x, y: p.y)
+                    .rotated(by: (marker.heading - heading) * .pi / 180)
+                let color: Color = marker.role == .best ? .purple : .cyan
+                context.fill(shape.applying(transform), with: .color(color.opacity(0.65)))
+                let label = marker.role == .combined ? "O · B" : (marker.role == .best ? "B" : "O")
+                context.draw(Text(label).font(.system(size: 8, weight: .bold)).foregroundStyle(color),
+                             at: CGPoint(x: p.x, y: p.y + 12))
             }
             let center = screen(position)
             var arrow = Path()
@@ -3392,6 +3499,8 @@ struct IndoorWorldView: View {
         if !running {
             let requestedRealRide = !demo
             reconcileIndoorAccess()
+            guard ProAccessPolicy.canRunIndoor(freeRide: mode == .free, demo: demo,
+                state: proAccess.refresh()) else { showingProHint = true; return }
             if requestedRealRide && demo { showingProHint = true; return }
             if !demo { beginRealLibraryTrainingIfNeeded() }
         }
@@ -4432,8 +4541,9 @@ struct IndoorWorldView: View {
 
     @State private var carry = 0.0
     private func advance(now: Date) {
-        if !demo && !proAccess.allows(indoorProFeature) {
-            reconcileIndoorAccess()
+        if !ProAccessPolicy.canRunIndoor(freeRide: mode == .free, demo: demo, state: proAccess.refresh()) {
+            if running || !demo { reconcileIndoorAccess() }
+            lastTickUptime = ProcessInfo.processInfo.systemUptime
             return
         }
         let uptime = ProcessInfo.processInfo.systemUptime

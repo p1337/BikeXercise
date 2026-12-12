@@ -7,9 +7,12 @@ struct SelectedRideReplaySnapshot {
     let document: GPXDocument
     let revisionSHA256: String
 
-    init(source: SelectedRideReplaySource, data: Data, fingerprint: (Data) -> String) throws {
+    init(source: SelectedRideReplaySource, data: Data,
+         decode: (Data) throws -> GPXDocument = GPXCodec.parse(data:),
+         fingerprint: (Data) -> String) throws {
         try Task.checkCancellation()
-        let document = try GPXCodec.parse(data: data)
+        guard data.count <= GPXCodec.maximumByteCount else { throw GPXCodecError.fileTooLarge }
+        let document = try decode(data)
         guard document.primaryRoutePoints.count >= 2 else { throw SelectedRideReplaySource.Failure.unavailable }
         let digest = fingerprint(data)
         guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
@@ -21,7 +24,9 @@ struct SelectedRideReplaySnapshot {
         self.revisionSHA256 = digest
     }
 
-    static func load(source: SelectedRideReplaySource, url: URL, fingerprint: (Data) -> String) throws -> Self {
+    static func load(source: SelectedRideReplaySource, url: URL,
+                     decode: (Data) throws -> GPXDocument = GPXCodec.parse(data:),
+                     fingerprint: (Data) -> String) throws -> Self {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -38,6 +43,6 @@ struct SelectedRideReplaySnapshot {
             guard block.count <= remaining else { throw GPXCodecError.fileTooLarge }
             data.append(block)
         }
-        return try Self(source: source, data: data, fingerprint: fingerprint)
+        return try Self(source: source, data: data, decode: decode, fingerprint: fingerprint)
     }
 }

@@ -51,6 +51,7 @@ private final class CBPeripheral {
     var state = FixturePeripheralState.connected
     var services: [CBService]?
     var writes: [Data] = []
+    var beforeWrite: ((Data) -> Void)?
     var reads: [String] = []
     var notifyRequests: [String] = []
     var serviceDiscoveries = 0
@@ -62,6 +63,7 @@ private final class CBPeripheral {
     init(_ id: UUID) { identifier = id }
     func writeValue(_ data: Data, for characteristic: CBCharacteristic, type: FixtureWriteType) {
         precondition(characteristic.uuid.uuidString == "2AD9", "fixture only permits FTMS writes")
+        beforeWrite?(data)
         writes.append(data)
     }
     func setNotifyValue(_ value: Bool, for characteristic: CBCharacteristic) {
@@ -102,6 +104,22 @@ private final class FixtureInvalidationSubject {
     func send(_ value: Void) { sends += 1 }
 }
 
+private final class FixtureTrainerRecoveryStorage: TrainerRecoveryPersisting {
+    var incident: TrainerRecoveryIncident?
+    var failLoad = false
+    var failSave = false
+    var saves = 0
+    func load() throws -> TrainerRecoveryIncident? {
+        if failLoad { throw TrainerRecoveryJournalError.storageUnavailable }
+        return incident
+    }
+    func save(_ value: TrainerRecoveryIncident?) throws {
+        if failSave { throw TrainerRecoveryJournalError.storageUnavailable }
+        saves += 1
+        incident = value
+    }
+}
+
 private final class SensorHubFTMSHarness {
     // The verified entitlement provider is a boundary input, like radio I/O.
     // Gate/stop decisions below are copied verbatim from SensorHub.
@@ -124,6 +142,8 @@ private final class SensorHubFTMSHarness {
     var trainerTargetGrade: Double?
     var trainerStopGate = TrainerStopGate()
     var trainerRecovery = TrainerRecoveryGate()
+    let fixtureRecoveryStorage: FixtureTrainerRecoveryStorage
+    var trainerRecoveryJournal: TrainerRecoveryJournal
     var trainerQuarantinedIDs: Set<UUID> = []
     var workoutTrainerOwnership = WorkoutTrainerOwnership()
     var trainerAuthorizationGeneration = UUID()
@@ -218,9 +238,11 @@ private final class SensorHubFTMSHarness {
     func recalculate(_ metric: SensorMetricKind) { fixtureRecalculatedMetrics.append(metric) }
     func refreshHeartRate() { fixtureHeartRateRefreshes += 1 }
 
-    init(simulation: Bool = true) {
+    init(simulation: Bool = true, deviceID: UUID = UUID(), storage: FixtureTrainerRecoveryStorage = FixtureTrainerRecoveryStorage()) {
+        fixtureRecoveryStorage = storage
+        trainerRecoveryJournal = TrainerRecoveryJournal(storage: storage)
         UserDefaults.standard.resetFixture()
-        let id = UUID()
+        let id = deviceID
         trainerDeviceID = id
         desiredConnections = [id]
         cadenceSource = id
@@ -268,6 +290,120 @@ extension SensorHubFTMSHarness {
             FileHandle.standardError.write(Data("SensorHubFTMSHarness FAILED after \(assertions) assertions: \(message)\n".utf8))
             exit(1)
         }
+    }
+
+    static func persistentRecoveryUsesActualCommandBoundary() throws {
+        for command in [FTMSControlCommand.startOrResume, .setPower(200), .setSimulationGrade(2)] {
+            let storage = FixtureTrainerRecoveryStorage()
+            let hub = SensorHubFTMSHarness(storage: storage)
+            hub.trainerHasControl = true
+            let owner = hub.trainerDeviceID!
+            hub.device.beforeWrite = { _ in
+                expect(storage.incident?.trainerID == owner, "incident is persisted before the actual motion write")
+            }
+            hub.sendTrainerCommand(command)
+            expect(hub.trainerPendingCommand != nil, "legal motion enters the real adapter")
+            let restarted = SensorHubFTMSHarness(deviceID: owner, storage: storage)
+            restarted.restorePersistedTrainerRecovery()
+            expect(restarted.trainerRecovery.owner == owner && restarted.trainerStopGate.state == .manualRequired,
+                   "restart restores the same trainer's manual-stop latch")
+            expect(!restarted.trainerHasControl && !restarted.trainerIsRunning,
+                   "persisted incident never restores authorization or a running flag")
+            restarted.sendTrainerCommand(.requestControl)
+            restarted.sendTrainerCommand(.startOrResume)
+            expect(restarted.device.writes.isEmpty, "restart cannot automatically request control or start")
+            restarted.trainerDeviceID = UUID()
+            restarted.acknowledgeManualTrainerStop()
+            expect(storage.incident?.trainerID == owner, "a different device cannot clear the original incident")
+            restarted.trainerDeviceID = owner
+            restarted.acknowledgeManualTrainerStop()
+            expect(storage.incident == nil && restarted.trainerRecovery.owner == nil,
+                   "explicit manual confirmation with the original ready device clears the durable incident")
+            expect(restarted.device.writes.isEmpty && restarted.trainerStopGate.state == .confirmed,
+                   "manual confirmation does not send control or restart")
+            let cleanRestart = SensorHubFTMSHarness(deviceID: owner, storage: storage)
+            cleanRestart.restorePersistedTrainerRecovery()
+            expect(cleanRestart.trainerStopGate.state == .idle && cleanRestart.trainerRecovery.owner == nil,
+                   "confirmed clear survives another restart")
+        }
+
+        for indicationFirst in [false, true] {
+            let hub = SensorHubFTMSHarness()
+            hub.trainerHasControl = true
+            hub.sendTrainerCommand(.startOrResume)
+            hub.acknowledge(.startOrResume, indicationFirst: indicationFirst)
+            let owner = hub.trainerDeviceID!
+            hub.emergencyStopTrainer()
+            expect(hub.fixtureRecoveryStorage.incident?.trainerID == owner,
+                   "sending Stop does not prematurely clear persisted ownership")
+            let waiting = SensorHubFTMSHarness(deviceID: owner, storage: hub.fixtureRecoveryStorage)
+            waiting.restorePersistedTrainerRecovery()
+            expect(waiting.trainerStopGate.state == .manualRequired,
+                   "restart while Stop is unconfirmed retains recovery")
+            hub.acknowledge(.stop, indicationFirst: indicationFirst)
+            expect(hub.fixtureRecoveryStorage.incident == nil && hub.trainerStopGate.state == .confirmed,
+                   "only matching Stop write and result clear persistence in either ACK order")
+        }
+
+        let failedSave = SensorHubFTMSHarness()
+        failedSave.trainerHasControl = true
+        failedSave.fixtureRecoveryStorage.failSave = true
+        failedSave.sendTrainerCommand(.setPower(200))
+        expect(failedSave.device.writes.isEmpty && failedSave.trainerStopGate.state == .manualRequired,
+               "failed durable arm blocks a new physical load write")
+        expect(failedSave.trainerRecovery.owner == failedSave.trainerDeviceID,
+               "storage failure keeps ownership in memory")
+        failedSave.fixtureRecoveryStorage.failSave = false
+        failedSave.acknowledgeManualTrainerStop()
+        expect(failedSave.trainerStopGate.state == .confirmed,
+               "after storage recovers, same-device explicit acknowledgement is retryable")
+
+        let failedClear = SensorHubFTMSHarness()
+        failedClear.trainerHasControl = true
+        failedClear.sendTrainerCommand(.startOrResume)
+        failedClear.acknowledge(.startOrResume, indicationFirst: false)
+        failedClear.fixtureRecoveryStorage.failSave = true
+        failedClear.emergencyStopTrainer()
+        expect(failedClear.trainerPendingCommand == .stop, "storage failure never blocks an available safe Stop")
+        failedClear.acknowledge(.stop, indicationFirst: false)
+        expect(failedClear.trainerStopGate.state == .manualRequired && failedClear.fixtureRecoveryStorage.incident != nil,
+               "clear failure after confirmed physical Stop retains the recovery latch")
+        failedClear.fixtureRecoveryStorage.failSave = false
+        failedClear.acknowledgeManualTrainerStop()
+        expect(failedClear.fixtureRecoveryStorage.incident == nil, "failed clear can be explicitly retried")
+
+        let unreadable = FixtureTrainerRecoveryStorage()
+        unreadable.failLoad = true
+        let unknown = SensorHubFTMSHarness(storage: unreadable)
+        unknown.restorePersistedTrainerRecovery()
+        unknown.sendTrainerCommand(.requestControl)
+        expect(unknown.device.writes.isEmpty, "unreadable saved state is not treated as an empty journal")
+        unreadable.failLoad = false
+        unknown.sendTrainerCommand(.requestControl)
+        expect(unknown.opcodes == [0x00], "explicit retry after unlock can recover a truly empty journal")
+
+        let lockedPending = FixtureTrainerRecoveryStorage()
+        let lockedOwner = UUID()
+        lockedPending.incident = TrainerRecoveryIncident(trainerID: lockedOwner, firstCommand: "Start", createdAt: Date())
+        lockedPending.failLoad = true
+        let recoveringPending = SensorHubFTMSHarness(deviceID: lockedOwner, storage: lockedPending)
+        recoveringPending.restorePersistedTrainerRecovery()
+        lockedPending.failLoad = false
+        recoveringPending.sendTrainerCommand(.requestControl)
+        expect(recoveringPending.device.writes.isEmpty && recoveringPending.trainerRecovery.owner == lockedOwner &&
+               recoveringPending.trainerStopGate.state == .manualRequired,
+               "unlock retry restores a pending owner instead of granting control")
+
+        let paused = SensorHubFTMSHarness()
+        paused.trainerHasControl = true
+        paused.sendTrainerCommand(.startOrResume)
+        paused.acknowledge(.startOrResume, indicationFirst: false)
+        paused.sendTrainerCommand(.pause)
+        paused.acknowledge(.pause, indicationFirst: false)
+        expect(paused.fixtureRecoveryStorage.incident != nil, "Pause is not a terminal persisted Stop")
+        paused.device.state = .disconnected
+        paused.clearTrainerSelection(deviceID: paused.trainerDeviceID!)
+        expect(paused.fixtureRecoveryStorage.incident != nil, "disconnect cannot erase the pending physical session")
     }
 
     static func proAccessEnforcedAtActualCommandBoundary() {
@@ -1436,6 +1572,7 @@ private enum SensorHubFTMSHarnessMain {
         SensorHubFTMSHarness.bootstrapRecoveryAndBoundaries()
         try SensorHubFTMSHarness.modelLimitsUseActualWireAndOwnership()
         SensorHubFTMSHarness.proAccessEnforcedAtActualCommandBoundary()
+        try SensorHubFTMSHarness.persistentRecoveryUsesActualCommandBoundary()
         print("SensorHubFTMSHarness: \(SensorHubFTMSHarness.assertions) assertions passed against extracted production adapter methods")
     }
 }

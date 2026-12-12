@@ -264,28 +264,48 @@ enum UnifiedRideStore {
     }
 
     static func routeMemberships() throws -> [String: String] {
-        try withDB { db in
-            let stmt = try statement(db, "SELECT ride_id,route_id FROM route_membership")
-            defer { sqlite3_finalize(stmt) }
-            var result: [String: String] = [:]
-            while true {
-                let status = sqlite3_step(stmt)
-                if status == SQLITE_DONE { break }
-                guard status == SQLITE_ROW, let ride = sqlite3_column_text(stmt, 0),
-                      let route = sqlite3_column_text(stmt, 1) else { throw failure(String(cString: sqlite3_errmsg(db))) }
-                result[String(cString: ride)] = String(cString: route)
-            }
-            return result
-        }
+        try routeMembershipSnapshot().memberships
     }
 
+    static func routeMembershipSnapshot() throws -> LibraryRouteMembershipSnapshot {
+        try withDB { try LibraryRouteMembershipTable.read($0) }
+    }
+
+    /// Membership is a candidate filter, not evidence that two rides have
+    /// comparable geometry, direction, time coverage or a valid Ghost profile.
+    static func routeMemberIDs(containing rideID: String) throws -> [String] {
+        guard LibraryRouteMembershipPolicy.validID(rideID) else { throw LibraryRouteMembershipError.invalidChange }
+        return try routeMembershipSnapshot().members(containing: rideID)
+    }
+
+    static func applyAutomaticRouteAssignments(_ assignments: [String: String],
+        expected: LibraryRouteMembershipSnapshot) throws -> LibraryRouteMembershipSnapshot {
+        let next = try LibraryRouteMembershipPolicy.automaticallyAssigning(assignments, snapshot: expected)
+        return try withDB { try LibraryRouteMembershipTable.apply(next, expected: expected, db: $0) }
+    }
+
+    static func mergeRouteGroups(source: String, target: String, knownRideIDs: Set<String>,
+        expected: LibraryRouteMembershipSnapshot) throws -> LibraryRouteMembershipSnapshot {
+        let next = try LibraryRouteMembershipPolicy.merging(sourceGroup: source, targetGroup: target,
+            knownRideIDs: knownRideIDs, snapshot: expected)
+        return try withDB { try LibraryRouteMembershipTable.apply(next, expected: expected, db: $0) }
+    }
+
+    static func separateRouteRide(_ rideID: String, knownRideIDs: Set<String>,
+        expected: LibraryRouteMembershipSnapshot) throws -> LibraryRouteMembershipSnapshot {
+        let next = try LibraryRouteMembershipPolicy.separating(rideID: rideID,
+            newGroupID: "route-" + UUID().uuidString, knownRideIDs: knownRideIDs, snapshot: expected)
+        return try withDB { try LibraryRouteMembershipTable.apply(next, expected: expected, db: $0) }
+    }
+
+    /// Legacy index entry point: only fill an unassigned ride. A later automatic
+    /// pass must never overwrite a manual edit completed while it was loading.
     static func assignRoute(rideID: String, routeID: String) throws {
         try withDB { db in
-            let stmt = try statement(db, "INSERT INTO route_membership(ride_id,route_id) VALUES(?,?) ON CONFLICT(ride_id) DO UPDATE SET route_id=excluded.route_id")
-            defer { sqlite3_finalize(stmt) }
-            guard sqlite3_bind_text(stmt, 1, rideID, -1, transient) == SQLITE_OK,
-                  sqlite3_bind_text(stmt, 2, routeID, -1, transient) == SQLITE_OK,
-                  sqlite3_step(stmt) == SQLITE_DONE else { throw failure(String(cString: sqlite3_errmsg(db))) }
+            let current = try LibraryRouteMembershipTable.read(db)
+            guard current.memberships[rideID] == nil else { return }
+            let next = try LibraryRouteMembershipPolicy.automaticallyAssigning([rideID: routeID], snapshot: current)
+            _ = try LibraryRouteMembershipTable.apply(next, expected: current, db: db)
         }
     }
 

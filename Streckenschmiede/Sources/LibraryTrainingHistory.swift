@@ -24,6 +24,7 @@ struct LibraryTrainingSession: Codable, Identifiable {
     var completed = false
     var closed = false
     var samples: [LibraryTrainingSample] = []
+    var ghostCapture: GhostTrainingCapture? = nil
     var averagePower: Double? { average(samples.compactMap(\.power)) }
     var averageHeartRate: Double? { average(samples.compactMap(\.heartRate)) }
     var averageCadence: Double? { average(samples.compactMap(\.cadence)) }
@@ -38,12 +39,18 @@ struct LibraryTrainingRecorder {
     private var lastSave: Double = 0
     private var lastSample: Double = -5
 
-    mutating func begin(routeID: String?, title: String, mode: String, now: Date = Date()) {
+    mutating func begin(routeID: String?, title: String, mode: String, now: Date = Date(),
+                        ghostRoute: GhostTrainingRoute? = nil) {
         session = LibraryTrainingSession(id: UUID(), routeID: routeID, title: title, mode: mode,
             startedAt: now, endedAt: now)
+        session?.ghostCapture = ghostRoute.map { GhostTrainingCapture(route: $0) }
         lastUptime = ProcessInfo.processInfo.systemUptime
         lastSave = 0
         lastSample = -5
+    }
+
+    mutating func recordGhost(_ observation: GhostTrainingObservation?) {
+        session?.ghostCapture?.record(observation)
     }
 
     /// Called by the existing timers, not a second simulation loop. Checkpoint
