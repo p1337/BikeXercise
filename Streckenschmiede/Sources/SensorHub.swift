@@ -2772,6 +2772,14 @@ final class SensorHub: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     private func revokeProTrainerAccess() {
+        // A confirmed terminal session needs no additional Stop when another
+        // locked UI action is tapped. Drop our local grant without sending a
+        // new procedure or reopening the confirmed stop state.
+        if trainerStopGate.state == .confirmed, !trainerCommandInFlight,
+           !trainerIsRunning, roadTrainer == nil, workoutTrainerOwnership.session == nil {
+            trainerHasControl = false
+            return
+        }
         // A connected sensor alone is not our running trainer session. Never
         // stop another app's workout merely because its status was observed.
         let ownsControl = trainerHasControl || trainerPendingCommand != nil ||

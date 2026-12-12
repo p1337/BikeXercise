@@ -53,8 +53,6 @@ jobs:
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Use selected Xcode
         run: xcodebuild -version
-      - name: Install XcodeGen
-        run: brew install xcodegen
       - name: Validate Swift syntax
         run: xcrun swiftc -frontend -parse Streckenschmiede/Sources/*.swift
       - name: Compile native app sources before regression suite
@@ -460,6 +458,8 @@ jobs:
           "$RUNNER_TEMP/ride-video-playback-tests"
       - name: Validate BikeXercise app icon
         run: python3 Streckenschmiede/scripts/generate_app_icon.py
+      - name: Install XcodeGen
+        run: brew install xcodegen
       - name: Generate project
         working-directory: Streckenschmiede
         run: xcodegen generate
