@@ -2,6 +2,74 @@ import Foundation
 
 @main
 struct IndoorPowerPhysicsSelfTest {
+    static func testEfficiencySetting() {
+        var checks = 0
+        func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+            precondition(condition(), message); checks += 1
+        }
+        let suite = "BikeXercise.IndoorEfficiencySelfTest." + UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated preference domain")
+        }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let key = "indoorPhysicsEfficiency"
+        preferences.register(defaults: [key: IndoorEfficiencySetting.defaultValue])
+        var configured = IndoorPowerPhysics()
+        expect(configured.configureEfficiency(preferences.double(forKey: key)) == 0.96,
+               "missing preference retains the documented default")
+        for value in [0.01, 0.50, 0.96, 1.0] {
+            preferences.set(value, forKey: key)
+            expect(configured.configureEfficiency(preferences.double(forKey: key)) == value,
+                   "valid persisted efficiency reaches the actual physics state")
+            configured.reset()
+            expect(configured.efficiency == value, "motion reset preserves the configured factor")
+        }
+        for invalid in [-1.0, 0, 0.001, 1.01, 12] {
+            preferences.set(invalid, forKey: key)
+            let repaired = configured.configureEfficiency(preferences.double(forKey: key))
+            preferences.set(repaired, forKey: key)
+            expect(repaired == 0.96 && preferences.double(forKey: key) == 0.96,
+                   "invalid persisted setting is repaired without disabling trainer conversion")
+        }
+        for invalid in [Double.nan, .infinity, -.infinity] {
+            expect(configured.configureEfficiency(invalid) == 0.96,
+                   "nonfinite efficiency uses the same documented fallback")
+        }
+        // Independent energy solution on level ground without drag/rolling:
+        // 1/2 m (v²-v0²) = input watts * efficiency * time. Start above the
+        // launch regularization so no assumed torque limit affects the result.
+        let inputWatts = 250.0, initialSpeed = 5.0, duration = 10.0
+        var speeds: [Double] = []
+        for factor in [0.50, 0.96, 1.0] {
+            var physics = IndoorPowerPhysics()
+            physics.configureEfficiency(factor)
+            physics.dragArea = 0; physics.rollingCoefficient = 0
+            physics.metersPerSecond = initialSpeed
+            for _ in 0..<1200 {
+                physics.step(watts: inputWatts, grade: 0, seconds: duration / 1200)
+            }
+            let reference = sqrt(initialSpeed * initialSpeed +
+                2 * inputWatts * factor * duration / physics.massKg)
+            expect(abs(physics.metersPerSecond - reference) < 0.003,
+                   "configured efficiency agrees with independent energy balance")
+            speeds.append(physics.metersPerSecond)
+        }
+        expect(speeds[0] < speeds[1] && speeds[1] < speeds[2],
+               "same input watts yield lower speed with greater modeled losses")
+        let drivetrain = IndoorDemoDrivetrain(wheelCircumferenceMeters: 2.1, ratio: 3)
+        guard let half = drivetrain.output(speedMetersPerSecond: 7, requestedWatts: inputWatts,
+                                          efficiency: 0.5),
+              let full = drivetrain.output(speedMetersPerSecond: 7, requestedWatts: inputWatts,
+                                          efficiency: 1) else {
+            preconditionFailure("valid demo drivetrain")
+        }
+        expect(half.deliveredCrankPowerWatts == full.deliveredCrankPowerWatts,
+               "efficiency never rescales the input crank-power value")
+        expect(abs(half.driveForceNewtons * 2 - full.driveForceNewtons) < 1e-9,
+               "demo applies the same model factor only to drive force")
+        print("\(checks)/\(checks) efficiency-setting assertions passed")
+    }
+
     static func run(_ watts: Double, grade: Double = 0, seconds: Int = 120) -> IndoorPowerPhysics {
         var physics = IndoorPowerPhysics()
         for _ in 0..<(seconds * 30) { physics.step(watts: watts, grade: grade, seconds: 1.0 / 30) }
@@ -105,6 +173,7 @@ struct IndoorPowerPhysicsSelfTest {
     }
 
     static func main() {
+        testEfficiencySetting()
         testTravelBoundary()
         testTravelStep()
         let low = run(100), high = run(250)

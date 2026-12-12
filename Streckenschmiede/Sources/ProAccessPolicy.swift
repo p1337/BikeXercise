@@ -1,15 +1,16 @@
 import Foundation
 
-/// Local access only. No value in this model represents a StoreKit purchase.
+/// Local Ad Hoc testing and actual verified Store rights remain distinct.
 enum ProAccessState: Equatable {
     case free
     case trial(endsAt: Date)
     case betaPro
+    case store(StoreAccessGrant)
 
     var hasPro: Bool {
         switch self {
         case .free: return false
-        case .trial, .betaPro: return true
+        case .trial, .betaPro, .store: return true
         }
     }
 
@@ -18,6 +19,13 @@ enum ProAccessState: Equatable {
         case .free: return "Free aktiv"
         case .trial: return "Pro-Test aktiv"
         case .betaPro: return "Pro aktiv · kostenlos"
+        case .store(let grant):
+            if grant.environment != .production { return "Pro · StoreKit-Test" }
+            switch grant.kind {
+            case .lifetime: return "Pro · Einmalkauf"
+            case .autoRenewable: return "Pro · Abonnement"
+            case .trial72Hours: return "Pro-Test · App Store"
+            }
         }
     }
 }
@@ -108,9 +116,13 @@ enum ProAccessPolicy {
     }
 
     static func resolve(trial: ProTrialRecord?, trialStorageAvailable: Bool,
-                        verifiedBetaPro: Bool, prefersFree: Bool) -> ProAccessState {
+                        verifiedBetaPro: Bool, prefersFree: Bool,
+                        currentStoreGrant: StoreAccessGrant? = nil) -> ProAccessState {
         guard !prefersFree else { return .free }
         if verifiedBetaPro { return .betaPro }
+        // The provider rechecks the verified Store snapshot and its secure
+        // deadline synchronously before this resolver is called.
+        if let currentStoreGrant { return .store(currentStoreGrant) }
         guard trialStorageAvailable, let trial, trial.isValid, !trial.hasEnded else { return .free }
         return .trial(endsAt: trial.endsAt)
     }

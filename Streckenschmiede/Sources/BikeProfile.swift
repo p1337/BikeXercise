@@ -498,7 +498,10 @@ struct RiderProfile: Codable, Equatable {
         guard isValid, let weightKg, let bikeWeight, bikeWeight.isFinite,
               (2...100).contains(bikeWeight) else { return nil }
         let total = weightKg + bikeWeight + (equipmentKg ?? 0)
-        return (35...250).contains(total) ? total : nil
+        // The individual fields already carry their own validated ranges.
+        // A second, narrower sum limit must not discard known personal values
+        // and make the ride silently use its unrelated model-mass fallback.
+        return total.isFinite && total > 0 ? total : nil
     }
 }
 
@@ -523,6 +526,9 @@ enum RiderProfileStore {
         guard data.count <= 16384 else { throw BikeProfileStore.profileError("Fahrerprofil zu groß") }
         let profile = try JSONDecoder().decode(RiderProfile.self, from: data)
         guard profile.isValid else { throw BikeProfileStore.profileError("Ungültiges Fahrerprofil") }
+        // The profile can contain HealthKit-derived values and provenance.
+        // Upgrade the existing file in place without rewriting personal data.
+        try protectPersonalProfile(at: url)
         return profile
     }
 
@@ -532,7 +538,27 @@ enum RiderProfileStore {
         // Never replace a readable profile with a file the existing loader rejects.
         guard data.count <= 16384 else { throw BikeProfileStore.profileError("Fahrerprofil zu groß") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS) || os(tvOS) || os(watchOS)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
         try data.write(to: url, options: .atomic)
+        #endif
+        // Atomic replacement creates a new file, so reapply resource values on
+        // every save rather than relying on a flag on the old file/inode.
+        try protectPersonalProfile(at: url)
+    }
+
+    private static func protectPersonalProfile(at url: URL) throws {
+        #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS)
+        var target = url
+        var resources = URLResourceValues()
+        resources.isExcludedFromBackup = true
+        try target.setResourceValues(resources)
+        #endif
+        #if os(iOS) || os(tvOS) || os(watchOS)
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        #endif
     }
 
     static func defaultURL() -> URL {

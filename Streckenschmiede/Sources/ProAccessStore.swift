@@ -28,6 +28,13 @@ enum ProTrialStorageError: Error {
     case invalidRecord
 }
 
+/// The real implementation is the StoreKit verification boundary. Keeping this
+/// contract separate makes existing local Pro tests independent of Store APIs.
+@MainActor protocol ProStoreEntitlementProviding: AnyObject {
+    var grantPublisher: AnyPublisher<StoreAccessGrant?, Never> { get }
+    func refreshAccess() -> StoreAccessGrant?
+}
+
 /// App-owned trial metadata; no device identifier, account or payment data.
 @MainActor
 final class KeychainProTrialStorage: ProTrialSecureStorage {
@@ -148,6 +155,11 @@ final class ProAccessStore: ObservableObject {
     private var nextRefreshUptime: TimeInterval?
     private var timerGeneration = UUID()
     private var activationObserver: NSObjectProtocol?
+    private var storeProvider: (any ProStoreEntitlementProviding)?
+    private var storeSubscription: AnyCancellable?
+    private var currentStoreGrant: StoreAccessGrant?
+    private var refreshInProgress = false
+    private var currentDecision: ProAccessState = .free
 
     init(defaults: UserDefaults, verifiedAdHocChannel: Bool,
          persistence: any ProTrialPersisting,
@@ -182,6 +194,22 @@ final class ProAccessStore: ObservableObject {
     var prefersFree: Bool { defaults.bool(forKey: Self.prefersFreeKey) }
     var canResumeTrial: Bool { prefersFree && storageAvailable && trial?.hasEnded == false }
     var trialHasEnded: Bool { trial?.hasEnded == true || missingClaimedRecord }
+    var canResumeStoreAccess: Bool { prefersFree && currentStoreGrant != nil }
+
+    func useStoreProvider(_ provider: any ProStoreEntitlementProviding) {
+        if storeProvider === provider { refresh(); return }
+        storeSubscription?.cancel()
+        storeProvider = provider
+        currentStoreGrant = provider.refreshAccess()
+        storeSubscription = provider.grantPublisher.sink { [weak self] newGrant in
+            guard let self else { return }
+            // Published emits the new value during willSet. Use that value,
+            // without reading the provider's not-yet-assigned property again.
+            self.currentStoreGrant = newGrant
+            _ = self.resolveAccess(refreshStoreProvider: false)
+        }
+        refresh()
+    }
 
     var trialRemainingText: String {
         let minutes = trialMinutesRemaining
@@ -195,9 +223,24 @@ final class ProAccessStore: ObservableObject {
 
     @discardableResult
     func refresh() -> ProAccessState {
+        resolveAccess(refreshStoreProvider: true)
+    }
+
+    @discardableResult
+    private func resolveAccess(refreshStoreProvider: Bool) -> ProAccessState {
+        if refreshInProgress { return currentDecision }
+        refreshInProgress = true
+        currentDecision = state
+        defer { refreshInProgress = false }
+        if refreshStoreProvider { currentStoreGrant = storeProvider?.refreshAccess() }
         let sample = clock()
         var notice: String?
-        if !sample.isValid {
+        if !eligibleForFreeBeta {
+            // Public/TestFlight access requires an actual StoreKit trial or
+            // paid entitlement. A local Ad Hoc clock never becomes a public
+            // purchase/claim, and its stored period is preserved unchanged.
+            storageAvailable = false
+        } else if !sample.isValid {
             storageAvailable = false
             notice = "Die Testzeit konnte nicht geprüft werden. Free bleibt verfügbar."
         } else {
@@ -250,7 +293,8 @@ final class ProAccessStore: ObservableObject {
         }
         let next = ProAccessPolicy.resolve(trial: trial, trialStorageAvailable: storageAvailable,
                                            verifiedBetaPro: beta.state == .betaPremium,
-                                           prefersFree: prefersFree)
+                                           prefersFree: prefersFree, currentStoreGrant: currentStoreGrant)
+        currentDecision = next
         if trialEndsAt != trial?.endsAt { trialEndsAt = trial?.endsAt }
         let minutes = Int(ceil((trial?.remaining ?? 0) / 60))
         if trialMinutesRemaining != minutes { trialMinutesRemaining = minutes }
@@ -281,6 +325,14 @@ final class ProAccessStore: ObservableObject {
     func resumeTrial() -> Bool {
         refresh()
         guard canResumeTrial else { return false }
+        defaults.set(false, forKey: Self.prefersFreeKey)
+        return refresh().hasPro
+    }
+
+    @discardableResult
+    func resumeStoreAccess() -> Bool {
+        refresh()
+        guard currentStoreGrant != nil else { return false }
         defaults.set(false, forKey: Self.prefersFreeKey)
         return refresh().hasPro
     }

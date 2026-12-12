@@ -184,7 +184,15 @@ struct RoadElevationWindowState {
     }
     func observations(at position: Double) -> [Observation] {
         guard position.isFinite, let total = distances.last, position >= 0, position <= total else { return [] }
-        let start=max(0,floor((position-90)/30)*30), end=min(total,ceil((position+90)/30)*30)
+        return observations(from: position - 90, to: position + 90)
+    }
+
+    /// Read only: expose existing stations for a compact HUD window. This does
+    /// not reserve requests, change retry state, or fill unknown elevations.
+    func observations(from lower: Double, to upper: Double) -> [Observation] {
+        guard lower.isFinite, upper.isFinite, upper >= lower, upper - lower <= 2000,
+              let total = distances.last, upper >= 0, lower <= total else { return [] }
+        let start=max(0,floor(lower/30)*30), end=min(total,ceil(upper/30)*30)
         var keys=Set(values.keys.filter { $0 >= start && $0 <= end })
         var d=start; while d < end { keys.insert(d);d += 30 }; keys.insert(end)
         return keys.sorted().map { key in

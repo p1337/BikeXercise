@@ -12,6 +12,12 @@ struct StreckenschmiedeApp: App {
     @State private var showsLaunchMark = true
     @Environment(\.scenePhase) private var healthScenePhase
 
+    init() {
+        // Empty Store configuration is a no-op. A configured build listens for
+        // verified Store updates before its first training entry is rendered.
+        ProAccessStore.shared.useStoreProvider(StoreKitProAccessStore.shared)
+    }
+
     var body: some Scene {
         WindowGroup {
             MainView()
@@ -750,13 +756,24 @@ final class RideTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
             return
         }
-        currentCoordinate = point.coordinate
-        currentLocationTimestamp = point.timestamp
-        currentHorizontalAccuracy = point.horizontalAccuracy
-        if point.verticalAccuracy >= 0 { elevation = point.altitude }
-        speedKmh = point.speed >= 0 ? point.speed * 3.6 : 0
-        if point.course >= 0, point.speed >= 0.8 { courseDegrees = point.course }
+        let displayObservations = updates.map { fix in
+            LiveLocationDisplayPolicy.Observation(latitude: fix.coordinate.latitude,
+                longitude: fix.coordinate.longitude, horizontalAccuracy: fix.horizontalAccuracy,
+                timestamp: fix.timestamp)
+        }
+        if let displayIndex = LiveLocationDisplayPolicy.newestIndex(in: displayObservations,
+            after: currentLocationTimestamp, receivedAt: evidenceReceiptTime) {
+            let live = updates[displayIndex]
+            currentCoordinate = live.coordinate
+            currentLocationTimestamp = live.timestamp
+            currentHorizontalAccuracy = live.horizontalAccuracy
+            if live.verticalAccuracy >= 0 { elevation = live.altitude }
+            speedKmh = live.speed >= 0 ? live.speed * 3.6 : 0
+            if live.course >= 0, live.speed >= 0.8 { courseDegrees = live.course }
+        }
 
+        // A display-only rejection must not discard recording samples or raw
+        // Health evidence; their original batch and validation continue below.
         ensureAutomaticDailyRide(now: point.timestamp)
         guard active else { return }
         let autoPauseAction = autoPause.evaluate(

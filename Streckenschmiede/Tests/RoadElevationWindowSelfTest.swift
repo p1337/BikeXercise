@@ -24,6 +24,14 @@ struct RoadElevationWindowSelfTest {
         expect(!state.install(reply(third,heights:[100]),for:third),"wrong count")
         let fourth=state.nextWindow(at:0)!
         expect(state.install(reply(fourth,heights:[100,101.5,103,nil,106,107.25]),for:fourth),"null accepted")
+        let profileRevision = state.revision
+        let profile = state.observations(from: 0, to: 145)
+        expect(profile.map(\.meters) == [0,30,60,90,120,145], "HUD reads existing route-distance stations")
+        expect(profile.first(where: { $0.meters == 90 })?.elevation == nil, "HUD preserves the same explicit gap")
+        expect(state.revision == profileRevision, "HUD cannot mutate the route generation")
+        expect(state.observations(from: .nan, to: 100).isEmpty &&
+               state.observations(from: 100, to: 20).isEmpty &&
+               state.observations(from: 0, to: 3000).isEmpty, "HUD query is finite ordered and bounded")
         expect(state.nextWindow(at:90)==nil,"null cached, no hammering")
         expect(state.observations(at:90).first(where:{$0.meters==90})?.elevation==nil,"explicit gap")
         let old=state.revision

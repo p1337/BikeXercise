@@ -212,6 +212,37 @@ enum BikeProfileSelfTest {
         bikeExpect(rider.resolvedMass(bikeWeight: 18) == RiderMassResolution(kilograms: 100, usesAssumedBikeWeight: false), "known bicycle overrides assumption")
         bikeExpect(rider.resolvedMass(bikeWeight: .nan) == nil, "invalid known bike mass is not invented")
         bikeExpect(loadedRider == rider, "mass resolution does not mutate saved profile")
+        var highMass = rider
+        highMass.weightKg = 240; highMass.equipmentKg = 10
+        bikeExpect(highMass.isValid && highMass.totalMass(bikeWeight: 15) == 265,
+                   "valid 265 kg system mass must not fall back to 90 kg")
+        bikeExpect(highMass.resolvedMass(bikeWeight: 15) ==
+                   RiderMassResolution(kilograms: 265, usesAssumedBikeWeight: false),
+                   "known rider bicycle and luggage preserve their exact sum")
+        bikeExpect(highMass.resolvedMass(bikeWeight: nil) ==
+                   RiderMassResolution(kilograms: 260, usesAssumedBikeWeight: true),
+                   "unknown bicycle still uses only the labeled ten-kilogram assumption")
+        highMass.weightKg = 250; highMass.equipmentKg = 60
+        bikeExpect(highMass.totalMass(bikeWeight: 100) == 410,
+                   "valid component maxima remain usable as system mass")
+        var lightMass = rider
+        lightMass.weightKg = 20; lightMass.equipmentKg = nil
+        bikeExpect(lightMass.totalMass(bikeWeight: 2) == 22,
+                   "valid small component sum is not replaced by a model value")
+        for invalidBike in [Double.nan, .infinity, -1, 0, 101] {
+            bikeExpect(highMass.resolvedMass(bikeWeight: invalidBike) == nil,
+                       "invalid known bicycle never becomes an assumed value")
+        }
+        for invalidWeight in [Double.nan, .infinity, 19, 251] {
+            var invalid = rider; invalid.weightKg = invalidWeight
+            bikeExpect(invalid.resolvedMass(bikeWeight: 10) == nil,
+                       "invalid rider component remains rejected")
+        }
+        for invalidEquipment in [Double.nan, .infinity, -1, 61] {
+            var invalid = rider; invalid.equipmentKg = invalidEquipment
+            bikeExpect(invalid.resolvedMass(bikeWeight: 10) == nil,
+                       "invalid luggage component remains rejected")
+        }
         rider.weightKg = -1
         bikeExpect(!rider.isValid, "invalid rider weight")
         bikeExpect(rider.resolvedMass(bikeWeight: nil) == nil, "invalid rider mass does not resolve")

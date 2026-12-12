@@ -95,4 +95,5 @@ targets:
       BIKEXERCISE_BETA_CHANNEL: "none"
       CODE_SIGN_ENTITLEMENTS: CameraWiFi.entitlements
       SWIFT_VERSION: "5.0"
+      OTHER_LDFLAGS: "$(inherited) -lz"
       TARGETED_DEVICE_FAMILY: "1"

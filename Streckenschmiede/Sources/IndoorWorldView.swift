@@ -169,6 +169,7 @@ struct IndoorWorldView: View {
     @AppStorage("indoorHUDDistance") private var showHUDDistance = true
     @AppStorage("indoorHUDPower") private var showHUDPower = true
     @AppStorage("indoorHUDGrade") private var showHUDGrade = true
+    @AppStorage("indoorHUDElevationProfile") private var showHUDElevationProfile = false
     @AppStorage("indoorHUDPulse") private var showHUDPulse = false
     @AppStorage("indoorHUDCadence") private var showHUDCadence = false
     @AppStorage("indoorHUDTrainerGrade") private var showHUDTrainerGrade = false
@@ -180,6 +181,7 @@ struct IndoorWorldView: View {
     @State private var rideProfileMassNote = ""
     @AppStorage("indoorPhysicsCrr") private var physicsCrr = 0.006
     @AppStorage("indoorPhysicsCdA") private var physicsCdA = 0.40
+    @AppStorage("indoorPhysicsEfficiency") private var physicsEfficiency = IndoorEfficiencySetting.defaultValue
     @State private var powerPhysics = IndoorPowerPhysics()
     @State private var currentPowerWatts: Double? = nil
     @State private var routeGrade: Double? = nil
@@ -404,6 +406,41 @@ struct IndoorWorldView: View {
         return IndoorGradeProfile.grade(at: center, observations: observations)
     }
 
+    private var indoorElevationSnapshot: IndoorElevationProfile.Snapshot? {
+        let position = flightRouteAlong
+        guard let total = routeDistances.last,
+              let range = IndoorElevationProfile.visibleRange(position: position, total: total) else { return nil }
+        let observations: [IndoorElevationProfile.Observation]
+        if mode == .free {
+            observations = roadElevation.observations(from: range.lowerBound, to: range.upperBound).map {
+                .init(meters: $0.meters, elevation: $0.elevation)
+            }
+        } else {
+            guard points.count == routeDistances.count, !points.isEmpty else { return nil }
+            func lowerBound(_ value: Double) -> Int {
+                var lower = 0, upper = routeDistances.count
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2
+                    if routeDistances[middle] < value { lower = middle + 1 } else { upper = middle }
+                }
+                return lower
+            }
+            let first = max(0, lowerBound(range.lowerBound) - 1)
+            let last = min(points.count - 1, lowerBound(range.upperBound) + 1)
+            guard last >= first, last - first + 1 <= IndoorElevationProfile.maximumObservations else { return nil }
+            observations = (first...last).map { i in
+                let p = points[i]
+                return .init(meters: routeDistances[i],
+                    elevation: physicsElevations[elevationKey(latitude: p.latitude, longitude: p.longitude)])
+            }
+        }
+        return IndoorElevationProfile.make(position: position, total: total, observations: observations)
+    }
+
+    private var indoorElevationPanel: some View {
+        IndoorElevationProfileView(snapshot: indoorElevationSnapshot, source: mode == .free ? "DEM" : "Track")
+    }
+
     private var activeDemoDrivetrain: IndoorDemoDrivetrain? {
         guard demo, let gearControl, let wheel = rideWheelCircumferenceMeters,
               wheel.isFinite, wheel > 0, gearControl.ratio.isFinite, gearControl.ratio > 0,
@@ -556,6 +593,19 @@ struct IndoorWorldView: View {
                         Slider(value: $physicsCrr, in: 0.002...0.020, step: 0.001)
                         Text(String(format: "Luftwiderstandsfläche im Fahrmodell: %.2f m²", physicsCdA))
                         Slider(value: $physicsCdA, in: 0.20...0.80, step: 0.01)
+                        Text(String(format: "Antriebswirkungsgrad im Fahrmodell: %.0f %%",
+                                           IndoorEfficiencySetting.resolved(physicsEfficiency) * 100))
+                        Slider(value: Binding(
+                            get: { IndoorEfficiencySetting.resolved(physicsEfficiency) },
+                            set: { physicsEfficiency = IndoorEfficiencySetting.resolved($0) }
+                        ), in: IndoorEfficiencySetting.range, step: 0.01)
+                            .disabled(running)
+                        Text("Modellannahme: standardmäßig 96 %. Der Faktor beschreibt Antriebsverluste und gilt ab dem nächsten Fahrtstart für die virtuelle Bewegung und die berechnete Trainerlast. Die gemessenen Watt bleiben unverändert.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if !IndoorEfficiencySetting.isValid(physicsEfficiency) {
+                            Text("Der gespeicherte Wirkungsgrad ist ungültig. Beim Start werden 96 % übernommen.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
                         if demo {
                             Text("Demo-Antrieb (Modell, keine Messung)").font(.subheadline.bold())
                             Text(String(format: "Maximale Modellkadenz: %.0f rpm", demoMaximumModelCadenceRPM))
@@ -611,6 +661,7 @@ struct IndoorWorldView: View {
                     configureGearSelection(bike?.activeProfile?.effectiveGearing ?? .standard)
                     rideWheelCircumferenceMeters = bike?.activeProfile?.wheelCircumferenceMeters
                     updateRideProfileMass(rider: rider, bike: bike)
+                    physicsEfficiency = powerPhysics.configureEfficiency(physicsEfficiency)
                     powerPhysics.reset()
                     lastPowerSample = .distantPast
                     currentPowerWatts = sensors.recordingSnapshot(at: Date()).powerWatts.map(Double.init)
@@ -1627,6 +1678,7 @@ struct IndoorWorldView: View {
                                     Toggle("Distanz", isOn: $showHUDDistance)
                                     Toggle("Leistung", isOn: $showHUDPower)
                                     Toggle("Steigung", isOn: $showHUDGrade)
+                                    Toggle("Höhenprofil", isOn: $showHUDElevationProfile)
                                     Toggle("Puls", isOn: $showHUDPulse)
                                     Toggle("Kadenz", isOn: $showHUDCadence)
                                     Toggle("Bestätigte Trainer-Sollsteigung", isOn: $showHUDTrainerGrade)
@@ -1641,33 +1693,46 @@ struct IndoorWorldView: View {
                             }.padding(10).background(.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 16))
                                 .layoutPriority(1)
                             Spacer(minLength: 4)
-                            if mode != .video {
-                                Menu {
-                                    ForEach(VisualMode.allCases, id: \.self) { style in
-                                        Button(style.rawValue) { visualMode = style; flatStreetView = false }
-                                    }
-                                    Divider()
-                                    Button {
-                                        flatStreetView.toggle()
-                                        if flatStreetView { visualMode = .aerial3D }
-                                        cameraResumeRevision &+= 1
-                                    } label: {
-                                        Label(flatStreetView ? "3D-Perspektive" : "Flache Straßenansicht", systemImage: "map")
-                                    }
-                                    if mode == .free && !guided {
-                                        Button {
-                                            recoverRoadPlacement()
-                                        } label: {
-                                            Label("Auf Straße setzen", systemImage: "location.fill")
-                                        }
-                                    }
-                                } label: {
-                                    Image(systemName: "map").font(.system(size: 19, weight: .semibold)).foregroundStyle(.orange).frame(width: 46, height: 46).modifier(RideGlassControl())
-                                }.buttonStyle(RideHapticPlainButtonStyle())
+                            if showHUDElevationProfile, geo.size.width > geo.size.height {
+                                indoorElevationPanel
+                                    .frame(width: min(220, geo.size.width * 0.26))
+                                Spacer(minLength: 4)
                             }
-                            Button { cancelDetourSelection(); stopLocalRoadTasks(); fullscreen = false; running = false; player?.pause(); resetPanoramaBuffer() } label: {
-                                Image(systemName: "xmark").font(.system(size: 19, weight: .semibold)).foregroundStyle(.orange).frame(width: 46, height: 46).modifier(RideGlassControl())
-                            }.buttonStyle(RideHapticPlainButtonStyle())
+                            VStack(alignment: .trailing, spacing: 6) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    if mode != .video {
+                                        Menu {
+                                            ForEach(VisualMode.allCases, id: \.self) { style in
+                                                Button(style.rawValue) { visualMode = style; flatStreetView = false }
+                                            }
+                                            Divider()
+                                            Button {
+                                                flatStreetView.toggle()
+                                                if flatStreetView { visualMode = .aerial3D }
+                                                cameraResumeRevision &+= 1
+                                            } label: {
+                                                Label(flatStreetView ? "3D-Perspektive" : "Flache Straßenansicht", systemImage: "map")
+                                            }
+                                            if mode == .free && !guided {
+                                                Button {
+                                                    recoverRoadPlacement()
+                                                } label: {
+                                                    Label("Auf Straße setzen", systemImage: "location.fill")
+                                                }
+                                            }
+                                        } label: {
+                                            Image(systemName: "map").font(.system(size: 19, weight: .semibold)).foregroundStyle(.orange).frame(width: 46, height: 46).modifier(RideGlassControl())
+                                        }.buttonStyle(RideHapticPlainButtonStyle())
+                                    }
+                                    Button { cancelDetourSelection(); stopLocalRoadTasks(); fullscreen = false; running = false; player?.pause(); resetPanoramaBuffer() } label: {
+                                        Image(systemName: "xmark").font(.system(size: 19, weight: .semibold)).foregroundStyle(.orange).frame(width: 46, height: 46).modifier(RideGlassControl())
+                                    }.buttonStyle(RideHapticPlainButtonStyle())
+                                }
+                                if showHUDElevationProfile, geo.size.width <= geo.size.height {
+                                    indoorElevationPanel
+                                        .frame(width: min(160, max(100, geo.size.width * 0.36)))
+                                }
+                            }
 
                         }
                         Spacer(minLength: 0)

@@ -239,9 +239,21 @@ private struct LibraryOverviewMap: UIViewRepresentable {
             if width > 150_000 {
                 visible = visible.filter { $0.id == parent.selectedRideID }
             } else if width > 25_000 {
-                visible = Dictionary(grouping: visible) { parent.memberships[$0.id] ?? $0.id }.compactMap { group, members in
-                    members.first(where: { $0.id == parent.selectedRideID }) ?? members.first(where: { $0.id == group }) ?? members.first
+                let grouped: [String: [LibraryWorldMapRoute]] = Dictionary(grouping: visible, by: { route in
+                    parent.memberships[route.id] ?? route.id
+                })
+                var bundled: [LibraryWorldMapRoute] = []
+                for (groupID, members) in grouped {
+                    if let selectedID = parent.selectedRideID,
+                       let selected = members.first(where: { $0.id == selectedID }) {
+                        bundled.append(selected)
+                    } else if let representative = members.first(where: { $0.id == groupID }) {
+                        bundled.append(representative)
+                    } else if let first = members.first {
+                        bundled.append(first)
+                    }
                 }
+                visible = bundled
             }
             visible.sort {
                 if ($0.id == parent.selectedRideID) != ($1.id == parent.selectedRideID) { return $0.id == parent.selectedRideID }

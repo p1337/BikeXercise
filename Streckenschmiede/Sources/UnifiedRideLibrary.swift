@@ -95,6 +95,62 @@ struct UnifiedRideLibrary: View {
         }
     }
 
+    private var frequentRoutes: [LibraryRouteHighlights.Highlight] {
+        var completions: [LibraryRouteHighlights.Completion] = []
+        for item in allItems {
+            let qualifies: Bool
+            if let entry = item.entry {
+                let protected = (ride.active || ride.recoveryAvailable || ride.hasArchiveAwaitingSave) && ride.rideID == entry.rideID
+                let confirmed = entry.healthActivityOrigin?.permits(rideID: entry.rideID, startedAt: entry.startedAt) == true
+                qualifies = LibraryRouteHighlights.localOutdoor(finalized: entry.finalizedAt != nil,
+                    confirmedCycling: confirmed, protected: protected, distance: entry.distanceMeters, ridingSeconds: entry.ridingSeconds)
+            } else {
+                qualifies = LibraryRouteHighlights.importedOutdoor(id: item.id, source: item.record.source,
+                    hasRoute: item.record.hasRoute, duration: item.record.duration, distance: item.record.distance)
+            }
+            if qualifies { completions.append(.init(id: item.id, routeID: item.id, kind: .outdoor, date: item.record.date)) }
+        }
+        for training in trainings {
+            guard let routeID = training.routeID else { continue }
+            let measured = training.samples.contains { sample in
+                (sample.power.map { $0.isFinite && $0 >= 0 } ?? false) ||
+                (sample.cadence.map { $0.isFinite && $0 >= 0 } ?? false) ||
+                (sample.heartRate.map { $0.isFinite && $0 > 0 } ?? false)
+            }
+            if LibraryRouteHighlights.indoor(completed: training.completed, closed: training.closed, mode: training.mode,
+                seconds: training.activeSeconds, distance: training.distance, realSensorEvidence: measured) {
+                completions.append(.init(id: "training-" + training.id.uuidString, routeID: routeID,
+                    kind: .indoor, date: training.startedAt))
+            }
+        }
+        return LibraryRouteHighlights.rank(completions, memberships: memberships, visibleRideIDs: Set(allItems.map(\.id)))
+    }
+
+    @ViewBuilder private var frequentRoutesSection: some View {
+        let highlights = frequentRoutes
+        if !highlights.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Häufig gefahren").font(.headline)
+                ForEach(highlights) { highlight in
+                    if let group = groups.first(where: { $0.id == highlight.id }) {
+                        NavigationLink { mapDetail(group.representative.id) } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(group.representative.record.title).font(.subheadline.bold()).lineLimit(1)
+                                Text("\(highlight.outdoor) Outdoor · \(highlight.indoor) Indoor · \(highlight.total) Abschlüsse")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Text(highlight.lastUsedAt, format: .dateTime.day().month().year())
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                        }.buttonStyle(.plain).foregroundStyle(.orange)
+                    }
+                }
+                Text("Bestätigte Abschlüsse mit getrennten Zählern. Demo und reine Streckenimporte zählen nicht; ältere Fahrten ohne Abschlussnachweis können fehlen.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var libraryList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
@@ -121,6 +177,7 @@ struct UnifiedRideLibrary: View {
                 }
                 #endif
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
+                frequentRoutesSection
                 HStack {
                     Text("Radfahrten").font(.headline)
                     Spacer()
@@ -424,6 +481,11 @@ private struct UnifiedRideCard: View {
                             }
                             if other.record.hasRoute,
                                let source = SelectedRideReplaySource(recordID: other.id, localRideID: other.entry?.rideID) {
+                                NavigationLink {
+                                    HistoricalWeatherView(selection: .init(source: source,
+                                        localURL: other.entry.flatMap { ride.historyGPXURL(for: $0) }))
+                                } label: { Label("Historisches Wetter", systemImage: "cloud.sun") }
+                                .buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
                                 Button { shareRoute(other) } label: {
                                     Label("Nur diese Strecke teilen …", systemImage: "square.and.arrow.up")
                                 }.buttonStyle(.plain).foregroundStyle(.orange).font(.caption)
@@ -516,6 +578,11 @@ private struct UnifiedRideCard: View {
             }
             if r.hasRoute,
                let source = SelectedRideReplaySource(recordID: item.id, localRideID: item.entry?.rideID) {
+                NavigationLink {
+                    HistoricalWeatherView(selection: .init(source: source,
+                        localURL: item.entry.flatMap { ride.historyGPXURL(for: $0) }))
+                } label: { Label("Historisches Wetter", systemImage: "cloud.sun").frame(maxWidth: .infinity, minHeight: 36) }
+                .buttonStyle(.plain).foregroundStyle(.orange)
                 HStack {
                     NavigationLink {
                         SelectedRideReplayView(ride: ride, sensors: sensors, source: source)
@@ -618,20 +685,34 @@ private struct SelectedRideReplayView: View {
     @State private var loadGeneration = UUID()
 
     var body: some View {
-        Group {
-            if let snapshot = resolvedSnapshot, snapshot.source == source {
-                IndoorWorldView(mode: .route, sensors: sensors,
-                                initialRouteSnapshot: snapshot, originalTraining: originalTraining,
-                                libraryRouteID: snapshot.source.recordID)
-                    .id(snapshot.source.recordID + ":" + snapshot.revisionSHA256 + ":" + (originalTraining?.id.uuidString ?? "route"))
-            } else if unavailableSource == source {
-                ContentUnavailableView("Strecke nicht verfügbar", systemImage: "map",
-                    description: Text("Die ausgewählte Fahrt hat keine lesbare GPS-Strecke."))
-            } else {
-                ProgressView("Strecke wird geladen …")
-            }
+        replayContent.task(id: source.recordID) { await resolveRoute() }
+    }
+
+    @ViewBuilder private var replayContent: some View {
+        if let snapshot = resolvedSnapshot, snapshot.source == source {
+            replayDestination(snapshot).id(replayIdentity(snapshot))
+        } else if unavailableSource == source {
+            unavailableContent
+        } else {
+            ProgressView("Strecke wird geladen …")
         }
-        .task(id: source.recordID) { await resolveRoute() }
+    }
+
+    private func replayDestination(_ snapshot: SelectedRideReplaySnapshot) -> IndoorWorldView {
+        IndoorWorldView(mode: IndoorWorldView.Mode.route, sensors: sensors,
+                        initialRouteSnapshot: snapshot, originalTraining: originalTraining,
+                        libraryRouteID: snapshot.source.recordID)
+    }
+
+    private func replayIdentity(_ snapshot: SelectedRideReplaySnapshot) -> String {
+        let trainingID: String = originalTraining?.id.uuidString ?? "route"
+        let components: [String] = [snapshot.source.recordID, snapshot.revisionSHA256, trainingID]
+        return components.joined(separator: ":")
+    }
+
+    private var unavailableContent: some View {
+        ContentUnavailableView("Strecke nicht verfügbar", systemImage: "map",
+            description: Text("Die ausgewählte Fahrt hat keine lesbare GPS-Strecke."))
     }
 
     @MainActor private func resolveRoute() async {

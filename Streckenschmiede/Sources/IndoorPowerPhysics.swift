@@ -1,5 +1,20 @@
 import Foundation
 
+/// Shared, persisted model input. A strictly positive factor also keeps the
+/// crank-side trainer-load conversion defined. This is not sensor calibration.
+enum IndoorEfficiencySetting {
+    static let defaultValue = 0.96
+    static let range = 0.01...1.0
+
+    static func isValid(_ value: Double) -> Bool {
+        value.isFinite && range.contains(value)
+    }
+
+    static func resolved(_ value: Double) -> Double {
+        isValid(value) ? value : defaultValue
+    }
+}
+
 /// SI force model. Watts are crank-side power; efficiency is a model
 /// assumption. Calm air, translational total mass, and a finite launch force
 /// are explicit assumptions, not measurements of the rider or trainer.
@@ -10,8 +25,16 @@ struct IndoorPowerPhysics {
     var massKg: Double = 90
     var rollingCoefficient: Double = 0.006
     var dragArea: Double = 0.40
-    var efficiency: Double = 0.96
+    var efficiency: Double = IndoorEfficiencySetting.defaultValue
     var airDensity: Double = 1.225
+
+    /// Apply the saved setting at an explicit ride start. Return the same
+    /// resolved value so an invalid preference can be repaired persistently.
+    @discardableResult
+    mutating func configureEfficiency(_ savedValue: Double) -> Double {
+        efficiency = IndoorEfficiencySetting.resolved(savedValue)
+        return efficiency
+    }
 
     mutating func step(watts: Double, grade: Double, seconds: Double,
                        demoDrivetrain: IndoorDemoDrivetrain? = nil) {

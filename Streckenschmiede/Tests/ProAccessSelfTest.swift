@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 @MainActor
 private final class TrialClock {
@@ -18,7 +19,9 @@ private final class MemoryTrialKeychain: ProTrialSecureStorage {
     var failRead = false
     var failWrite = false
     var writes = 0
+    var reads = 0
     func read() throws -> Data? {
+        reads += 1
         if failRead { throw Failure.unavailable }
         return data
     }
@@ -27,6 +30,18 @@ private final class MemoryTrialKeychain: ProTrialSecureStorage {
         self.data = data
         writes += 1
     }
+}
+
+/// A synthetic source event drives the real central gate. Its observable read
+/// value deliberately changes after delivery, as Published does during willSet.
+@MainActor private final class MemoryStoreEntitlements: ProStoreEntitlementProviding {
+    let subject = PassthroughSubject<StoreAccessGrant?, Never>()
+    var value: StoreAccessGrant?
+    let now: () -> Date
+    init(now: @escaping () -> Date) { self.now = now }
+    var grantPublisher: AnyPublisher<StoreAccessGrant?, Never> { subject.eraseToAnyPublisher() }
+    func refreshAccess() -> StoreAccessGrant? { value.flatMap { $0.isActive(at: now()) ? $0 : nil } }
+    func deliver(_ next: StoreAccessGrant?) { subject.send(next); value = next }
 }
 
 @main
@@ -46,7 +61,7 @@ struct ProAccessSelfTest {
             return UserDefaults(suiteName: suite)!
         }
         @MainActor func store(_ preferences: UserDefaults, _ secure: MemoryTrialKeychain,
-                   _ clock: TrialClock, beta: Bool = false) -> ProAccessStore {
+                   _ clock: TrialClock, beta: Bool = true) -> ProAccessStore {
             ProAccessStore(defaults: preferences, verifiedAdHocChannel: beta,
                 persistence: ProTrialJournal(defaults: preferences, secure: secure),
                 clock: { clock.sample })
@@ -203,6 +218,66 @@ struct ProAccessSelfTest {
             clock.uptime = .nan
             let access = store(preferences, secure, clock)
             check(!access.hasPro && secure.writes == 0, "invalid clock sample cannot create an entitlement")
+        }
+
+        do {
+            let preferences = defaults(), secure = MemoryTrialKeychain(), clock = TrialClock()
+            let publicBuild = store(preferences, secure, clock, beta: false)
+            check(publicBuild.state == .free && secure.reads == 0 && secure.writes == 0 && publicBuild.trialEndsAt == nil,
+                  "public first launch neither claims nor reads the local Ad Hoc 72-hour trial")
+            let betaBuild = store(preferences, secure, clock, beta: true)
+            let originalTrial = secure.data
+            check(betaBuild.hasPro && originalTrial != nil, "confirmed Ad Hoc still starts its automatic local trial")
+            let publicAgain = store(preferences, secure, clock, beta: false)
+            check(publicAgain.state == .free && publicAgain.trialEndsAt == nil && secure.data == originalTrial,
+                  "public channel cannot inherit an active Ad Hoc period and preserves its journal")
+        }
+
+        do {
+            let preferences = defaults(), secure = MemoryTrialKeychain(), clock = TrialClock()
+            secure.failRead = true; secure.failWrite = true
+            let access = store(preferences, secure, clock, beta: false)
+            let provider = MemoryStoreEntitlements(now: { clock.wallDate })
+            access.useStoreProvider(provider)
+            let lifetime = StoreAccessGrant(productID: "synthetic.lifetime", transactionID: 1, originalTransactionID: 1,
+                kind: .lifetime, environment: .production, endsAt: nil, isInGracePeriod: false)
+            provider.deliver(lifetime)
+            check(access.state == .store(lifetime) && ProFeature.allCases.allSatisfy { access.allows($0) },
+                  "verified Store provider reaches every central feature gate independently of local trial storage")
+            access.returnToDemo()
+            check(access.state == .free && access.canResumeStoreAccess,
+                  "explicit Demo preserves the real Store right without making it active")
+            check(access.resumeStoreAccess() && access.state == .store(lifetime),
+                  "explicit return from Demo uses the existing real Store right")
+            var freshGateDuringWillSet: Bool?
+            let observation = access.$state.dropFirst().sink { newState in
+                if !newState.hasPro { freshGateDuringWillSet = access.allows(.indoorTraining) }
+            }
+            provider.deliver(nil)
+            check(access.state == .free && freshGateDuringWillSet == false && !access.canResumeStoreAccess,
+                  "revocation publishes the new Free decision during willSet; reentrant trainer gate cannot read the old grant")
+            check(!access.resumeStoreAccess(), "Restore/Resume cannot fabricate a missing Store entitlement")
+            withExtendedLifetime(observation) {}
+            check(secure.reads == 0 && secure.writes == 0,
+                  "public Store flow never touches or replaces the Ad Hoc local trial")
+        }
+
+        do {
+            let preferences = defaults(), secure = MemoryTrialKeychain(), clock = TrialClock()
+            let access = store(preferences, secure, clock, beta: false)
+            let provider = MemoryStoreEntitlements(now: { clock.wallDate })
+            access.useStoreProvider(provider)
+            let end = clock.wallDate.addingTimeInterval(10)
+            let subscription = StoreAccessGrant(productID: "synthetic.subscription", transactionID: 2, originalTransactionID: 2,
+                kind: .autoRenewable, environment: .production, endsAt: end, isInGracePeriod: false)
+            provider.deliver(subscription)
+            check(access.allows(.routeReplay), "current Store subscription can start full route replay")
+            clock.advance(10)
+            check(!access.allows(.routeReplay) && access.state == .free,
+                  "fresh central gate asks the provider again at exact Store expiry; no ongoing-session lease")
+            check(!ProAccessPolicy.canRunIndoor(freeRide: false, demo: true, state: access.state) &&
+                  ProAccessPolicy.canRunIndoor(freeRide: true, demo: true, state: access.state),
+                  "Store expiry also locks simulated full routes while the free Indoor demo remains usable")
         }
 
         for freeRide in [false, true] {
